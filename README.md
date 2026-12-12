@@ -1,0 +1,142 @@
+# SmartLearn
+
+**AI-Powered Learning Management and Academic Automation System** — a working
+prototype of the final-year project synopsis (Bengal College of Engineering &
+Technology, CSE, session 2026–27).
+
+One responsive website with four role-based workspaces (Student, Teacher, HOD,
+Administrator), one academic database, and a separate AI service that answers only
+from approved course material and cites its sources.
+
+## What is in the box
+
+| Part | Stack | Folder |
+| --- | --- | --- |
+| Web client | React 18, TypeScript, Vite, Tailwind CSS 4 | `client/` |
+| Core API | Node.js, Express, TypeScript, JWT, bcrypt | `server/` |
+| Database | PostgreSQL 18 + pgvector (relations, constraints, indexes) | `server/src/db/schema.sql` |
+| AI service | Python FastAPI, retrieval-augmented generation, offline fallback | `ai-service/` |
+| Documents | Architecture, database, API and test notes | `docs/` |
+
+## Requirements
+
+- Node.js 20 or newer (developed on Node 24)
+- Python 3.10 or newer
+- PostgreSQL 18 on port 5432 (installed on this computer), with the pgvector extension
+  (installed and enabled by `npm run db:setup`), and no paid AI key
+
+## Quick start
+
+```bash
+npm run db:setup            # one time: create the smartlearn role and database (needs admin)
+npm install                 # root helper (concurrently)
+npm --prefix server install
+npm --prefix client install
+pip install -r ai-service/requirements.txt
+
+npm run db:seed             # create and seed the database (runs the AI indexer if :8000 is up)
+npm run dev                 # API :4000, web :5173, AI :8000
+```
+
+If the AI service was not running during seeding, start the app and open a course as
+a teacher. Use **Reindex** on each material, or upload a new one.
+
+Open http://127.0.0.1:5173 and sign in.
+
+### Demo accounts
+
+Password for every demo account: `Passw0rd!`
+
+| Role | Email |
+| --- | --- |
+| Student | `student@smartlearn.edu` (also `suman.kumari@`, `anand.raj@`, …) |
+| Teacher | `teacher@smartlearn.edu` (CS701 AI, CS702 ML) |
+| Teacher | `swarup.hazra@smartlearn.edu` (CS703 Cloud, CS501 DBMS) |
+| Teacher | `rita.sen@smartlearn.edu` (CS704 Cyber Security) |
+| HOD | `hod.cse@smartlearn.edu` |
+| Administrator | `admin@smartlearn.edu` |
+
+## Main features
+
+**Student** — dashboard, enrolled courses, study materials, weekly timetable,
+own attendance and history, assignment submission,
+marks and feedback, announcements, examination schedule, academic history,
+course-grounded AI tutor.
+
+**Teacher** — assigned courses and sections, class sessions and attendance register,
+material upload (PDF/TXT/MD/CSV) with text extraction and AI indexing, assignments,
+submission review with marks and feedback, notices, exam schedule, class history,
+AI summaries, AI quiz drafts for approval, learning insights.
+
+**HOD** — department totals, course overview, attendance oversight per course,
+department CSV exports.
+
+**Administrator** — user and role management, password reset, academic master data
+(departments, programmes, batches, semesters, sections, courses), active semester,
+audit log, reports.
+
+**AI (RAG)** — documents are chunked, embedded and stored as `vector(384)` rows in the
+`ai_chunks` table (pgvector). A question is answered from the nearest passages of the
+requesting user's permitted resources only, ordered by cosine distance in PostgreSQL. Every answer carries source references and an advisory notice.
+Generated quizzes stay in `draft` until a teacher approves or rejects them.
+
+## Configuration
+
+Copy `.env.example` to `server/.env` (the defaults work without it):
+
+```
+PORT=4000
+JWT_SECRET=change-this
+AI_SERVICE_URL=http://127.0.0.1:8000
+AI_SERVICE_KEY=smartlearn-dev-key
+DATABASE_URL=postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn
+```
+
+The AI service reads the same `DATABASE_URL` to reach the `ai_chunks` table.
+
+For a hosted language model, set these in the environment of the AI service:
+`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `EMBEDDING_MODEL`. Without a
+key the AI service uses a deterministic local embedding and an extractive summariser,
+so the tutor, summaries, quiz drafts and insights still work offline.
+
+## Scripts
+
+```bash
+npm run dev          # run all three services
+npm run build        # type-check and build the client, compile the server
+npm test             # API tests (auth, RBAC, attendance rules, grading limits)
+npm run test:ai      # RAG scope and grounding tests for the AI service
+npm run test:all     # both test suites
+npm run db:seed      # reset and reseed the demo data
+npm run ai           # run only the AI service
+```
+
+## Scope and honesty notes
+
+- This is an **academic prototype**, not a production deployment. It uses synthetic
+  demo data. Real student data needs institutional approval.
+- AI output is advisory. It never changes marks, attendance or official records, and
+  quiz drafts need teacher review.
+- The synopsis specifies **PostgreSQL with pgvector**. The prototype runs on the
+  PostgreSQL 18 server of this computer with pgvector 1.0.0. Embeddings live in an
+  `ai_chunks` table (`vector(384)`, HNSW index) inside the same database, separate from
+  the academic records. `docs/ARCHITECTURE.md` gives the table design.
+- Email sending, SSO, ERP integration, biometric attendance and fee modules are
+  outside the synopsis scope and are not implemented.
+
+## Screenshots
+
+![Student dashboard](docs/screenshots/dashboard-student.png)
+
+![Grounded AI tutor answer with sources](docs/screenshots/tutor-grounded-answer.png)
+
+![Teacher attendance register](docs/screenshots/attendance-register.png)
+
+## Documentation
+
+- `docs/ARCHITECTURE.md` — layers, request flow, RAG pipeline, PostgreSQL mapping
+- `docs/DESIGN.md` — presentation-aligned design: objectives, DFD level 0/1,
+  flowchart, module map (the ER diagram is a separate deliverable)
+- `docs/DATABASE.md` — entities, keys and relationships
+- `docs/API.md` — REST endpoint reference with roles
+- `docs/TESTING.md` — automated and browser tests, T1–T10 mapping, limitations

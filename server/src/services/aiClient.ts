@@ -1,0 +1,110 @@
+import { config } from '../config.js';
+import { HttpError } from '../http.js';
+
+export interface AiSource {
+  document_id: string;
+  title: string;
+  chunk_index: number;
+  score: number;
+  snippet: string;
+}
+
+export interface TutorAnswer {
+  answer: string;
+  sources: AiSource[];
+  grounded: boolean;
+  provider: string;
+  latency_ms: number;
+}
+
+export interface QuizQuestion {
+  question: string;
+  options: string[];
+  answer: string;
+  explanation: string;
+}
+
+async function callAi<T>(path: string, body: unknown, timeoutMs = 45_000): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${config.aiServiceUrl}${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-ai-key': config.aiServiceKey },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new HttpError(502, `AI service error (${res.status})`, text.slice(0, 500));
+    }
+    return (await res.json()) as T;
+  } catch (err) {
+    if (err instanceof HttpError) throw err;
+    throw new HttpError(503, 'AI service is not available. Core academic features still work.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function aiHealth(): Promise<{ status: string; provider?: string } | null> {
+  try {
+    const res = await fetch(`${config.aiServiceUrl}/health`, {
+      signal: AbortSignal.timeout(2500),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as { status: string; provider?: string };
+  } catch {
+    return null;
+  }
+}
+
+export function indexDocument(payload: {
+  document_id: string;
+  course_id: number;
+  title: string;
+  text: string;
+  content_type?: string;
+}): Promise<{ chunks: number }> {
+  return callAi('/ingest', payload);
+}
+
+export function deleteDocument(documentId: string): Promise<{ deleted: number }> {
+  return callAi('/documents/delete', { document_id: documentId });
+}
+
+export function askTutor(payload: {
+  question: string;
+  course_id: number;
+  course_title?: string;
+  allowed_document_ids: string[];
+}): Promise<TutorAnswer> {
+  return callAi('/tutor/ask', payload);
+}
+
+export function summarize(payload: {
+  text?: string;
+  document_id?: string;
+  allowed_document_ids?: string[];
+}): Promise<{ summary: string; provider: string }> {
+  return callAi('/summarize', payload);
+}
+
+export function generateQuiz(payload: {
+  text?: string;
+  document_id?: string;
+  allowed_document_ids?: string[];
+  count?: number;
+}): Promise<{ questions: QuizQuestion[]; provider: string }> {
+  return callAi('/quiz/generate', payload);
+}
+
+export function insights(payload: {
+  course_title: string;
+  attendance_rate: number;
+  attendance_breakdown: Record<string, number>;
+  assignment_stats: { total: number; submitted: number; graded: number; average_marks: number | null };
+  weak_topics?: string[];
+}): Promise<{ insights: string; provider: string }> {
+  return callAi('/insights', payload);
+}

@@ -1,0 +1,24 @@
+import 'dotenv/config';
+import path from 'node:path';
+import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const serverRoot = path.resolve(here, '..');
+
+function resolveFromServer(value: string): string {
+  return path.isAbsolute(value) ? value : path.resolve(serverRoot, value);
+}
+
+export const config = {
+  port: Number(process.env.PORT) || 4000,
+  jwtSecret: process.env.JWT_SECRET ?? 'smartlearn-dev-secret',
+  databaseUrl:
+    process.env.DATABASE_URL ?? 'postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn',
+  uploadDir: resolveFromServer(process.env.UPLOAD_DIR ?? './uploads'),
+  aiServiceUrl: (process.env.AI_SERVICE_URL ?? 'http://127.0.0.1:8000').replace(/\/$/, ''),
+  aiServiceKey: process.env.AI_SERVICE_KEY ?? 'smartlearn-dev-key',
+  tokenTtlSeconds: 60 * 60 * 12,
+};
+
+fs.mkdirSync(config.uploadDir, { recursive: true });

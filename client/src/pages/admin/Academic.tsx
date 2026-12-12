@@ -1,0 +1,390 @@
+import { useState, type FormEvent } from 'react';
+import { api } from '../../lib/api';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  CardHeader,
+  Field,
+  Input,
+  LoadingBlock,
+  Modal,
+  PageHeader,
+  Select,
+  Table,
+  Td,
+  Th,
+  useAsync,
+} from '../../components/ui';
+
+interface Catalog {
+  departments: Array<{ id: number; code: string; name: string }>;
+  programmes: Array<{ id: number; code: string; name: string; department_id: number; duration_years: number }>;
+  batches: Array<{ id: number; name: string; programme_id: number; start_year: number; end_year: number }>;
+  semesters: Array<{ id: number; number: number; academic_year: string; is_active: boolean }>;
+  sections: Array<{ id: number; name: string; programme_id: number; batch_id: number; semester_id: number; programme_code: string; batch_name: string; semester_number: number }>;
+  courses: Array<{ id: number; code: string; title: string; credits: number; department_id: number; department_code: string; semester_number: number }>;
+  activeSemester: { id: number; number: number; academic_year: string } | null;
+}
+
+type Kind = 'department' | 'programme' | 'batch' | 'semester' | 'section' | 'course' | null;
+
+export default function AcademicAdminPage() {
+  const { data, loading, error, reload } = useAsync(() => api.get<Catalog>('/catalog'), []);
+  const [modal, setModal] = useState<Kind>(null);
+  const [message, setMessage] = useState<string | null>(null);
+
+  async function activate(id: number) {
+    try {
+      await api.post(`/semesters/${id}/activate`);
+      setMessage('Active semester updated.');
+      reload();
+    } catch (err) {
+      setMessage((err as Error).message);
+    }
+  }
+
+  async function create(kind: Exclude<Kind, null>, payload: Record<string, unknown>) {
+    await api.post(`/${kind}s`, payload);
+    setMessage(`${kind.charAt(0).toUpperCase()}${kind.slice(1)} created.`);
+    setModal(null);
+    reload();
+  }
+
+  if (loading) return <LoadingBlock />;
+  if (error) return <Alert>{error}</Alert>;
+  if (!data) return null;
+
+  return (
+    <div>
+      <PageHeader
+        title="Academic setup"
+        description="Departments, programmes, batches, semesters, sections and courses form the academic master data."
+        actions={
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setModal('department')}>Department</Button>
+            <Button onClick={() => setModal('programme')}>Programme</Button>
+            <Button onClick={() => setModal('batch')}>Batch</Button>
+            <Button onClick={() => setModal('semester')}>Semester</Button>
+            <Button onClick={() => setModal('section')}>Section</Button>
+            <Button onClick={() => setModal('course')}>Course</Button>
+          </div>
+        }
+      />
+
+      {message ? <Alert tone="blue">{message}</Alert> : null}
+
+      <div className="mt-4 grid gap-6 xl:grid-cols-2">
+        <Card>
+          <CardHeader
+            title="Departments"
+            subtitle={`${data.departments.length} configured`}
+            action={<Button size="sm" variant="secondary" onClick={() => setModal('department')}>Add</Button>}
+          />
+          <Table>
+            <thead>
+              <tr>
+                <Th>Code</Th>
+                <Th>Name</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.departments.map((dept) => (
+                <tr key={dept.id}>
+                  <Td className="font-medium text-slate-800">{dept.code}</Td>
+                  <Td>{dept.name}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Semesters"
+            subtitle={data.activeSemester ? `Active: semester ${data.activeSemester.number} (${data.activeSemester.academic_year})` : 'No active semester'}
+            action={<Button size="sm" variant="secondary" onClick={() => setModal('semester')}>Add</Button>}
+          />
+          <Table>
+            <thead>
+              <tr>
+                <Th>Semester</Th>
+                <Th>Academic year</Th>
+                <Th>Status</Th>
+                <Th />
+              </tr>
+            </thead>
+            <tbody>
+              {data.semesters.map((semester) => (
+                <tr key={semester.id}>
+                  <Td>Sem {semester.number}</Td>
+                  <Td>{semester.academic_year}</Td>
+                  <Td>{semester.is_active ? <Badge tone="green">Active</Badge> : <Badge>Inactive</Badge>}</Td>
+                  <Td>
+                    {!semester.is_active ? (
+                      <Button size="sm" variant="ghost" onClick={() => void activate(semester.id)}>
+                        Activate
+                      </Button>
+                    ) : null}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+
+        <Card>
+          <CardHeader title="Programmes" action={<Button size="sm" variant="secondary" onClick={() => setModal('programme')}>Add</Button>} />
+          <Table>
+            <thead>
+              <tr>
+                <Th>Code</Th>
+                <Th>Name</Th>
+                <Th>Years</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.programmes.map((programme) => (
+                <tr key={programme.id}>
+                  <Td className="font-medium text-slate-800">{programme.code}</Td>
+                  <Td className="text-xs">{programme.name}</Td>
+                  <Td>{programme.duration_years}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+
+        <Card>
+          <CardHeader title="Batches" action={<Button size="sm" variant="secondary" onClick={() => setModal('batch')}>Add</Button>} />
+          <Table>
+            <thead>
+              <tr>
+                <Th>Batch</Th>
+                <Th>Years</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.batches.map((batch) => (
+                <tr key={batch.id}>
+                  <Td className="font-medium text-slate-800">{batch.name}</Td>
+                  <Td className="text-xs">
+                    {batch.start_year}–{batch.end_year}
+                  </Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+
+        <Card>
+          <CardHeader title="Sections" action={<Button size="sm" variant="secondary" onClick={() => setModal('section')}>Add</Button>} />
+          <Table>
+            <thead>
+              <tr>
+                <Th>Section</Th>
+                <Th>Programme</Th>
+                <Th>Batch</Th>
+                <Th>Semester</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.sections.map((section) => (
+                <tr key={section.id}>
+                  <Td className="font-medium text-slate-800">{section.name}</Td>
+                  <Td className="text-xs">{section.programme_code}</Td>
+                  <Td className="text-xs">{section.batch_name}</Td>
+                  <Td className="text-xs">Sem {section.semester_number}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+
+        <Card>
+          <CardHeader title="Courses" action={<Button size="sm" variant="secondary" onClick={() => setModal('course')}>Add</Button>} />
+          <Table>
+            <thead>
+              <tr>
+                <Th>Code</Th>
+                <Th>Title</Th>
+                <Th>Dept</Th>
+                <Th>Sem</Th>
+                <Th>Credits</Th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.courses.map((course) => (
+                <tr key={course.id}>
+                  <Td className="font-medium text-slate-800">{course.code}</Td>
+                  <Td className="text-xs">{course.title}</Td>
+                  <Td className="text-xs">{course.department_code}</Td>
+                  <Td>{course.semester_number}</Td>
+                  <Td>{course.credits}</Td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        </Card>
+      </div>
+
+      {modal ? (
+        <CreateModal
+          kind={modal}
+          catalog={data}
+          onClose={() => setModal(null)}
+          onCreate={(payload) => void create(modal, payload)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function CreateModal({
+  kind,
+  catalog,
+  onClose,
+  onCreate,
+}: {
+  kind: Exclude<Kind, null>;
+  catalog: Catalog;
+  onClose: () => void;
+  onCreate: (payload: Record<string, unknown>) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    const payload: Record<string, unknown> = {};
+    form.forEach((value, key) => {
+      payload[key] = key.endsWith('_id') || ['number', 'credits', 'duration_years', 'start_year', 'end_year', 'semester_number'].includes(key)
+        ? Number(value)
+        : value;
+    });
+    setBusy(true);
+    setError(null);
+    try {
+      await onCreate(payload);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title={`Add ${kind}`}>
+      <form onSubmit={submit} className="space-y-3">
+        {error ? <Alert>{error}</Alert> : null}
+
+        {kind === 'department' ? (
+          <>
+            <Field label="Code"><Input name="code" required maxLength={10} placeholder="CSE" /></Field>
+            <Field label="Name"><Input name="name" required placeholder="Computer Science & Engineering" /></Field>
+          </>
+        ) : null}
+
+        {kind === 'programme' ? (
+          <>
+            <Field label="Code"><Input name="code" required placeholder="BTCS" /></Field>
+            <Field label="Name"><Input name="name" required /></Field>
+            <Field label="Department">
+              <Select name="department_id" required defaultValue="">
+                <option value="">Select</option>
+                {catalog.departments.map((dept) => (
+                  <option key={dept.id} value={dept.id}>{dept.code}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Duration (years)"><Input name="duration_years" type="number" min={1} max={6} defaultValue={4} /></Field>
+          </>
+        ) : null}
+
+        {kind === 'batch' ? (
+          <>
+            <Field label="Batch name"><Input name="name" required placeholder="2025-2029" /></Field>
+            <Field label="Programme">
+              <Select name="programme_id" required defaultValue="">
+                <option value="">Select</option>
+                {catalog.programmes.map((programme) => (
+                  <option key={programme.id} value={programme.id}>{programme.code}</option>
+                ))}
+              </Select>
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Start year"><Input name="start_year" type="number" min={2000} max={2100} required /></Field>
+              <Field label="End year"><Input name="end_year" type="number" min={2000} max={2100} required /></Field>
+            </div>
+          </>
+        ) : null}
+
+        {kind === 'semester' ? (
+          <>
+            <Field label="Semester number"><Input name="number" type="number" min={1} max={12} required /></Field>
+            <Field label="Academic year"><Input name="academic_year" required placeholder="2026-27" /></Field>
+          </>
+        ) : null}
+
+        {kind === 'section' ? (
+          <>
+            <Field label="Section name"><Input name="name" required placeholder="C" /></Field>
+            <Field label="Programme">
+              <Select name="programme_id" required defaultValue="">
+                <option value="">Select</option>
+                {catalog.programmes.map((programme) => (
+                  <option key={programme.id} value={programme.id}>{programme.code}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Batch">
+              <Select name="batch_id" required defaultValue="">
+                <option value="">Select</option>
+                {catalog.batches.map((batch) => (
+                  <option key={batch.id} value={batch.id}>{batch.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Semester">
+              <Select name="semester_id" required defaultValue="">
+                <option value="">Select</option>
+                {catalog.semesters.map((semester) => (
+                  <option key={semester.id} value={semester.id}>Sem {semester.number} ({semester.academic_year})</option>
+                ))}
+              </Select>
+            </Field>
+          </>
+        ) : null}
+
+        {kind === 'course' ? (
+          <>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Course code"><Input name="code" required placeholder="CS705" /></Field>
+              <Field label="Credits"><Input name="credits" type="number" min={1} max={10} defaultValue={3} /></Field>
+            </div>
+            <Field label="Title"><Input name="title" required /></Field>
+            <Field label="Description"><Input name="description" /></Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Department">
+                <Select name="department_id" required defaultValue="">
+                  <option value="">Select</option>
+                  {catalog.departments.map((dept) => (
+                    <option key={dept.id} value={dept.id}>{dept.code}</option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Semester number"><Input name="semester_number" type="number" min={1} max={8} defaultValue={7} /></Field>
+            </div>
+          </>
+        ) : null}
+
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
+          <Button type="submit" loading={busy}>Create</Button>
+        </div>
+      </form>
+    </Modal>
+  );
+}

@@ -1,0 +1,65 @@
+# Database design
+
+Schema source: `server/src/db/schema.sql`, applied to PostgreSQL 18. Twenty academic
+tables, with foreign keys, unique constraints and indexes on the common filters. One
+more table, `ai_chunks`, holds the retrieval vectors for the AI service.
+
+## Academic master data
+
+| Table | Key fields | Relationships |
+| --- | --- | --- |
+| `departments` | `code` (unique), `name` | parent of programmes and courses |
+| `programmes` | `code` (unique), `department_id`, `duration_years` | belongs to a department |
+| `batches` | `name` (unique), `programme_id`, `start_year`, `end_year` | cohort of a programme |
+| `semesters` | `number`, `academic_year`, `is_active`; unique(number, year) | academic period |
+| `sections` | `name`, `programme_id`, `batch_id`, `semester_id`; unique(name, programme, batch, semester) | class group |
+| `courses` | `code` (unique), `title`, `credits`, `department_id`, `semester_number` | belongs to a department |
+
+## People and enrolment
+
+| Table | Key fields | Notes |
+| --- | --- | --- |
+| `users` | `email` (unique), `institutional_id` (unique), `password_hash`, `role`, `status`, academic mapping | roles: student, teacher, hod, admin |
+| `faculty_courses` | `teacher_id`, `course_id`, `section_id`, `semester_id`; unique together | a teacher's assigned class |
+| `enrollments` | `student_id`, `course_id`, `section_id`, `semester_id`; unique together | active/dropped/completed |
+
+## Teaching and assessment
+
+| Table | Key fields | Notes |
+| --- | --- | --- |
+| `timetable` | `section_id`, `course_id`, `teacher_id`, `day_of_week`, times, `room` | weekly slots |
+| `class_sessions` | `course_id`, `section_id`, `teacher_id`, `session_date`, `start_time`, `status`; unique(course, section, date, time) | scheduled/completed/cancelled |
+| `attendance` | `session_id`, `student_id`, `status`, `marked_by`; unique(session, student) | present/absent/late/excused; duplicates blocked |
+| `resources` | `course_id`, `uploader_id`, file metadata, `text_content`, `audience`, `status`, `version` | pending/indexed/failed |
+| `assignments` | `course_id`, `section_id`, `teacher_id`, `due_at`, `max_marks` | one per task |
+| `submissions` | `assignment_id`, `student_id`, file, `status`, `marks`, `feedback`; unique(assignment, student) | submitted/late/reviewed |
+| `announcements` | `author_id`, `title`, `body`, `audience`, `course_id`, `department_id`, `pinned` | role-scoped feed |
+| `exams` | `course_id`, `section_id`, `exam_type`, `exam_date`, `start_time`, `duration_minutes`, `room` | published schedule |
+
+## AI and audit
+
+| Table | Key fields | Notes |
+| --- | --- | --- |
+| `ai_chunks` | `document_id`, `resource_id`, `course_id`, `title`, `chunk_index`, `text`, `embedding vector(384)` | owned by the AI service; never joined to academic records |
+| `ai_interactions` | `user_id`, `course_id`, `mode`, `question`, `answer`, `sources_json`, `latency_ms`, `grounded` | limited telemetry, not used as model knowledge |
+| `ai_quizzes` | `course_id`, `resource_id`, `created_by`, `questions_json`, `status`, `reviewed_by` | draft/approved/rejected |
+| `audit_logs` | `actor_id`, `action`, `target_type`, `target_id`, `summary`, `created_at` | no passwords or unnecessary personal data |
+
+## Rules enforced in code
+
+- Attendance is accepted only for an enrolled student in the session's course and
+  section, and only from the assigned teacher or an administrator.
+- Re-saving attendance updates the existing row instead of inserting a duplicate.
+- Marks cannot exceed the assignment maximum; a reviewed submission cannot be replaced
+  by the student.
+- Students read only their own attendance, submissions and course materials; faculty
+  materials are hidden from them.
+- Department and exam notices are visible only inside the matching scope.
+
+## Indexes
+
+Users by role, enrolments by student and course, faculty assignment by teacher,
+sessions by course and date, attendance by student, resources by course, assignments by
+course, submissions by assignment, announcements by date, exams by section and date,
+AI interactions by user. `ai_chunks` has an HNSW index on `embedding` (cosine distance)
+and btree indexes on `document_id` and `course_id`.

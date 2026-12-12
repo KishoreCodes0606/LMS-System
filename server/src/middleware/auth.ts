@@ -1,0 +1,61 @@
+import type { NextFunction, Request, Response } from 'express';
+import { db } from '../db.js';
+import { HttpError } from '../http.js';
+import { verifyToken, type SessionUser } from '../auth.js';
+
+declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace
+  namespace Express {
+    interface Request {
+      user?: SessionUser;
+    }
+  }
+}
+
+async function loadUser(id: number): Promise<SessionUser | null> {
+  const row = await db.one(
+    `SELECT id, email, role, full_name, department_id, programme_id, batch_id, semester_id,
+            section_id, institutional_id, status
+       FROM users WHERE id = ?`,
+    [id],
+  );
+  if (!row || row.status !== 'active') return null;
+  return row as unknown as SessionUser;
+}
+
+export function authenticate(req: Request, _res: Response, next: NextFunction): void {
+  const header = req.headers.authorization;
+  if (!header?.startsWith('Bearer ')) {
+    next(new HttpError(401, 'Authentication required'));
+    return;
+  }
+  const payload = verifyToken(header.slice(7));
+  if (!payload) {
+    next(new HttpError(401, 'Session expired or invalid'));
+    return;
+  }
+  loadUser(payload.userId)
+    .then((user) => {
+      if (!user) {
+        next(new HttpError(401, 'Account is not active'));
+        return;
+      }
+      req.user = user;
+      next();
+    })
+    .catch(next);
+}
+
+export function requireRole(...roles: SessionUser['role'][]) {
+  return (req: Request, _res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      next(new HttpError(401, 'Authentication required'));
+      return;
+    }
+    if (!roles.includes(req.user.role)) {
+      next(new HttpError(403, 'You do not have permission for this action'));
+      return;
+    }
+    next();
+  };
+}

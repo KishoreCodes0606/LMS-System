@@ -1,0 +1,21 @@
+{
+  "name": "smartlearn",
+  "private": true,
+  "version": "1.0.0",
+  "description": "SmartLearn: AI-powered learning management and academic automation system",
+  "scripts": {
+    "install:all": "npm install && npm --prefix server install && npm --prefix client install && pip install -r ai-service/requirements.txt",
+    "setup": "npm run db:seed",
+    "db:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-postgres.ps1",
+    "db:seed": "npm --prefix server run seed",
+    "dev": "concurrently -n api,web,ai -c cyan,green,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\" \"npm run ai\"",
+    "ai": "python -m uvicorn app.main:app --app-dir ai-service --host 127.0.0.1 --port 8000",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "test": "npm --prefix server test",
+    "test:ai": "python -m unittest discover -s ai-service/tests -v",
+    "test:all": "npm test && npm run test:ai"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0"
+  }
+}

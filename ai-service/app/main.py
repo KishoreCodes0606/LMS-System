@@ -1,0 +1,138 @@
+"""SmartLearn AI service: document indexing, grounded Q&A, summaries and quiz drafts."""
+
+from __future__ import annotations
+
+import os
+import time
+from typing import Any
+
+from fastapi import Depends, FastAPI, Header, HTTPException
+from pydantic import BaseModel, Field
+
+from . import embeddings, llm, service, store
+
+SERVICE_KEY = os.getenv("AI_SERVICE_KEY", "smartlearn-dev-key")
+
+app = FastAPI(
+    title="SmartLearn AI Service",
+    version="1.0.0",
+    description="Retrieval-augmented study assistant. Never writes official academic records.",
+)
+
+
+def require_key(x_ai_key: str | None = Header(default=None)) -> None:
+    if x_ai_key != SERVICE_KEY:
+        raise HTTPException(status_code=401, detail="Invalid AI service key")
+
+
+class IngestRequest(BaseModel):
+    document_id: str
+    course_id: int
+    title: str
+    text: str = Field(min_length=20, max_length=400_000)
+    content_type: str | None = None
+
+
+class DeleteRequest(BaseModel):
+    document_id: str
+
+
+class AskRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=1000)
+    course_id: int
+    course_title: str | None = None
+    allowed_document_ids: list[str] = Field(default_factory=list)
+
+
+class SummarizeRequest(BaseModel):
+    text: str | None = None
+    document_id: str | None = None
+    allowed_document_ids: list[str] = Field(default_factory=list)
+
+
+class QuizRequest(BaseModel):
+    text: str | None = None
+    document_id: str | None = None
+    allowed_document_ids: list[str] = Field(default_factory=list)
+    count: int = Field(default=5, ge=1, le=10)
+
+
+class InsightsRequest(BaseModel):
+    course_title: str
+    attendance_rate: float
+    attendance_breakdown: dict[str, int] = Field(default_factory=dict)
+    assignment_stats: dict[str, Any] = Field(default_factory=dict)
+    weak_topics: list[str] = Field(default_factory=list)
+
+
+@app.on_event("startup")
+def startup() -> None:
+    try:
+        store.init_db()
+    except Exception as error:  # keep the service up; ingest and retrieval report the error
+        print(f"WARNING: cannot prepare the chunk store: {error}")
+
+
+@app.get("/health")
+def health() -> dict[str, Any]:
+    return {
+        "status": "ok",
+        "service": "smartlearn-ai",
+        "llm_provider": llm.provider_name(),
+        "embedding_provider": embeddings.provider_name(),
+        **store.stats(),
+    }
+
+
+@app.post("/ingest", dependencies=[Depends(require_key)])
+def ingest(request: IngestRequest) -> dict[str, Any]:
+    try:
+        chunks = service.ingest(request.document_id, request.course_id, request.title, request.text)
+    except ValueError as error:
+        raise HTTPException(status_code=422, detail=str(error)) from error
+    return {"document_id": request.document_id, "chunks": chunks}
+
+
+@app.post("/documents/delete", dependencies=[Depends(require_key)])
+def delete_document(request: DeleteRequest) -> dict[str, int]:
+    return {"deleted": store.delete_document(request.document_id)}
+
+
+@app.post("/tutor/ask", dependencies=[Depends(require_key)])
+def ask(request: AskRequest) -> dict[str, Any]:
+    started = time.perf_counter()
+    result = service.tutor(
+        question=request.question,
+        course_id=request.course_id,
+        course_title=request.course_title or f"Course {request.course_id}",
+        allowed_document_ids=request.allowed_document_ids,
+    )
+    result["latency_ms"] = int((time.perf_counter() - started) * 1000)
+    return result
+
+
+@app.post("/summarize", dependencies=[Depends(require_key)])
+def summarize(request: SummarizeRequest) -> dict[str, Any]:
+    text = request.text
+    if not text and request.document_id:
+        chunks = store.get_document_chunks(request.document_id)
+        text = "\n\n".join(chunk["text"] for chunk in chunks)
+    if not text:
+        raise HTTPException(status_code=400, detail="Provide text or a document_id")
+    return service.summarise(text)
+
+
+@app.post("/quiz/generate", dependencies=[Depends(require_key)])
+def quiz_generate(request: QuizRequest) -> dict[str, Any]:
+    text = request.text
+    if not text and request.document_id:
+        chunks = store.get_document_chunks(request.document_id)
+        text = "\n\n".join(chunk["text"] for chunk in chunks)
+    if not text:
+        raise HTTPException(status_code=400, detail="Provide text or a document_id")
+    return service.draft_quiz(text, request.count)
+
+
+@app.post("/insights", dependencies=[Depends(require_key)])
+def insights(request: InsightsRequest) -> dict[str, Any]:
+    return service.learning_insights(request.model_dump())

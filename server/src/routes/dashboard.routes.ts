@@ -1,0 +1,187 @@
+import { Router } from 'express';
+import { db } from '../db.js';
+import { asyncHandler } from '../http.js';
+import { authenticate } from '../middleware/auth.js';
+import { scopeFor } from '../services/access.js';
+
+export const dashboardRouter = Router();
+dashboardRouter.use(authenticate);
+
+async function attendanceRate(studentId: number): Promise<number | null> {
+  const row = await db.one<{ eligible: number; attended: number | null }>(
+    `SELECT COUNT(a.id) AS eligible,
+            SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
+       FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
+      WHERE a.student_id = ? AND cs.status = 'completed'`,
+    [studentId],
+  );
+  const eligible = row?.eligible ?? 0;
+  if (!eligible) return null;
+  return Math.round(((row?.attended ?? 0) / eligible) * 1000) / 10;
+}
+
+dashboardRouter.get(
+  '/',
+  asyncHandler(async (req, res) => {
+    const user = req.user!;
+    const today = new Date().toISOString().slice(0, 10);
+
+    if (user.role === 'student') {
+      const courses = await db.one<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM enrollments WHERE student_id = ? AND status = 'active'",
+        [user.id],
+      );
+      const pending = await db.one<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM assignments a
+           JOIN enrollments e ON e.course_id = a.course_id AND e.section_id = a.section_id
+           LEFT JOIN submissions s ON s.assignment_id = a.id AND s.student_id = e.student_id
+          WHERE e.student_id = ? AND e.status = 'active' AND s.id IS NULL AND a.due_at >= ?`,
+        [user.id, new Date().toISOString()],
+      );
+      const exams = await db.all(
+        `SELECT e.*, c.code, c.title AS course_title FROM exams e
+           JOIN courses c ON c.id = e.course_id
+           JOIN enrollments en ON en.course_id = e.course_id AND en.section_id = e.section_id
+          WHERE en.student_id = ? AND e.exam_date >= ?
+          ORDER BY e.exam_date, e.start_time LIMIT 5`,
+        [user.id, today],
+      );
+      const upcoming = await db.all(
+        `SELECT a.id, a.title, a.due_at, a.max_marks, c.code AS course_code,
+                s.status AS submission_status, s.marks
+           FROM assignments a
+           JOIN enrollments e ON e.course_id = a.course_id AND e.section_id = a.section_id
+           JOIN courses c ON c.id = a.course_id
+           LEFT JOIN submissions s ON s.assignment_id = a.id AND s.student_id = e.student_id
+          WHERE e.student_id = ? AND e.status = 'active'
+          ORDER BY a.due_at DESC LIMIT 8`,
+        [user.id],
+      );
+      const resourceCount = await db.one<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM resources r
+           JOIN enrollments e ON e.course_id = r.course_id
+          WHERE e.student_id = ? AND e.status = 'active' AND r.audience IN ('students','all')`,
+        [user.id],
+      );
+      res.json({
+        role: 'student',
+        stats: {
+          courses: courses?.n ?? 0,
+          attendance_percent: await attendanceRate(user.id),
+          pending_assignments: pending?.n ?? 0,
+          materials: resourceCount?.n ?? 0,
+        },
+        upcoming_assignments: upcoming,
+        upcoming_exams: exams,
+      });
+      return;
+    }
+
+    if (user.role === 'teacher') {
+      const courses = (await scopeFor(user)).courseIds;
+      const ids = courses.length ? courses : [-1];
+      const sections = await db.all<{ section_id: number; course_id: number }>(
+        'SELECT fc.section_id, fc.course_id FROM faculty_courses fc WHERE fc.teacher_id = ?',
+        [user.id],
+      );
+      const pendingSubmissions = await db.one<{ n: number }>(
+        `SELECT COUNT(*) AS n FROM submissions s
+           JOIN assignments a ON a.id = s.assignment_id
+          WHERE a.teacher_id = ? AND s.status IN ('submitted','late')`,
+        [user.id],
+      );
+      const todaysClasses = await db.all(
+        `SELECT t.*, c.code, c.title, s.name AS section_name
+           FROM timetable t JOIN courses c ON c.id = t.course_id JOIN sections s ON s.id = t.section_id
+          WHERE t.teacher_id = ? AND t.day_of_week = ?
+          ORDER BY t.start_time`,
+        [user.id, new Date().getDay() === 0 ? 7 : new Date().getDay()],
+      );
+      const sessionsNeedingMarks = await db.all(
+        `SELECT cs.id, cs.session_date, cs.topic, c.code
+           FROM class_sessions cs JOIN courses c ON c.id = cs.course_id
+          WHERE cs.teacher_id = ? AND cs.status = 'scheduled' AND cs.session_date <= ?
+          ORDER BY cs.session_date DESC LIMIT 5`,
+        [user.id, today],
+      );
+      const drafts = await db.all(
+        `SELECT q.id, q.title, q.created_at, c.code FROM ai_quizzes q JOIN courses c ON c.id = q.course_id
+          WHERE q.course_id IN (${ids.map(() => '?').join(',')}) AND q.status = 'draft'
+          ORDER BY q.created_at DESC LIMIT 5`,
+        ids,
+      );
+      res.json({
+        role: 'teacher',
+        stats: {
+          courses: courses.length,
+          classes: sections.length,
+          pending_submissions: pendingSubmissions?.n ?? 0,
+          draft_quizzes: drafts.length,
+        },
+        today_classes: todaysClasses,
+        sessions_needing_marks: sessionsNeedingMarks,
+        drafts,
+      });
+      return;
+    }
+
+    if (user.role === 'hod') {
+      const deptId = user.department_id ?? -1;
+      const stats = await db.one<Record<string, number>>(
+        `SELECT
+           (SELECT COUNT(*) FROM users WHERE role = 'student' AND department_id = ? AND status = 'active') AS students,
+           (SELECT COUNT(*) FROM users WHERE role IN ('teacher','hod') AND department_id = ? AND status = 'active') AS faculty,
+           (SELECT COUNT(*) FROM courses WHERE department_id = ?) AS courses,
+           (SELECT COUNT(*) FROM programmes WHERE department_id = ?) AS programmes`,
+        [deptId, deptId, deptId, deptId],
+      );
+      const attendance = await db.one<{ eligible: number; attended: number | null }>(
+        `SELECT COUNT(a.id) AS eligible,
+                SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
+           FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
+           JOIN courses c ON c.id = cs.course_id
+          WHERE cs.status = 'completed' AND c.department_id = ?`,
+        [deptId],
+      );
+      const courses = await db.all(
+        `SELECT c.id, c.code, c.title,
+                (SELECT COUNT(DISTINCT e.student_id) FROM enrollments e WHERE e.course_id = c.id) AS students,
+                (SELECT string_agg(DISTINCT u.full_name, ',') FROM faculty_courses fc JOIN users u ON u.id = fc.teacher_id WHERE fc.course_id = c.id) AS teacher
+           FROM courses c WHERE c.department_id = ? ORDER BY c.code`,
+        [deptId],
+      );
+      const eligible = attendance?.eligible ?? 0;
+      res.json({
+        role: 'hod',
+        stats: {
+          ...(stats ?? {}),
+          attendance_percent: eligible
+            ? Math.round(((attendance?.attended ?? 0) / eligible) * 1000) / 10
+            : null,
+        },
+        courses,
+      });
+      return;
+    }
+
+    const stats = await db.one<Record<string, number>>(
+      `SELECT
+         (SELECT COUNT(*) FROM users WHERE status = 'active') AS users,
+         (SELECT COUNT(*) FROM users WHERE role = 'student' AND status = 'active') AS students,
+         (SELECT COUNT(*) FROM users WHERE role IN ('teacher','hod') AND status = 'active') AS faculty,
+         (SELECT COUNT(*) FROM courses) AS courses,
+         (SELECT COUNT(*) FROM resources) AS resources,
+         (SELECT COUNT(*) FROM resources WHERE status = 'indexed') AS indexed_resources,
+         (SELECT COUNT(*) FROM ai_interactions) AS ai_questions`,
+    );
+    const recentAudit = await db.all(
+      `SELECT l.*, u.full_name AS actor_name FROM audit_logs l
+         LEFT JOIN users u ON u.id = l.actor_id ORDER BY l.created_at DESC LIMIT 8`,
+    );
+    const perDepartment = await db.all(
+      `SELECT d.code, COUNT(u.id) AS users FROM departments d
+         LEFT JOIN users u ON u.department_id = d.id GROUP BY d.id ORDER BY d.code`,
+    );
+    res.json({ role: 'admin', stats: stats ?? {}, recent_audit: recentAudit, departments: perDepartment });
+  }),
+);
