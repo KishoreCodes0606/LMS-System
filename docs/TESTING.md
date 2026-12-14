@@ -8,7 +8,9 @@ search index.
 
 ## Automated API tests
 
-Command: `npm test` (server). Result: **20 of 20 passed**.
+Command: `npm test` (server). Result: **34 passed, 1 skipped** (13 December 2026; the
+skip is the today's-classes case, which skips itself on a Sunday). Earlier run before
+Phase 2: 20 of 20 passed.
 Command: `npm run test:ai` (AI service). Result: **5 of 5 passed**.
 
 | Suite | Case | Expected | Result |

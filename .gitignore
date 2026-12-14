@@ -14,3 +14,6 @@ smartlearn-data/
 .cloud-attachments/
 .freebuff/
 .DS_Store
+# Review package built for hand-off; not part of the source tree.
+SmartLearn_Student_Portal_Final_Review.zip
+*.zip

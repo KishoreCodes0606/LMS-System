@@ -19,7 +19,7 @@ more table, `ai_chunks`, holds the retrieval vectors for the AI service.
 
 | Table | Key fields | Notes |
 | --- | --- | --- |
-| `users` | `email` (unique), `institutional_id` (unique), `password_hash`, `role`, `status`, academic mapping | roles: student, teacher, hod, admin |
+| `users` | `email` (unique), `institutional_id` (unique), `password_hash`, `role`, `status`, `phone`, `address`, academic mapping | roles: student, teacher, hod, admin; a user may edit only `phone` and `address` |
 | `faculty_courses` | `teacher_id`, `course_id`, `section_id`, `semester_id`; unique together | a teacher's assigned class |
 | `enrollments` | `student_id`, `course_id`, `section_id`, `semester_id`; unique together | active/dropped/completed |
 
@@ -34,7 +34,8 @@ more table, `ai_chunks`, holds the retrieval vectors for the AI service.
 | `assignments` | `course_id`, `section_id`, `teacher_id`, `due_at`, `max_marks` | one per task |
 | `submissions` | `assignment_id`, `student_id`, file, `status`, `marks`, `feedback`; unique(assignment, student) | submitted/late/reviewed |
 | `announcements` | `author_id`, `title`, `body`, `audience`, `course_id`, `department_id`, `pinned` | role-scoped feed |
-| `exams` | `course_id`, `section_id`, `exam_type`, `exam_date`, `start_time`, `duration_minutes`, `room` | published schedule |
+| `exams` | `course_id`, `section_id`, `exam_type`, `exam_date`, `start_time`, `duration_minutes`, `max_marks`, `room`, `results_published` | published schedule; marks hidden until results are published |
+| `exam_results` | `exam_id`, `student_id`, `marks`, `graded_by`, `graded_at`; unique(exam, student) | teacher-entered examination marks |
 
 ## AI and audit
 
@@ -44,6 +45,7 @@ more table, `ai_chunks`, holds the retrieval vectors for the AI service.
 | `ai_interactions` | `user_id`, `course_id`, `mode`, `question`, `answer`, `sources_json`, `latency_ms`, `grounded` | limited telemetry, not used as model knowledge |
 | `ai_quizzes` | `course_id`, `resource_id`, `created_by`, `questions_json`, `status`, `reviewed_by` | draft/approved/rejected |
 | `audit_logs` | `actor_id`, `action`, `target_type`, `target_id`, `summary`, `created_at` | no passwords or unnecessary personal data |
+| `notifications` | `user_id`, `type`, `title`, `body`, `link`, `course_id`, `dedupe_key`, `read_at` | one row per recipient; unique(user_id, dedupe_key) blocks duplicates |
 
 ## Rules enforced in code
 

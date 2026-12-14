@@ -146,11 +146,30 @@ reportsRouter.get(
   requireRole('admin'),
   asyncHandler(async (req, res) => {
     const limit = Math.min(Number(req.query.limit) || 100, 500);
+    const action = typeof req.query.action === 'string' && req.query.action ? req.query.action : null;
+    const targetType = typeof req.query.target_type === 'string' && req.query.target_type ? req.query.target_type : null;
+    const q = typeof req.query.q === 'string' && req.query.q.trim() ? `%${req.query.q.trim()}%` : null;
+    const filters: string[] = [];
+    const params: Array<string | number> = [];
+    if (action) {
+      filters.push('l.action = ?');
+      params.push(action);
+    }
+    if (targetType) {
+      filters.push('l.target_type = ?');
+      params.push(targetType);
+    }
+    if (q) {
+      filters.push('(u.full_name ILIKE ? OR l.summary ILIKE ? OR l.target_id = ?)');
+      params.push(q, q, String(req.query.q).trim());
+    }
+    const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
     const rows = await db.all(
       `SELECT l.id, l.action, l.target_type, l.target_id, l.summary, l.created_at, u.full_name AS actor
          FROM audit_logs l LEFT JOIN users u ON u.id = l.actor_id
+         ${where}
         ORDER BY l.created_at DESC LIMIT ?`,
-      [limit],
+      [...params, limit],
     );
     res.json({ logs: rows });
   }),

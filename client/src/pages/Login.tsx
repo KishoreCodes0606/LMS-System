@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { Alert, Button, Field, Input } from '../components/ui';
+import { BCETLogo, INSTITUTION_NAME, INSTITUTION_LOCATION } from '../components/BCETLogo';
 
 const DEMO = [
   { role: 'Student', email: 'student@smartlearn.edu', note: 'Courses, attendance, assignments, AI tutor' },
@@ -20,10 +21,15 @@ export default function LoginPage() {
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    const nextEmail = email.trim().toLowerCase();
+    if (!nextEmail || !password) {
+      setError('Please enter your institutional email and password.');
+      return;
+    }
     setLoading(true);
     setError(null);
     try {
-      await login(email.trim(), password);
+      await login(nextEmail, password);
       navigate('/', { replace: true });
     } catch (err) {
       setError((err as Error).message);
@@ -40,10 +46,13 @@ export default function LoginPage() {
         <div className="relative flex h-full flex-col justify-between gap-10">
           <div>
             <div className="flex items-center gap-3">
-              <span className="grid h-10 w-10 place-items-center rounded-xl bg-brand-500 text-sm font-bold">SL</span>
-              <div>
-                <p className="font-semibold">SmartLearn</p>
-                <p className="text-xs text-slate-400">AI-powered LMS & academic automation</p>
+              <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-white p-1.5">
+                <BCETLogo height={44} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-base font-semibold leading-tight">SmartLearn</p>
+                <p className="mt-0.5 text-xs leading-snug text-slate-300">{INSTITUTION_NAME}</p>
+                <p className="text-[11px] text-slate-400">{INSTITUTION_LOCATION}</p>
               </div>
             </div>
             <h1 className="mt-12 max-w-md text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">

@@ -103,6 +103,49 @@ catalogRouter.post(
   }),
 );
 
+catalogRouter.put(
+  '/programmes/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const body = parse(
+      z.object({
+        code: z.string().min(2).max(20),
+        name: z.string().min(2),
+        department_id: z.coerce.number().int().positive(),
+        duration_years: z.coerce.number().int().min(1).max(6),
+      }),
+      req.body,
+    );
+    const changed = await db.exec(
+      'UPDATE programmes SET code = ?, name = ?, department_id = ?, duration_years = ? WHERE id = ?',
+      [body.code.toUpperCase(), body.name, body.department_id, body.duration_years, id],
+    );
+    if (!changed) throw new HttpError(404, 'Programme not found');
+    audit(req.user!.id, 'update', 'programme', id, body.code);
+    res.json({ ok: true });
+  }),
+);
+
+catalogRouter.delete(
+  '/programmes/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const used = await db.one<{ n: number }>(
+      `SELECT (SELECT COUNT(*) FROM batches WHERE programme_id = ?)
+            + (SELECT COUNT(*) FROM sections WHERE programme_id = ?)
+            + (SELECT COUNT(*) FROM users WHERE programme_id = ?) AS n`,
+      [id, id, id],
+    );
+    if ((used?.n ?? 0) > 0) throw new HttpError(409, 'Programme is in use by batches, sections or users');
+    const changed = await db.exec('DELETE FROM programmes WHERE id = ?', [id]);
+    if (!changed) throw new HttpError(404, 'Programme not found');
+    audit(req.user!.id, 'delete', 'programme', id, '');
+    res.json({ ok: true });
+  }),
+);
+
 // ---- Batches ---------------------------------------------------------------
 catalogRouter.post(
   '/batches',
@@ -125,6 +168,49 @@ catalogRouter.post(
       body.end_year,
     ]);
     res.status(201).json({ id });
+  }),
+);
+
+catalogRouter.put(
+  '/batches/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const body = parse(
+      z.object({
+        name: z.string().min(3),
+        programme_id: z.coerce.number().int().positive(),
+        start_year: z.coerce.number().int().min(2000).max(2100),
+        end_year: z.coerce.number().int().min(2000).max(2100),
+      }),
+      req.body,
+    );
+    if (body.end_year <= body.start_year) throw new HttpError(400, 'End year must be after start year');
+    const changed = await db.exec(
+      'UPDATE batches SET name = ?, programme_id = ?, start_year = ?, end_year = ? WHERE id = ?',
+      [body.name, body.programme_id, body.start_year, body.end_year, id],
+    );
+    if (!changed) throw new HttpError(404, 'Batch not found');
+    audit(req.user!.id, 'update', 'batch', id, body.name);
+    res.json({ ok: true });
+  }),
+);
+
+catalogRouter.delete(
+  '/batches/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const used = await db.one<{ n: number }>(
+      `SELECT (SELECT COUNT(*) FROM sections WHERE batch_id = ?)
+            + (SELECT COUNT(*) FROM users WHERE batch_id = ?) AS n`,
+      [id, id],
+    );
+    if ((used?.n ?? 0) > 0) throw new HttpError(409, 'Batch is in use by sections or users');
+    const changed = await db.exec('DELETE FROM batches WHERE id = ?', [id]);
+    if (!changed) throw new HttpError(404, 'Batch not found');
+    audit(req.user!.id, 'delete', 'batch', id, '');
+    res.json({ ok: true });
   }),
 );
 
@@ -164,6 +250,54 @@ catalogRouter.post(
   }),
 );
 
+catalogRouter.put(
+  '/semesters/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const body = parse(
+      z.object({ number: z.coerce.number().int().min(1).max(12), academic_year: z.string().min(4).max(20) }),
+      req.body,
+    );
+    try {
+      const changed = await db.exec('UPDATE semesters SET number = ?, academic_year = ? WHERE id = ?', [
+        body.number,
+        body.academic_year,
+        id,
+      ]);
+      if (!changed) throw new HttpError(404, 'Semester not found');
+    } catch (err) {
+      if (err instanceof HttpError) throw err;
+      throw new HttpError(409, 'That semester number and academic year already exist');
+    }
+    audit(req.user!.id, 'update', 'semester', id, `${body.number} ${body.academic_year}`);
+    res.json({ ok: true });
+  }),
+);
+
+catalogRouter.delete(
+  '/semesters/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const row = await db.one<{ is_active: boolean }>('SELECT is_active FROM semesters WHERE id = ?', [id]);
+    if (!row) throw new HttpError(404, 'Semester not found');
+    if (row.is_active) throw new HttpError(409, 'This is the active semester. Activate another semester first.');
+    const used = await db.one<{ n: number }>(
+      `SELECT (SELECT COUNT(*) FROM sections WHERE semester_id = ?)
+            + (SELECT COUNT(*) FROM enrollments WHERE semester_id = ?)
+            + (SELECT COUNT(*) FROM faculty_courses WHERE semester_id = ?)
+            + (SELECT COUNT(*) FROM exams WHERE semester_id = ?)
+            + (SELECT COUNT(*) FROM users WHERE semester_id = ?) AS n`,
+      [id, id, id, id, id],
+    );
+    if ((used?.n ?? 0) > 0) throw new HttpError(409, 'Semester is in use by sections, enrolments, classes or exams');
+    await db.exec('DELETE FROM semesters WHERE id = ?', [id]);
+    audit(req.user!.id, 'delete', 'semester', id, '');
+    res.json({ ok: true });
+  }),
+);
+
 // ---- Sections --------------------------------------------------------------
 catalogRouter.post(
   '/sections',
@@ -183,6 +317,58 @@ catalogRouter.post(
       [body.name, body.programme_id, body.batch_id, body.semester_id],
     );
     res.status(201).json({ id });
+  }),
+);
+
+catalogRouter.put(
+  '/sections/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const body = parse(
+      z.object({
+        name: z.string().min(1).max(10),
+        programme_id: z.coerce.number().int().positive(),
+        batch_id: z.coerce.number().int().positive(),
+        semester_id: z.coerce.number().int().positive(),
+      }),
+      req.body,
+    );
+    const batch = await db.one<{ programme_id: number }>('SELECT programme_id FROM batches WHERE id = ?', [
+      body.batch_id,
+    ]);
+    if (!batch) throw new HttpError(400, 'Batch does not exist');
+    if (Number(batch.programme_id) !== body.programme_id) {
+      throw new HttpError(400, 'The chosen batch belongs to another programme');
+    }
+    const changed = await db.exec(
+      'UPDATE sections SET name = ?, programme_id = ?, batch_id = ?, semester_id = ? WHERE id = ?',
+      [body.name, body.programme_id, body.batch_id, body.semester_id, id],
+    );
+    if (!changed) throw new HttpError(404, 'Section not found');
+    audit(req.user!.id, 'update', 'section', id, body.name);
+    res.json({ ok: true });
+  }),
+);
+
+catalogRouter.delete(
+  '/sections/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const used = await db.one<{ n: number }>(
+      `SELECT (SELECT COUNT(*) FROM enrollments WHERE section_id = ?)
+            + (SELECT COUNT(*) FROM faculty_courses WHERE section_id = ?)
+            + (SELECT COUNT(*) FROM timetable WHERE section_id = ?)
+            + (SELECT COUNT(*) FROM exams WHERE section_id = ?)
+            + (SELECT COUNT(*) FROM users WHERE section_id = ?) AS n`,
+      [id, id, id, id, id],
+    );
+    if ((used?.n ?? 0) > 0) throw new HttpError(409, 'Section is in use by enrolments, classes, timetable or exams');
+    const changed = await db.exec('DELETE FROM sections WHERE id = ?', [id]);
+    if (!changed) throw new HttpError(404, 'Section not found');
+    audit(req.user!.id, 'delete', 'section', id, '');
+    res.json({ ok: true });
   }),
 );
 
@@ -232,6 +418,30 @@ catalogRouter.put(
       body.semester_number,
       id,
     ]);
+    res.json({ ok: true });
+  }),
+);
+
+catalogRouter.delete(
+  '/courses/:id',
+  requireRole('admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const used = await db.one<{ n: number }>(
+      `SELECT (SELECT COUNT(*) FROM enrollments WHERE course_id = ?)
+            + (SELECT COUNT(*) FROM faculty_courses WHERE course_id = ?)
+            + (SELECT COUNT(*) FROM assignments WHERE course_id = ?)
+            + (SELECT COUNT(*) FROM resources WHERE course_id = ?)
+            + (SELECT COUNT(*) FROM exams WHERE course_id = ?)
+            + (SELECT COUNT(*) FROM timetable WHERE course_id = ?) AS n`,
+      [id, id, id, id, id, id],
+    );
+    if ((used?.n ?? 0) > 0) {
+      throw new HttpError(409, 'Course has academic records. Keep it, or remove its allocations first.');
+    }
+    const changed = await db.exec('DELETE FROM courses WHERE id = ?', [id]);
+    if (!changed) throw new HttpError(404, 'Course not found');
+    audit(req.user!.id, 'delete', 'course', id, '');
     res.json({ ok: true });
   }),
 );
@@ -309,6 +519,44 @@ catalogRouter.delete(
 );
 
 // ---- Timetable -------------------------------------------------------------
+
+function minutesOfTime(time: string): number {
+  const [hours, minutes] = time.split(':').map(Number);
+  return (hours || 0) * 60 + (minutes || 0);
+}
+
+/** A section, a teacher and a room can each hold only one class per time slot. */
+async function assertSlotFree(
+  exceptId: number | null,
+  slot: { section_id: number; teacher_id: number; day_of_week: number; start_time: string; end_time: string; room: string },
+): Promise<void> {
+  const rows = await db.all<{
+    section_id: number;
+    teacher_id: number;
+    start_time: string;
+    end_time: string;
+    room: string;
+  }>('SELECT section_id, teacher_id, start_time, end_time, room FROM timetable WHERE day_of_week = ?', [
+    slot.day_of_week,
+  ]);
+  const start = minutesOfTime(slot.start_time);
+  const end = minutesOfTime(slot.end_time);
+  if (end <= start) throw new HttpError(400, 'The end time must be after the start time');
+  for (const row of rows) {
+    const rowStart = minutesOfTime(row.start_time);
+    const rowEnd = minutesOfTime(row.end_time);
+    if (start >= rowEnd || end <= rowStart) continue;
+    if (Number(row.section_id) === slot.section_id) {
+      throw new HttpError(409, 'This section already has a class in that time slot');
+    }
+    if (Number(row.teacher_id) === slot.teacher_id) {
+      throw new HttpError(409, 'This teacher already has a class in that time slot');
+    }
+    if (row.room && row.room.trim().toLowerCase() === slot.room.trim().toLowerCase()) {
+      throw new HttpError(409, `Room ${slot.room} is already used in that time slot`);
+    }
+  }
+}
 catalogRouter.get(
   '/timetable',
   asyncHandler(async (req, res) => {
@@ -357,12 +605,7 @@ catalogRouter.post(
       req.body,
     );
     if (!(await canManageCourse(req.user!, body.course_id))) throw new HttpError(403, 'Not your course');
-    const clash = await db.one(
-      `SELECT id FROM timetable WHERE section_id = ? AND day_of_week = ?
-        AND ((start_time < ? AND end_time > ?))`,
-      [body.section_id, body.day_of_week, body.end_time, body.start_time],
-    );
-    if (clash) throw new HttpError(409, 'This section already has a class in that time slot');
+    await assertSlotFree(null, body);
     const id = await db.insert(
       'INSERT INTO timetable (section_id, course_id, teacher_id, semester_id, day_of_week, start_time, end_time, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
       [
@@ -377,6 +620,60 @@ catalogRouter.post(
       ],
     );
     res.status(201).json({ id });
+  }),
+);
+
+catalogRouter.put(
+  '/timetable/:id',
+  requireRole('teacher', 'hod', 'admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const body = parse(
+      z.object({
+        section_id: z.coerce.number().int().positive(),
+        course_id: z.coerce.number().int().positive(),
+        teacher_id: z.coerce.number().int().positive(),
+        semester_id: z.coerce.number().int().positive(),
+        day_of_week: z.coerce.number().int().min(1).max(6),
+        start_time: z.string().regex(/^\d{2}:\d{2}$/),
+        end_time: z.string().regex(/^\d{2}:\d{2}$/),
+        room: z.string().min(1).max(40),
+      }),
+      req.body,
+    );
+    const existing = await db.one<{ teacher_id: number; course_id: number }>(
+      'SELECT teacher_id, course_id FROM timetable WHERE id = ?',
+      [id],
+    );
+    if (!existing) throw new HttpError(404, 'Timetable slot not found');
+    if (req.user!.role === 'teacher' && Number(existing.teacher_id) !== req.user!.id) {
+      throw new HttpError(403, 'This is not your class slot');
+    }
+    if (!(await canManageCourse(req.user!, body.course_id))) throw new HttpError(403, 'Not your course');
+    await assertSlotFree(id, body);
+    await db.exec(
+      `UPDATE timetable SET section_id = ?, course_id = ?, teacher_id = ?, semester_id = ?, day_of_week = ?,
+              start_time = ?, end_time = ?, room = ? WHERE id = ?`,
+      [
+        body.section_id,
+        body.course_id,
+        body.teacher_id,
+        body.semester_id,
+        body.day_of_week,
+        body.start_time,
+        body.end_time,
+        body.room,
+        id,
+      ],
+    );
+    audit(
+      req.user!.id,
+      'update',
+      'timetable',
+      id,
+      `was: day ${existing.course_id} / ${existing.teacher_id}`,
+    );
+    res.json({ ok: true });
   }),
 );
 

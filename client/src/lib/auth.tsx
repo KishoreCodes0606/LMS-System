@@ -9,6 +9,13 @@ export interface User {
   email: string;
   role: Role;
   institutional_id: string;
+  phone?: string | null;
+  address?: string | null;
+  registration_number?: string | null;
+  emergency_contact_name?: string | null;
+  emergency_contact_relation?: string | null;
+  emergency_contact_phone?: string | null;
+  has_photo?: boolean;
   department_id: number | null;
   department_name?: string | null;
   programme_name?: string | null;

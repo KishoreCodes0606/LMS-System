@@ -32,6 +32,11 @@ _test_url = urlunsplit(_parts._replace(path=f"/{_test_name}"))
 with psycopg.connect(_admin_url, autocommit=True) as _conn:
     _conn.execute(f'CREATE DATABASE "{_test_name}"')
 
+# The new database does not inherit pgvector from template1 on every machine, so
+# enable it here. Without this the ai_chunks table cannot be created.
+with psycopg.connect(_test_url, autocommit=True) as _conn:
+    _conn.execute('CREATE EXTENSION IF NOT EXISTS vector')
+
 
 def _drop_test_database() -> None:
     with psycopg.connect(_admin_url, autocommit=True) as conn:

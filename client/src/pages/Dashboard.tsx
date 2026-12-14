@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
@@ -17,7 +18,34 @@ import { DAY_NAMES, formatDate, formatDateTime, percentTone, relativeDue } from 
 
 interface StudentDash {
   role: 'student';
-  stats: { courses: number; attendance_percent: number | null; pending_assignments: number; materials: number };
+  stats: {
+    courses: number;
+    attendance_percent: number | null;
+    pending_assignments: number;
+    materials: number;
+    upcoming_quizzes?: number;
+    announcements?: number;
+  };
+  upcoming_quizzes?: Array<{
+    id: number;
+    title: string;
+    end_at: string;
+    duration_minutes: number;
+    total_marks: number;
+    code: string;
+    attempt_status: string | null;
+    score: number | null;
+  }>;
+  recent_results?: Array<{
+    id: number;
+    exam_type: string;
+    exam_date: string;
+    max_marks: number;
+    marks: number | null;
+    code: string;
+    title: string;
+  }>;
+  announcements?: Array<{ id: number; title: string; published_at: string; audience: string; course_code: string | null }>;
   upcoming_assignments: Array<{
     id: number;
     title: string;
@@ -35,6 +63,24 @@ interface StudentDash {
     exam_date: string;
     start_time: string;
     room: string;
+  }>;
+  today: string;
+  day_of_week: number;
+  semester: { number: number; academic_year: string } | null;
+  today_classes: Array<{
+    id: number;
+    course_id: number;
+    start_time: string;
+    end_time: string;
+    room: string;
+    code: string;
+    title: string;
+    teacher_name: string;
+    section_name: string;
+    session_id: number | null;
+    session_status: string | null;
+    topic: string | null;
+    attendance_status: string | null;
   }>;
 }
 
@@ -116,6 +162,14 @@ function StudentView({ data }: { data: StudentDash }) {
         <Stat label="Assignments due" value={data.stats.pending_assignments} hint="Not submitted yet" />
         <Stat label="Study materials" value={data.stats.materials} hint="Available to you" />
       </div>
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Stat label="Today's classes" value={data.today_classes.length} hint="From the published timetable" />
+        <Stat label="Upcoming quizzes" value={data.stats.upcoming_quizzes ?? 0} hint="Open or not yet attempted" />
+        <Stat label="Upcoming examinations" value={data.upcoming_exams.length} hint="Next five published" />
+        <Stat label="New notices" value={data.stats.announcements ?? 0} hint="Recent announcements" />
+      </div>
+
+      <TodayClasses data={data} />
 
       <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
         <Card>
@@ -207,7 +261,182 @@ function StudentView({ data }: { data: StudentDash }) {
           </Card>
         </div>
       </div>
+
+      <div className="grid gap-6 xl:grid-cols-3">
+        <Card>
+          <CardHeader
+            title="Upcoming quizzes"
+            action={<Link to="/quiz" className="text-xs font-medium text-brand-600 hover:underline">All quizzes</Link>}
+          />
+          {(data.upcoming_quizzes ?? []).length === 0 ? (
+            <EmptyState title="No open quizzes" description="Published quizzes appear here until they close." />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {(data.upcoming_quizzes ?? []).map((quiz) => (
+                <li key={quiz.id} className="flex items-start justify-between gap-2 px-5 py-3">
+                  <div className="min-w-0">
+                    <p className="truncate text-sm font-medium text-slate-800">{quiz.title}</p>
+                    <p className="text-xs text-slate-500">
+                      {quiz.code} · {quiz.duration_minutes} min · closes {formatDate(quiz.end_at)}
+                    </p>
+                  </div>
+                  {quiz.attempt_status ? (
+                    <Badge tone="blue">{quiz.attempt_status === 'in_progress' ? 'In progress' : 'Submitted'}</Badge>
+                  ) : (
+                    <Badge tone="amber">Open</Badge>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Latest results"
+            action={<Link to="/results" className="text-xs font-medium text-brand-600 hover:underline">Result sheet</Link>}
+          />
+          {(data.recent_results ?? []).length === 0 ? (
+            <EmptyState title="No published results" description="Marks appear after your teacher publishes them." />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {(data.recent_results ?? []).map((result) => (
+                <li key={result.id} className="flex items-center justify-between gap-2 px-5 py-3">
+                  <div>
+                    <p className="text-sm font-medium text-slate-800">{result.code}</p>
+                    <p className="text-xs capitalize text-slate-500">
+                      {result.exam_type.replace('_', ' ')} · {formatDate(result.exam_date)}
+                    </p>
+                  </div>
+                  <Badge tone="green">{result.marks ?? '—'} / {result.max_marks}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+
+        <Card>
+          <CardHeader
+            title="Announcements"
+            action={<Link to="/announcements" className="text-xs font-medium text-brand-600 hover:underline">All notices</Link>}
+          />
+          {(data.announcements ?? []).length === 0 ? (
+            <EmptyState title="No recent notices" />
+          ) : (
+            <ul className="divide-y divide-slate-100">
+              {(data.announcements ?? []).map((notice) => (
+                <li key={notice.id} className="px-5 py-3">
+                  <p className="text-sm font-medium text-slate-800">{notice.title}</p>
+                  <p className="text-xs text-slate-500">
+                    {notice.course_code ? `${notice.course_code} · ` : ''}{formatDate(notice.published_at)}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      </div>
     </div>
+  );
+}
+
+function minutesOf(time: string): number {
+  const [hours, minutes] = time.split(':').map(Number);
+  return (hours || 0) * 60 + (minutes || 0);
+}
+
+function TodayClasses({ data }: { data: StudentDash }) {
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
+  const classes = data.today_classes;
+  const activeIndex = classes.findIndex((slot) => minutesOf(slot.end_time) >= currentMinutes);
+
+  function stateOf(slot: StudentDash['today_classes'][number]) {
+    if (slot.session_status === 'cancelled') return 'cancelled' as const;
+    if (slot.session_status === 'completed' || minutesOf(slot.end_time) < currentMinutes) return 'completed' as const;
+    if (minutesOf(slot.start_time) <= currentMinutes) return 'ongoing' as const;
+    return 'upcoming' as const;
+  }
+
+  const dayName = now.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
+
+  return (
+    <Card>
+      <CardHeader
+        title="Today's classes"
+        subtitle={`${dayName}${data.semester ? ` · Semester ${data.semester.number}, ${data.semester.academic_year}` : ''}`}
+        action={
+          <Link to="/timetable" className="text-xs font-medium text-brand-600 hover:underline">
+            Weekly timetable
+          </Link>
+        }
+      />
+      {classes.length === 0 ? (
+        <EmptyState
+          title={data.day_of_week === 0 ? 'No classes on Sunday' : 'No classes today'}
+          description="Your class slots come from the published timetable. Check the weekly timetable for the other days."
+        />
+      ) : (
+        <ul className="divide-y divide-slate-100">
+          {classes.map((slot, index) => {
+            const state = stateOf(slot);
+            const isNext = index === activeIndex;
+            return (
+              <li
+                key={slot.id}
+                className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3 ${
+                  isNext ? 'bg-brand-50/60' : ''
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-sm font-medium text-slate-800">
+                      {slot.code} · {slot.title}
+                    </p>
+                    {isNext ? <Badge tone="purple">Next</Badge> : null}
+                    <Badge
+                      tone={
+                        state === 'cancelled'
+                          ? 'red'
+                          : state === 'ongoing'
+                            ? 'amber'
+                            : state === 'completed'
+                              ? 'slate'
+                              : 'blue'
+                      }
+                    >
+                      {state}
+                    </Badge>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    {slot.teacher_name} · {slot.room} · Section {slot.section_name}
+                  </p>
+                  {slot.topic ? <p className="mt-0.5 text-xs text-slate-400">{slot.topic}</p> : null}
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-medium text-slate-700">
+                    {slot.start_time}–{slot.end_time}
+                  </p>
+                  <p className="text-xs text-slate-500">
+                    {slot.attendance_status
+                      ? `Attendance: ${slot.attendance_status}`
+                      : state === 'completed'
+                        ? 'Attendance not marked'
+                        : 'Not marked yet'}
+                  </p>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Card>
   );
 }
 

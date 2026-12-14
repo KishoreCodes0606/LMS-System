@@ -80,6 +80,16 @@ audit log, reports.
 requesting user's permitted resources only, ordered by cosine distance in PostgreSQL. Every answer carries source references and an advisory notice.
 Generated quizzes stay in `draft` until a teacher approves or rejects them.
 
+## Institutional branding
+
+The official BCET crest lives in one place, `client/public/assets/bcet-logo.png`, and
+is rendered by `client/src/components/BCETLogo.tsx`. It appears in the sidebar of all
+four roles, on the sign-in page, in the result sheet letterhead and in the printable
+report header. The favicons (`favicon-32.png`, `favicon-192.png`,
+`apple-touch-icon.png`) are generated from the same artwork with the original
+proportions kept. SmartLearn stays the application name; the college name appears as
+the institution.
+
 ## Configuration
 
 Copy `.env.example` to `server/.env` (the defaults work without it):
@@ -93,6 +103,10 @@ DATABASE_URL=postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn
 ```
 
 The AI service reads the same `DATABASE_URL` to reach the `ai_chunks` table.
+
+The web client sends `/api` calls to the port in `client/.env` (`API_PORT`, default 4000).
+If port 4000 is used by another program, set `PORT` in `server/.env` and `API_PORT` in
+`client/.env` to the same free port (for example 4100).
 
 For a hosted language model, set these in the environment of the AI service:
 `OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `EMBEDDING_MODEL`. Without a

@@ -5,6 +5,7 @@ import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { canManageCourse, teacherSectionsForCourse } from '../services/access.js';
+import { buildPdf, sendPdf, type PdfLine } from '../services/pdf.js';
 
 export const attendanceRouter = Router();
 attendanceRouter.use(authenticate);
@@ -166,11 +167,85 @@ attendanceRouter.put(
   }),
 );
 
+/**
+ * Paged attendance history for the signed-in student. Filtering and paging both
+ * happen in the database, so the page count is correct for the filtered set.
+ */
+attendanceRouter.get(
+  '/attendance/me/records',
+  requireRole('student'),
+  asyncHandler(async (req, res) => {
+    const page = Math.max(1, Math.min(10_000, Math.floor(Number(req.query.page) || 1)));
+    const limit = Math.max(1, Math.min(100, Math.floor(Number(req.query.limit) || 20)));
+    const courseId = Number(req.query.course_id) || null;
+    const status = typeof req.query.status === 'string' && req.query.status ? req.query.status : null;
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from ?? '')) ? String(req.query.from) : null;
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to ?? '')) ? String(req.query.to) : null;
+    if (status && !['present', 'absent', 'late', 'excused'].includes(status)) {
+      throw new HttpError(400, 'Unknown attendance status');
+    }
+
+    const filters: string[] = ['a.student_id = ?'];
+    const params: Array<string | number> = [req.user!.id];
+    if (courseId) {
+      filters.push('cs.course_id = ?');
+      params.push(courseId);
+    }
+    if (status) {
+      filters.push('a.status = ?');
+      params.push(status);
+    }
+    if (from) {
+      filters.push('cs.session_date >= ?');
+      params.push(from);
+    }
+    if (to) {
+      filters.push('cs.session_date <= ?');
+      params.push(to);
+    }
+    const where = `WHERE ${filters.join(' AND ')}`;
+
+    const total = await db.one<{ n: number }>(
+      `SELECT COUNT(*) AS n FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id ${where}`,
+      params,
+    );
+    const totalRecords = Number(total?.n ?? 0);
+    const totalPages = Math.max(1, Math.ceil(totalRecords / limit));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * limit;
+
+    const rows = await db.all(
+      `SELECT a.id, a.status, a.marked_at, a.verification_method,
+              cs.session_date, cs.start_time, cs.topic, c.id AS course_id, c.code, c.title,
+              u.full_name AS teacher_name
+         FROM attendance a
+         JOIN class_sessions cs ON cs.id = a.session_id
+         JOIN courses c ON c.id = cs.course_id
+         JOIN users u ON u.id = cs.teacher_id
+         ${where}
+        ORDER BY cs.session_date DESC, cs.start_time DESC, a.id DESC
+        LIMIT ? OFFSET ?`,
+      [...params, limit, offset],
+    );
+
+    res.json({
+      records: rows,
+      page: safePage,
+      limit,
+      total: totalRecords,
+      total_pages: totalPages,
+      filters: { course_id: courseId, status, from, to },
+    });
+  }),
+);
+
 /** Student's own attendance summary across all enrolled courses. */
 attendanceRouter.get(
   '/attendance/me',
   requireRole('student'),
   asyncHandler(async (req, res) => {
+    // Join the sessions of this enrolment first, then this student's own rows.
+    // A course with no marked session still appears, with zero counts.
     const courses = await db.all<Record<string, number | string>>(
       `SELECT c.id, c.code, c.title,
               COUNT(a.id) AS eligible,
@@ -180,10 +255,11 @@ attendanceRouter.get(
               SUM(CASE WHEN a.status = 'excused' THEN 1 ELSE 0 END) AS excused
          FROM enrollments e
          JOIN courses c ON c.id = e.course_id
-         LEFT JOIN attendance a ON a.student_id = e.student_id
-         LEFT JOIN class_sessions cs ON cs.id = a.session_id AND cs.course_id = c.id AND cs.status = 'completed'
-        WHERE e.student_id = ? AND e.status = 'active' AND (a.id IS NULL OR cs.id IS NOT NULL)
-        GROUP BY c.id ORDER BY c.code`,
+         LEFT JOIN class_sessions cs
+                ON cs.course_id = e.course_id AND cs.section_id = e.section_id AND cs.status = 'completed'
+         LEFT JOIN attendance a ON a.session_id = cs.id AND a.student_id = e.student_id
+        WHERE e.student_id = ? AND e.status = 'active'
+        GROUP BY c.id, c.code, c.title ORDER BY c.code`,
       [req.user!.id],
     );
     const history = await db.all(
@@ -204,6 +280,100 @@ attendanceRouter.get(
       })),
       history,
     });
+  }),
+);
+
+/** A downloadable PDF of the signed-in student's own attendance. */
+attendanceRouter.get(
+  '/attendance/me/pdf',
+  requireRole('student'),
+  asyncHandler(async (req, res) => {
+    const courseId = Number(req.query.course_id) || null;
+    const from = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.from ?? '')) ? String(req.query.from) : null;
+    const to = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.to ?? '')) ? String(req.query.to) : null;
+
+    const student = await db.one<{
+      full_name: string;
+      institutional_id: string;
+      registration_number: string | null;
+      department_name: string | null;
+    }>(
+      `SELECT u.full_name, u.institutional_id, u.registration_number, d.name AS department_name
+         FROM users u LEFT JOIN departments d ON d.id = u.department_id WHERE u.id = ?`,
+      [req.user!.id],
+    );
+    if (!student) throw new HttpError(404, 'Student not found');
+
+    const filters: string[] = ['a.student_id = ?', "cs.status = 'completed'"];
+    const params: Array<string | number> = [req.user!.id];
+    if (courseId) {
+      filters.push('cs.course_id = ?');
+      params.push(courseId);
+    }
+    if (from) {
+      filters.push('cs.session_date >= ?');
+      params.push(from);
+    }
+    if (to) {
+      filters.push('cs.session_date <= ?');
+      params.push(to);
+    }
+    const where = `WHERE ${filters.join(' AND ')}`;
+
+    const rows = await db.all<{
+      status: string;
+      session_date: string;
+      code: string;
+      title: string;
+      teacher_name: string;
+    }>(
+      `SELECT a.status, cs.session_date, c.code, c.title, u.full_name AS teacher_name
+         FROM attendance a
+         JOIN class_sessions cs ON cs.id = a.session_id
+         JOIN courses c ON c.id = cs.course_id
+         JOIN users u ON u.id = cs.teacher_id
+         ${where}
+        ORDER BY cs.session_date DESC, cs.start_time DESC LIMIT 3000`,
+      params,
+    );
+
+    const present = rows.filter((row) => row.status === 'present').length;
+    const late = rows.filter((row) => row.status === 'late').length;
+    const absent = rows.filter((row) => row.status === 'absent').length;
+    const excused = rows.filter((row) => row.status === 'excused').length;
+    const eligible = rows.length;
+    const percent = eligible ? Math.round(((present + late) / eligible) * 1000) / 10 : null;
+
+    const lines: PdfLine[] = [
+      { text: 'Bengal College of Engineering and Technology', bold: true, size: 15, gap: 6 },
+      { text: 'Durgapur, West Bengal', size: 10, gap: 6 },
+      { text: 'Attendance Report', bold: true, size: 13, gap: 12 },
+      { text: `Name: ${student.full_name}`, gap: 4 },
+      { text: `Roll number: ${student.institutional_id}`, gap: 4 },
+    ];
+    if (student.registration_number) {
+      lines.push({ text: `Registration number: ${student.registration_number}`, gap: 4 });
+    }
+    lines.push(
+      { text: `Department: ${student.department_name ?? '-'}`, gap: 4 },
+      { text: `Period: ${from ?? 'all records'} to ${to ?? 'today'}`, gap: 4 },
+      { text: `Eligible sessions: ${eligible}`, gap: 4 },
+      { text: `Present: ${present}, Late: ${late}, Absent: ${absent}, Excused: ${excused}`, gap: 4 },
+      { text: `Attendance: ${percent === null ? '-' : `${percent}%`} (present and late count as attended)`, gap: 12 },
+      { text: 'Session records', bold: true, size: 12, gap: 8 },
+    );
+
+    if (!rows.length) lines.push({ text: 'No marked sessions in this period.', gap: 6 });
+    for (const row of rows) {
+      lines.push({
+        text: `${row.session_date}  ${row.code} - ${row.title}  [${row.status}]  ${row.teacher_name}`,
+        size: 9,
+        gap: 3,
+      });
+    }
+    lines.push({ text: 'Cancelled classes and unmarked sessions are not counted.', size: 8.5, gap: 4 });
+
+    sendPdf(res, `attendance-${student.institutional_id}.pdf`, buildPdf('SmartLearn - Attendance report', lines));
   }),
 );
 

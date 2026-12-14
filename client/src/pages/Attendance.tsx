@@ -59,14 +59,40 @@ export default function AttendancePage() {
 }
 
 function StudentAttendance() {
+  const [courseId, setCourseId] = useState<number | ''>('');
+  const [statusFilter, setStatusFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [page, setPage] = useState(1);
+  const limit = 10;
   const { data, loading, error } = useAsync(
     () =>
       api.get<{
         courses: Array<{ id: number; code: string; title: string; eligible: number; present: number; absent: number; late: number; excused: number; percent: number | null }>;
-        history: Array<{ status: string; session_date: string; topic: string | null; code: string; title: string }>;
       }>('/attendance/me'),
     [],
   );
+  const recordQuery = new URLSearchParams({ page: String(page), limit: String(limit) });
+  if (courseId) recordQuery.set('course_id', String(courseId));
+  if (statusFilter) recordQuery.set('status', statusFilter);
+  if (fromDate) recordQuery.set('from', fromDate);
+  if (toDate) recordQuery.set('to', toDate);
+  const records = useAsync(
+    () =>
+      api.get<{
+        records: Array<{ id: number; status: string; session_date: string; topic: string | null; code: string; title: string; teacher_name: string }>;
+        page: number;
+        limit: number;
+        total: number;
+        total_pages: number;
+      }>(`/attendance/me/records?${recordQuery.toString()}`),
+    [page, courseId, statusFilter, fromDate, toDate],
+  );
+
+  useEffect(() => {
+    setPage(1);
+  }, [courseId, statusFilter, fromDate, toDate]);
+
   if (loading) return <LoadingBlock />;
   if (error) return <Alert>{error}</Alert>;
 
@@ -124,24 +150,57 @@ function StudentAttendance() {
       </Card>
 
       <Card>
-        <CardHeader title="Recent history" subtitle="Latest 50 marked sessions" />
+        <CardHeader
+          title="Attendance history"
+          subtitle={records.data ? `${records.data.total} record(s)` : 'All your marked sessions'}
+          action={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void api.download(`/attendance/me/pdf?${recordQuery.toString()}`, 'my-attendance.pdf')}
+            >
+              Download PDF
+            </Button>
+          }
+        />
+        <div className="grid gap-2 border-b border-slate-100 px-5 py-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Select value={courseId} onChange={(event) => setCourseId(Number(event.target.value) || '')} aria-label="Filter by course">
+            <option value="">All courses</option>
+            {rows.map((row) => (
+              <option key={row.id} value={row.id}>{row.code}</option>
+            ))}
+          </Select>
+          <Select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)} aria-label="Filter by status">
+            <option value="">All statuses</option>
+            <option value="present">Present</option>
+            <option value="absent">Absent</option>
+            <option value="late">Late</option>
+            <option value="excused">Excused</option>
+          </Select>
+          <Input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} aria-label="From date" />
+          <Input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} aria-label="To date" />
+        </div>
+        {records.loading ? <LoadingBlock /> : null}
+        {records.error ? <Alert>{records.error}</Alert> : null}
         <Table>
           <thead>
             <tr>
               <Th>Date</Th>
               <Th>Course</Th>
               <Th>Topic</Th>
+              <Th>Teacher</Th>
               <Th>Status</Th>
             </tr>
           </thead>
           <tbody>
-            {(data?.history ?? []).map((row, index) => (
-              <tr key={index}>
+            {(records.data?.records ?? []).map((row) => (
+              <tr key={row.id}>
                 <Td className="whitespace-nowrap">{formatDate(row.session_date)}</Td>
                 <Td className="text-xs">
                   {row.code} · {row.title}
                 </Td>
                 <Td className="text-xs">{row.topic || '—'}</Td>
+                <Td className="text-xs">{row.teacher_name}</Td>
                 <Td>
                   <Badge tone={row.status === 'present' ? 'green' : row.status === 'absent' ? 'red' : row.status === 'late' ? 'amber' : 'blue'}>
                     {row.status}
@@ -151,7 +210,27 @@ function StudentAttendance() {
             ))}
           </tbody>
         </Table>
-        {!data?.history.length ? <EmptyState title="No sessions marked yet" /> : null}
+        {records.data && records.data.records.length === 0 ? <EmptyState title="No records match these filters" /> : null}
+        {records.data && records.data.total > 0 ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 px-5 py-3 text-xs text-slate-600">
+            <span>
+              Page {records.data.page} of {records.data.total_pages} · {records.data.total} record(s)
+            </span>
+            <div className="flex gap-2">
+              <Button size="sm" variant="secondary" disabled={records.data.page <= 1} onClick={() => setPage((value) => Math.max(1, value - 1))}>
+                Previous
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={records.data.page >= records.data.total_pages}
+                onClick={() => setPage((value) => value + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </Card>
     </div>
   );

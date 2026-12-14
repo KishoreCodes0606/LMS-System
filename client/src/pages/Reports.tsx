@@ -14,6 +14,7 @@ import {
   useAsync,
 } from '../components/ui';
 import { percentTone } from '../lib/format';
+import { BCETLogo, INSTITUTION_NAME } from '../components/BCETLogo';
 
 interface Course {
   id: number;
@@ -53,6 +54,21 @@ export default function ReportsPage() {
       />
 
       {error ? <Alert>{error}</Alert> : null}
+
+      <Card className="mb-6 flex flex-wrap items-center justify-between gap-3 p-4">
+        <div className="flex items-center gap-3">
+          <BCETLogo height={44} />
+          <div>
+            <p className="text-sm font-semibold text-slate-900">{INSTITUTION_NAME}</p>
+            <p className="text-xs text-slate-500">
+              SmartLearn · Academic reports · {new Date().toLocaleDateString('en-IN')}
+            </p>
+          </div>
+        </div>
+        <Button variant="secondary" className="no-print" onClick={() => window.print()}>
+          Print report
+        </Button>
+      </Card>
 
       <div className="grid gap-6 xl:grid-cols-[1.3fr_1fr]">
         <Card>

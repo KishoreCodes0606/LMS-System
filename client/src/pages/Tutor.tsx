@@ -75,6 +75,9 @@ export default function TutorPage() {
   }
 
   const selected = (courses.data?.courses ?? []).find((course) => course.id === courseId);
+  // The service answers from course passages with no model key. Say so instead of
+  // implying a generated answer.
+  const offlineAnswers = Boolean(status?.available) && status?.llm_provider !== 'openai';
   const suggestions = [
     'Explain self-attention in simple terms.',
     'What is the difference between precision and recall?',
@@ -105,6 +108,12 @@ export default function TutorPage() {
           The AI service is not reachable. Start it with <code>npm run ai</code>. The rest of SmartLearn still works.
         </Alert>
       ) : null}
+      {offlineAnswers ? (
+        <Alert tone="amber">
+          No language model key is configured, so answers are built from the approved course passages only. They are not
+          generated text.
+        </Alert>
+      ) : null}
 
       <div className="grid gap-6 xl:grid-cols-[1.6fr_1fr]">
         <Card className="flex min-h-[520px] flex-col">
@@ -113,7 +122,9 @@ export default function TutorPage() {
             subtitle="AI answers can be wrong. Check the cited passage before you rely on it."
             action={
               status ? (
-                <Badge tone={status.available ? 'green' : 'red'}>{status.available ? 'AI service online' : 'AI offline'}</Badge>
+                <Badge tone={status.available ? (offlineAnswers ? 'amber' : 'green') : 'red'}>
+                  {status.available ? (offlineAnswers ? 'AI online · passages only' : 'AI service online') : 'AI offline'}
+                </Badge>
               ) : null
             }
           />

@@ -35,6 +35,7 @@ export default function AnnouncementsPage() {
   const { user } = useAuth();
   const { data, loading, error, reload } = useAsync(() => api.get<{ announcements: Announcement[] }>('/announcements'), []);
   const [open, setOpen] = useState(false);
+  const [editing, setEditing] = useState<Announcement | null>(null);
   const canPublish = user?.role === 'teacher' || user?.role === 'hod' || user?.role === 'admin';
 
   async function remove(id: number) {
@@ -77,9 +78,14 @@ export default function AnnouncementsPage() {
               <div className="mt-3 flex items-center justify-between gap-2 text-xs text-slate-500">
                 <span>By {notice.author_name}</span>
                 {canPublish ? (
-                  <button className="text-rose-600 hover:underline" onClick={() => void remove(notice.id)}>
-                    Delete
-                  </button>
+                  <div className="flex gap-3">
+                    <button className="text-brand-600 hover:underline" onClick={() => setEditing(notice)}>
+                      Edit
+                    </button>
+                    <button className="text-rose-600 hover:underline" onClick={() => void remove(notice.id)}>
+                      Delete
+                    </button>
+                  </div>
                 ) : null}
               </div>
             </div>
@@ -96,7 +102,78 @@ export default function AnnouncementsPage() {
           }}
         />
       ) : null}
+
+      {editing ? (
+        <EditNoticeModal
+          notice={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            reload();
+          }}
+        />
+      ) : null}
     </div>
+  );
+}
+
+function EditNoticeModal({
+  notice,
+  onClose,
+  onSaved,
+}: {
+  notice: Announcement;
+  onClose: () => void;
+  onSaved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setBusy(true);
+    setError(null);
+    try {
+      await api.put(`/announcements/${notice.id}`, {
+        title: form.get('title'),
+        body: form.get('body'),
+        pinned: form.get('pinned') === 'on',
+      });
+      onSaved();
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Modal open onClose={onClose} title="Edit announcement">
+      <form onSubmit={submit} className="space-y-3">
+        {error ? <Alert>{error}</Alert> : null}
+        <Field label="Title">
+          <Input name="title" required minLength={2} defaultValue={notice.title} />
+        </Field>
+        <Field label="Message">
+          <Textarea name="body" required minLength={2} rows={5} defaultValue={notice.body} />
+        </Field>
+        <p className="text-xs text-slate-500">
+          Audience stays {notice.audience}. The previous text is kept in the audit log.
+        </p>
+        <label className="flex items-center gap-2 text-sm text-slate-600">
+          <input type="checkbox" name="pinned" className="h-4 w-4" defaultChecked={notice.pinned} /> Pin to the top
+        </label>
+        <div className="flex justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" loading={busy}>
+            Save changes
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

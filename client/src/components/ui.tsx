@@ -15,7 +15,7 @@ export function cn(...values: Array<string | false | null | undefined>): string 
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn('rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.05)]', className)}>
+    <div className={cn('min-w-0 rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.05)]', className)}>
       {children}
     </div>
   );

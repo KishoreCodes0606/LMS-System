@@ -8,6 +8,7 @@ import { audit } from '../services/audit.js';
 import { canAccessCourse, canManageCourse } from '../services/access.js';
 import { extractText, filePathFor, removeFile, upload } from '../services/files.js';
 import { deleteDocument, indexDocument } from '../services/aiClient.js';
+import { courseStudentIds, enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
 export const resourcesRouter = Router();
 resourcesRouter.use(authenticate);
@@ -111,6 +112,19 @@ resourcesRouter.post(
       ],
     );
     audit(req.user!.id, 'create', 'resource', resourceId, body.title);
+    if (body.audience !== 'faculty') {
+      const students = body.section_id
+        ? await enrolledStudentIds(body.course_id, body.section_id)
+        : await courseStudentIds(body.course_id);
+      await notifyUsers(students, {
+        type: 'resource_new',
+        title: `New study material: ${body.title}`,
+        body: body.description || 'Your teacher published new material for this course.',
+        link: `/courses/${body.course_id}`,
+        courseId: body.course_id,
+        dedupeKey: `resource-new-${resourceId}`,
+      });
+    }
 
     // Index asynchronously; upload must not fail if the AI service is down.
     void indexResource(resourceId).catch(() => undefined);

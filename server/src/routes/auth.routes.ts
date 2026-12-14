@@ -17,7 +17,7 @@ authRouter.post(
     );
     const row = await db.one('SELECT * FROM users WHERE lower(email) = lower(?)', [body.email.trim()]);
     if (!row || !verifyPassword(body.password, String(row.password_hash))) {
-      throw new HttpError(401, 'Email or password is incorrect');
+      throw new HttpError(401, 'Invalid email or password.');
     }
     if (row.status !== 'active') throw new HttpError(403, 'This account is not active');
     const token = signToken({ id: Number(row.id), email: String(row.email), role: String(row.role) });
@@ -32,8 +32,10 @@ authRouter.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const row = await db.one(
-      `SELECT u.id, u.full_name, u.email, u.role, u.institutional_id, u.phone, u.status,
+      `SELECT u.id, u.full_name, u.email, u.role, u.institutional_id, u.phone, u.address, u.status,
               u.department_id, u.programme_id, u.batch_id, u.semester_id, u.section_id,
+              u.registration_number, u.emergency_contact_name, u.emergency_contact_relation,
+              u.emergency_contact_phone, (u.photo_stored_name IS NOT NULL) AS has_photo,
               d.name AS department_name, p.name AS programme_name, b.name AS batch_name,
               s.number AS semester_number, sec.name AS section_name
          FROM users u

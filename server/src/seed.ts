@@ -394,6 +394,21 @@ async function run(): Promise<void> {
     }
   }
 
+  // A second Monday class, so a day with more than one class is represented.
+  for (const sectionId of [sectionA, sectionB]) {
+    await id(
+      'INSERT INTO timetable (section_id, course_id, teacher_id, semester_id, day_of_week, start_time, end_time, room) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      sectionId,
+      courseIds['CS702'],
+      teacherBarun,
+      currentSemester,
+      1,
+      '11:15',
+      '12:15',
+      'CSE-202',
+    );
+  }
+
   // ---- Class sessions and attendance --------------------------------------
   let attendanceCount = 0;
   for (const sectionId of [sectionA, sectionB]) {
@@ -602,6 +617,45 @@ async function run(): Promise<void> {
         `Exam Hall ${index + 1}`,
         teachersByCourse[courseId],
       );
+    }
+  }
+
+  // ---- Completed assessments with published marks -------------------------
+  // Two past assessments per enrolled course give the student result sheet and
+  // the learning insights page real published marks to show.
+  for (const sectionId of [sectionA, sectionB]) {
+    const sectionStudents = students.filter((s) => s.section === sectionId);
+    for (const [courseIndex, courseId] of enrolledCourses.entries()) {
+      const assessments = [
+        { type: 'internal', offset: 40, maxMarks: 25 },
+        { type: 'midterm', offset: 20, maxMarks: 50 },
+      ] as const;
+      for (const [assessIndex, assessment] of assessments.entries()) {
+        const examId = await id(
+          `INSERT INTO exams (course_id, section_id, semester_id, exam_type, exam_date, start_time,
+             duration_minutes, max_marks, room, published_by, results_published)
+           VALUES (?, ?, ?, ?, ?, '10:00', 90, ?, 'Exam Hall 1', ?, TRUE)`,
+          courseId,
+          sectionId,
+          currentSemester,
+          assessment.type,
+          daysAgo(assessment.offset + courseIndex),
+          assessment.maxMarks,
+          teachersByCourse[courseId],
+        );
+        for (const [studentIndex, student] of sectionStudents.entries()) {
+          const ratio = Math.min(0.94, 0.55 + ((studentIndex + courseIndex + assessIndex) % 4) * 0.1);
+          const marks = Math.round(assessment.maxMarks * ratio * 2) / 2;
+          await id(
+            `INSERT INTO exam_results (exam_id, student_id, marks, graded_by, graded_at, updated_at)
+             VALUES (?, ?, ?, ?, now(), now())`,
+            examId,
+            student.id,
+            marks,
+            teachersByCourse[courseId],
+          );
+        }
+      }
     }
   }
 

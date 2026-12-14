@@ -7,6 +7,7 @@ import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { canAccessCourse, canManageCourse, isEnrolled, teacherSectionsForCourse } from '../services/access.js';
 import { filePathFor, upload } from '../services/files.js';
+import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
 export const assignmentsRouter = Router();
 assignmentsRouter.use(authenticate);
@@ -107,6 +108,14 @@ assignmentsRouter.post(
       [body.course_id, body.section_id, req.user!.id, body.title, body.description, body.due_at, body.max_marks],
     );
     audit(req.user!.id, 'create', 'assignment', id, body.title);
+    await notifyUsers(await enrolledStudentIds(body.course_id, body.section_id), {
+      type: 'assignment_new',
+      title: `New assignment: ${body.title}`,
+      body: `Due ${new Date(body.due_at).toLocaleString('en-IN')}. Maximum marks: ${body.max_marks}.`,
+      link: `/assignments/${id}`,
+      courseId: body.course_id,
+      dedupeKey: `assignment-new-${id}`,
+    });
     res.status(201).json({ id });
   }),
 );
@@ -239,8 +248,8 @@ assignmentsRouter.post(
       }),
       req.body,
     );
-    const row = await db.one<{ id: number; course_id: number; max_marks: number }>(
-      `SELECT s.id, a.course_id, a.max_marks FROM submissions s
+    const row = await db.one<{ id: number; course_id: number; max_marks: number; student_id: number; title: string }>(
+      `SELECT s.id, s.student_id, a.course_id, a.max_marks, a.title FROM submissions s
          JOIN assignments a ON a.id = s.assignment_id WHERE s.id = ?`,
       [id],
     );
@@ -253,6 +262,14 @@ assignmentsRouter.post(
       [body.marks, body.feedback, req.user!.id, id],
     );
     audit(req.user!.id, 'grade', 'submission', id, `marks=${body.marks}`);
+    await notifyUsers([Number(row.student_id)], {
+      type: 'assignment_graded',
+      title: `Your work was evaluated: ${row.title}`,
+      body: `Marks: ${body.marks} / ${row.max_marks}.${body.feedback ? ` Feedback: ${body.feedback}` : ''}`,
+      link: `/assignments/${id}`,
+      courseId: row.course_id,
+      dedupeKey: `submission-graded-${id}`,
+    });
     res.json({ ok: true });
   }),
 );

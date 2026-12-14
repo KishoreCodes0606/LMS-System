@@ -89,6 +89,30 @@ need `Authorization: Bearer <token>`. Errors return `{ "error": "message" }` wit
 | POST | `/ai/quizzes/:id/review` | course teacher, admin | approve or reject |
 | POST | `/ai/insights` | course teacher, hod, admin | descriptive course insights |
 
+## Student results, insights and profile
+
+| Method | Path | Roles | Purpose |
+| --- | --- | --- | --- |
+| GET | `/results/me?semester_id=` | student | own published result sheet, one semester at a time |
+| GET | `/insights/me` | student | attendance, assignment, assessment summary and rule-based advice |
+| GET | `/exams/:id/results` | teacher, hod, admin | roster with current marks for one examination |
+| PUT | `/exams/:id/results` | teacher, admin | save marks (`records`, optional `publish`) |
+| PATCH | `/users/me` | any | own `phone` and `address` only |
+| GET | `/dashboard` | student | includes `today_classes` for the current date and `day_of_week` |
+
+Exam marks are never returned to a student until `results_published` is true on that
+ examination. No grading scheme exists in the database, so the result sheet returns
+`grading_configured: false` and shows recorded marks with a percentage only.
+
+## Notifications
+
+| Method | Path | Roles | Purpose |
+| --- | --- | --- | --- |
+| GET | `/notifications?limit=` | any | own notifications and unread count |
+| GET | `/notifications/summary` | any | unread count for the header badge |
+| POST | `/notifications/:id/read` | any | mark one own notification read |
+| POST | `/notifications/read-all` | any | mark all own notifications read |
+
 ## Dashboards and reports
 
 | Method | Path | Roles | Purpose |

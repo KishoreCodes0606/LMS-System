@@ -1,8 +1,10 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { ROLE_LABEL, useAuth, type Role } from '../lib/auth';
 import { initials } from '../lib/format';
+import { api } from '../lib/api';
 import { cn } from './ui';
+import { BCETLogo, INSTITUTION_SHORT } from './BCETLogo';
 
 interface NavItem {
   to: string;
@@ -18,6 +20,7 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
       { to: '/', label: 'Dashboard', icon: '▦', roles: ['student', 'teacher', 'hod', 'admin'] },
       { to: '/courses', label: 'Courses', icon: '▤', roles: ['student', 'teacher', 'hod', 'admin'] },
       { to: '/timetable', label: 'Timetable', icon: '▦', roles: ['student', 'teacher', 'hod', 'admin'] },
+      { to: '/notifications', label: 'Notifications', icon: '◉', roles: ['student', 'teacher', 'hod', 'admin'] },
     ],
   },
   {
@@ -27,12 +30,18 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
       { to: '/assignments', label: 'Assignments', icon: '✎', roles: ['student', 'teacher', 'hod'] },
       { to: '/announcements', label: 'Announcements', icon: '◈', roles: ['student', 'teacher', 'hod', 'admin'] },
       { to: '/exams', label: 'Examinations', icon: '◷', roles: ['student', 'teacher', 'hod', 'admin'] },
+      { to: '/quiz', label: 'Quizzes', icon: '◫', roles: ['student', 'teacher', 'hod', 'admin'] },
+      { to: '/qr-attendance', label: 'QR attendance', icon: '⊞', roles: ['student', 'teacher', 'hod', 'admin'] },
+      { to: '/calendar', label: 'Calendar', icon: '▦', roles: ['student', 'teacher', 'hod', 'admin'] },
+      { to: '/documents', label: 'My documents', icon: '⇩', roles: ['student'] },
+      { to: '/results', label: 'Result sheet', icon: '▣', roles: ['student'] },
       { to: '/history', label: 'Academic history', icon: '≡', roles: ['student'] },
     ],
   },
   {
     group: 'Intelligence',
     items: [
+      { to: '/insights', label: 'My insights', icon: '◔', roles: ['student'] },
       { to: '/tutor', label: 'AI tutor', icon: '✦', roles: ['student', 'teacher', 'hod'] },
       { to: '/quizzes', label: 'AI studio', icon: '◇', roles: ['teacher', 'hod', 'admin'] },
       { to: '/reports', label: 'Reports', icon: '⤓', roles: ['hod', 'admin'] },
@@ -43,6 +52,8 @@ const NAV: Array<{ group: string; items: NavItem[] }> = [
     items: [
       { to: '/admin/users', label: 'Users & roles', icon: '⚇', roles: ['admin'] },
       { to: '/admin/academic', label: 'Academic setup', icon: '⚙', roles: ['admin'] },
+      { to: '/admin/results', label: 'Results', icon: '▣', roles: ['admin', 'hod'] },
+      { to: '/admin/settings', label: 'Settings', icon: '⚒', roles: ['admin'] },
       { to: '/admin/audit', label: 'Audit log', icon: '⌘', roles: ['admin'] },
     ],
   },
@@ -52,6 +63,20 @@ export function AppShell() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [institution, setInstitution] = useState(INSTITUTION_SHORT);
+
+  useEffect(() => {
+    // The sidebar name comes from the settings table so an administrator can
+    // rename the institution without a code change. The constant is the fallback.
+    api
+      .get<{ settings: { institution_short?: string } }>('/settings')
+      .then((data) => {
+        const short = data?.settings?.institution_short?.trim();
+        if (short) setInstitution(short);
+      })
+      .catch(() => undefined);
+  }, []);
+
   if (!user) return null;
 
   const groups = NAV.map((group) => ({
@@ -76,10 +101,12 @@ export function AppShell() {
         aria-label="Main navigation"
       >
         <div className="flex items-center gap-2.5 border-b border-slate-100 px-5 py-4">
-          <div className="grid h-9 w-9 place-items-center rounded-lg bg-brand-600 text-sm font-bold text-white">SL</div>
-          <div>
-            <p className="text-sm font-semibold leading-tight text-slate-900">SmartLearn</p>
-            <p className="text-[11px] text-slate-500">Academic automation</p>
+          <div className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
+            <BCETLogo height={34} />
+          </div>
+          <div className="min-w-0">
+            <p className="truncate text-sm font-semibold leading-tight text-slate-900">SmartLearn</p>
+            <p className="truncate text-[11px] text-slate-500">{institution}</p>
           </div>
         </div>
 
@@ -170,6 +197,7 @@ export function AppShell() {
           <span className="hidden rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600 sm:inline">
             {user.institutional_id}
           </span>
+          <NotificationBell />
           <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-medium text-brand-700">
             {ROLE_LABEL[user.role]}
           </span>
@@ -185,6 +213,44 @@ export function AppShell() {
   );
 }
 
-export function RoleNote({ children }: { children: ReactNode }) {
-  return <div className="mb-4 rounded-lg border border-brand-100 bg-brand-50/60 px-3 py-2 text-xs text-brand-800">{children}</div>;
+function NotificationBell() {
+  const [unread, setUnread] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      api
+        .get<{ unread: number }>('/notifications/summary')
+        .then((data) => {
+          if (!cancelled) setUnread(data.unread ?? 0);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    const timer = window.setInterval(load, 60_000);
+    window.addEventListener('smartlearn:notifications', load);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      window.removeEventListener('smartlearn:notifications', load);
+    };
+  }, []);
+
+  return (
+    <NavLink
+      to="/notifications"
+      aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
+      className="relative rounded-full px-2 py-1 text-lg leading-none text-slate-500 hover:bg-slate-100"
+    >
+      <span aria-hidden>◉</span>
+      {unread > 0 ? (
+        <span className="absolute -right-0.5 -top-0.5 rounded-full bg-rose-600 px-1.5 text-[10px] font-semibold leading-4 text-white">
+          {unread > 99 ? '99+' : unread}
+        </span>
+      ) : null}
+    </NavLink>
+  );
+}
+
+export function RoleNote({ children }: { children: ReactNode }) {  return <div className="mb-4 rounded-lg border border-brand-100 bg-brand-50/60 px-3 py-2 text-xs text-brand-800">{children}</div>;
 }

@@ -38,3 +38,21 @@ body {
 .sidebar-scroll {
   scrollbar-width: thin;
 }
+
+/* The result sheet uses the browser print dialog to save a PDF. */
+@media print {
+  aside,
+  header,
+  footer,
+  .no-print {
+    display: none !important;
+  }
+
+  body {
+    background: #fff;
+  }
+
+  main {
+    padding: 0 !important;
+  }
+}

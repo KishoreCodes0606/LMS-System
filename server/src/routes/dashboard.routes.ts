@@ -20,11 +20,19 @@ async function attendanceRate(studentId: number): Promise<number | null> {
   return Math.round(((row?.attended ?? 0) / eligible) * 1000) / 10;
 }
 
+function localDate(date: Date): string {
+  const pad = (value: number) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 dashboardRouter.get(
   '/',
   asyncHandler(async (req, res) => {
     const user = req.user!;
-    const today = new Date().toISOString().slice(0, 10);
+    const now = new Date();
+    const today = localDate(now);
+    // The timetable uses 1 = Monday ... 6 = Saturday; Sunday has no classes.
+    const dayOfWeek = now.getDay();
 
     if (user.role === 'student') {
       const courses = await db.one<{ n: number }>(
@@ -63,6 +71,72 @@ dashboardRouter.get(
           WHERE e.student_id = ? AND e.status = 'active' AND r.audience IN ('students','all')`,
         [user.id],
       );
+      const todayClasses =
+        dayOfWeek === 0
+          ? []
+          : await db.all(
+              `SELECT t.id, t.course_id, t.start_time, t.end_time, t.room,
+                      c.code, c.title, u.full_name AS teacher_name, s.name AS section_name,
+                      cs.id AS session_id, cs.status AS session_status, cs.topic,
+                      a.status AS attendance_status
+                 FROM timetable t
+                 JOIN enrollments e
+                   ON e.course_id = t.course_id AND e.section_id = t.section_id
+                  AND e.student_id = ? AND e.status = 'active'
+                 JOIN courses c ON c.id = t.course_id
+                 JOIN users u ON u.id = t.teacher_id
+                 JOIN sections s ON s.id = t.section_id
+                 LEFT JOIN class_sessions cs
+                   ON cs.course_id = t.course_id AND cs.section_id = t.section_id
+                  AND cs.session_date = ? AND cs.start_time = t.start_time
+                 LEFT JOIN attendance a ON a.session_id = cs.id AND a.student_id = e.student_id
+                WHERE t.day_of_week = ?
+                ORDER BY t.start_time`,
+              [user.id, today, dayOfWeek],
+            );
+      const currentSemester = await db.one<{ number: number; academic_year: string }>(
+        `SELECT sem.number, sem.academic_year FROM enrollments e JOIN semesters sem ON sem.id = e.semester_id
+          WHERE e.student_id = ? AND e.status = 'active' ORDER BY sem.number DESC LIMIT 1`,
+        [user.id],
+      );
+      const upcomingQuizzes = await db.all(
+        `SELECT q.id, q.title, q.end_at, q.duration_minutes, q.total_marks,
+                c.code, a.status AS attempt_status, a.score
+           FROM quizzes q
+           JOIN enrollments e ON e.course_id = q.course_id AND e.section_id = q.section_id
+                             AND e.student_id = ? AND e.status = 'active'
+           JOIN courses c ON c.id = q.course_id
+           LEFT JOIN LATERAL (
+             SELECT status, score FROM quiz_attempts qa
+              WHERE qa.quiz_id = q.id AND qa.student_id = e.student_id
+              ORDER BY qa.attempt_no DESC LIMIT 1
+           ) a ON TRUE
+          WHERE q.is_published = TRUE AND q.end_at >= now()
+          ORDER BY q.end_at LIMIT 5`,
+        [user.id],
+      );
+      // The result row must belong to this student. Without this filter the join
+      // returned every student's mark for the same examination.
+      const recentResults = await db.all(
+        `SELECT e.id, e.exam_type, e.exam_date, e.max_marks, er.marks, c.code, c.title
+           FROM exam_results er
+           JOIN exams e ON e.id = er.exam_id
+           JOIN courses c ON c.id = e.course_id
+           JOIN enrollments en ON en.course_id = e.course_id AND en.section_id = e.section_id AND en.student_id = ?
+          WHERE er.student_id = ? AND e.results_published = TRUE AND er.marks IS NOT NULL
+          ORDER BY e.exam_date DESC, e.id DESC LIMIT 5`,
+        [user.id, user.id],
+      );
+      const announcements = await db.all(
+        `SELECT an.id, an.title, an.published_at, an.audience, c.code AS course_code
+           FROM announcements an
+           LEFT JOIN courses c ON c.id = an.course_id
+          WHERE (an.audience IN ('all', 'students'))
+             OR (an.audience = 'department' AND an.department_id = ?)
+             OR (an.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ? AND status = 'active'))
+          ORDER BY an.pinned DESC, an.published_at DESC LIMIT 5`,
+        [user.department_id, user.id],
+      );
       res.json({
         role: 'student',
         stats: {
@@ -70,9 +144,20 @@ dashboardRouter.get(
           attendance_percent: await attendanceRate(user.id),
           pending_assignments: pending?.n ?? 0,
           materials: resourceCount?.n ?? 0,
+          upcoming_quizzes: upcomingQuizzes.filter((row) => !row.attempt_status).length,
+          announcements: announcements.length,
         },
         upcoming_assignments: upcoming,
         upcoming_exams: exams,
+        upcoming_quizzes: upcomingQuizzes,
+        recent_results: recentResults,
+        announcements,
+        today,
+        day_of_week: dayOfWeek,
+        semester: currentSemester
+          ? { number: currentSemester.number, academic_year: currentSemester.academic_year }
+          : null,
+        today_classes: todayClasses,
       });
       return;
     }
