@@ -2,6 +2,9 @@ node_modules/
 dist/
 data/
 uploads/
+# The private key of the Wi-Fi mode, made on each computer.
+certs/
+*.pem
 .env
 *.db
 *.db-journal

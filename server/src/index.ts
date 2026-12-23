@@ -1,6 +1,8 @@
-import os from 'node:os';
+import fs from 'node:fs';
 import { createApp } from './app.js';
 import { config } from './config.js';
+import { lanCertificate } from './services/certificate.js';
+import { createLanServer, localAddresses, mainAddress } from './services/lan.js';
 
 // Only this computer can connect unless the server is started with --lan.
 const lan = process.argv.includes('--lan');
@@ -10,16 +12,32 @@ if (lan && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 24)) {
 }
 
 const app = await createApp();
+const target = new URL(config.databaseUrl);
+const database = `Database: PostgreSQL ${target.hostname}:${target.port}${target.pathname}`;
 
-app.listen(config.port, lan ? '0.0.0.0' : '127.0.0.1', () => {
-  const target = new URL(config.databaseUrl);
-  console.log(`SmartLearn API listening on http://127.0.0.1:${config.port}`);
-  if (lan) {
-    const addresses = Object.values(os.networkInterfaces())
-      .flat()
-      .filter((item) => item && item.family === 'IPv4' && !item.internal)
-      .map((item) => `http://${item!.address}:${config.port}`);
-    console.log(`Open on phones on the same Wi-Fi: ${addresses.join('  or  ')}`);
-  }
-  console.log(`Database: PostgreSQL ${target.hostname}:${target.port}${target.pathname}`);
-});
+if (lan) {
+  const own = Boolean(config.tlsCertFile && config.tlsKeyFile);
+  const certificate = own
+    ? { cert: fs.readFileSync(config.tlsCertFile!, 'utf8'), key: fs.readFileSync(config.tlsKeyFile!, 'utf8') }
+    : await lanCertificate(config.certDir, localAddresses());
+  const server = createLanServer(app, certificate);
+  server.on('error', (err: NodeJS.ErrnoException) => {
+    console.error(err.code === 'EADDRINUSE' ? `Port ${config.lanPort} is in use. Set LAN_PORT in server/.env to another one.` : err.message);
+    process.exit(1);
+  });
+  server.listen(config.lanPort, '0.0.0.0', async () => {
+    const address = (await mainAddress()) ?? 'this-computer';
+    console.log(`SmartLearn is open to your Wi-Fi. On a phone, open: https://${address}:${config.lanPort}`);
+    if (!own) {
+      console.log('The phone warns once that the connection is not private, because this computer made its own certificate.');
+      console.log('Android: Advanced, then Proceed. iPhone: Show Details, then visit this website.');
+    }
+    console.log('Anyone on this network can reach the sign-in page. Press Ctrl+C to stop.');
+    console.log(database);
+  });
+} else {
+  app.listen(config.port, '127.0.0.1', () => {
+    console.log(`SmartLearn API listening on http://127.0.0.1:${config.port}`);
+    console.log(database);
+  });
+}

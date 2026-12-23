@@ -122,10 +122,23 @@ npm test             # API tests (auth, RBAC, attendance rules, grading limits)
 npm run test:ai      # RAG scope and grounding tests for the AI service
 npm run test:all     # both test suites
 npm start            # serve the built app and API from one address (run build first)
-npm run start:wifi   # the same, open to phones on your Wi-Fi; needs a private JWT_SECRET
+npm run start:wifi   # the same over HTTPS, open to phones on your Wi-Fi (see below)
 npm run db:seed      # reset and reseed the demo data
 npm run ai           # run only the AI service
 ```
+
+### Phones on your Wi-Fi
+
+`npm run build`, then `npm run start:wifi`. It prints one `https://` address to open on a phone. HTTPS
+is needed because phones allow the camera only on a secure address, and the check-in scanner uses it.
+
+- It needs a private `JWT_SECRET` of at least 24 characters in `server/.env`.
+- It uses port 4443, so it can run beside `npm run dev`. Set `LAN_PORT` to change it.
+- This computer makes its own certificate and keeps it in `server/certs` (never committed). A phone
+  warns once: on Android choose Advanced, then Proceed; on iPhone choose Show Details, then visit
+  this website. Nothing is installed on the phone.
+- For a real certificate, set `TLS_CERT_FILE` and `TLS_KEY_FILE`.
+- Anyone on the same network can reach the sign-in page. Use it for demos, not for real records.
 
 ## Scope and honesty notes
 

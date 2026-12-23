@@ -12,6 +12,7 @@ import { api } from '../lib/api';
 import { MARK_LETTER, MARK_STYLE, type Mark } from '../lib/attendance';
 import { useAuth } from '../lib/auth';
 import { formatDate } from '../lib/format';
+import { cameraProblem, createReader, type ReadFrame } from '../lib/qrScanner';
 
 const CODE_LENGTH = 6;
 
@@ -421,9 +422,9 @@ function StudentCheckIn() {
     if (startingRef.current || streamRef.current) return;
     startingRef.current = true;
     setCameraNote(null);
-    const BarcodeDetectorCtor = (window as unknown as { BarcodeDetector?: new (options: { formats: string[] }) => { detect: (source: CanvasImageSource) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector;
-    if (!BarcodeDetectorCtor || !navigator.mediaDevices?.getUserMedia) {
-      setCameraNote('This browser cannot scan QR codes. Type the six characters instead.');
+    const blocked = cameraProblem();
+    if (blocked) {
+      setCameraNote(blocked);
       startingRef.current = false;
       return;
     }
@@ -449,17 +450,14 @@ function StudentCheckIn() {
     const video = videoRef.current;
     const stream = streamRef.current;
     if (!video || !stream) return;
-    const BarcodeDetectorCtor = (window as unknown as { BarcodeDetector?: new (options: { formats: string[] }) => { detect: (source: CanvasImageSource) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector;
-    if (!BarcodeDetectorCtor) return;
-    const detector = new BarcodeDetectorCtor({ formats: ['qr_code'] });
     let stopped = false;
     video.srcObject = stream;
-    const scan = async () => {
+    const scan = async (read: ReadFrame) => {
       if (stopped || !videoRef.current) return;
       try {
-        const found = await detector.detect(videoRef.current);
-        const value = found[0]?.rawValue;
-        if (value) {
+        const value = await read(videoRef.current);
+        // The camera may have been closed while this frame was being read.
+        if (value && !stopped) {
           stopped = true;
           stopCamera();
           await checkIn(value);
@@ -468,12 +466,12 @@ function StudentCheckIn() {
       } catch {
         /* keep scanning */
       }
-      if (!stopped) scanTimer.current = window.setTimeout(scan, 600);
+      if (!stopped) scanTimer.current = window.setTimeout(() => void scan(read), 300);
     };
-    void video
-      .play()
-      .then(scan)
+    void Promise.all([createReader(), video.play()])
+      .then(([read]) => scan(read))
       .catch(() => {
+        if (stopped) return;
         setCameraNote('The camera could not start. Type the six characters instead.');
         stopCamera();
       });

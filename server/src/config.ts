@@ -12,6 +12,12 @@ function resolveFromServer(value: string): string {
 
 export const config = {
   port: Number(process.env.PORT) || 4000,
+  // The Wi-Fi mode has its own port, so it can run beside the development server.
+  lanPort: Number(process.env.LAN_PORT) || 4443,
+  certDir: resolveFromServer(process.env.CERT_DIR ?? './certs'),
+  // A real certificate, when there is one, replaces the one this computer makes.
+  tlsCertFile: process.env.TLS_CERT_FILE,
+  tlsKeyFile: process.env.TLS_KEY_FILE,
   jwtSecret: process.env.JWT_SECRET ?? 'smartlearn-dev-secret',
   databaseUrl:
     process.env.DATABASE_URL ?? 'postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn',
