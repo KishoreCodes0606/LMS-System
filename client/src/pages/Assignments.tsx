@@ -1,27 +1,24 @@
+import { Clock, Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { Meter } from '../components/charts';
+import { Reveal, RevealItem } from '../components/motion';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import {
   Alert,
-  Badge,
   Button,
-  Card,
-  CardHeader,
   EmptyState,
   Field,
   Input,
   LoadingBlock,
   Modal,
-  PageHeader,
   Select,
-  Table,
-  Td,
   Textarea,
-  Th,
+  cn,
   useAsync,
 } from '../components/ui';
-import { formatDate, relativeDue } from '../lib/format';
+import { relativeDue } from '../lib/format';
 
 interface Assignment {
   id: number;
@@ -47,6 +44,8 @@ interface Course {
   title: string;
 }
 
+const DAY = 86_400_000;
+
 export default function AssignmentsPage() {
   const { user } = useAuth();
   const { data, loading, error, reload } = useAsync(() => api.get<{ assignments: Assignment[] }>('/assignments'), []);
@@ -56,89 +55,29 @@ export default function AssignmentsPage() {
 
   return (
     <div>
-      <PageHeader
-        title="Assignments"
-        description={
-          user?.role === 'student'
-            ? 'Submit work and read your teacher’s feedback.'
-            : user?.role === 'teacher'
-              ? 'Create tasks and review student submissions.'
-              : 'Assignments across your scope of access.'
-        }
-        actions={isTeacher ? <Button onClick={() => setCreateOpen(true)}>New assignment</Button> : null}
-      />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold">Assignments</h1>
+          <p className="mt-0.5 text-muted">
+            {user?.role === 'student' ? 'Work moves to the right as you submit it and your teacher marks it.' : 'How far each class has got, and what is waiting for you.'}
+          </p>
+        </div>
+        {isTeacher ? (
+          <Button onClick={() => setCreateOpen(true)}>
+            <Plus size={18} aria-hidden />
+            New assignment
+          </Button>
+        ) : null}
+      </div>
 
       {loading ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
-
-      <Card>
-        <CardHeader title={`${assignments.length} assignment${assignments.length === 1 ? '' : 's'}`} />
-        {assignments.length === 0 && !loading ? (
-          <EmptyState
-            title="No assignments"
-            description={isTeacher ? 'Create a task for one of your assigned classes.' : 'Nothing has been published for your courses yet.'}
-          />
-        ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Title</Th>
-                <Th>Course</Th>
-                <Th>Due</Th>
-                {user?.role === 'student' ? <Th>Status</Th> : <Th>Submissions</Th>}
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {assignments.map((item) => (
-                <tr key={item.id}>
-                  <Td>
-                    <Link to={`/assignments/${item.id}`} className="font-medium text-slate-800 hover:text-brand-700">
-                      {item.title}
-                    </Link>
-                    <p className="text-xs text-slate-500">
-                      {item.code} · Section {item.section_name} · {item.max_marks} marks
-                    </p>
-                  </Td>
-                  <Td className="text-xs">{item.course_title}</Td>
-                  <Td className="whitespace-nowrap">
-                    <p className="text-sm">{formatDate(item.due_at)}</p>
-                    <p className={`text-xs ${Date.parse(item.due_at) < Date.now() ? 'text-rose-500' : 'text-slate-500'}`}>
-                      {relativeDue(item.due_at)}
-                    </p>
-                  </Td>
-                  {user?.role === 'student' ? (
-                    <Td>
-                      {item.submission_status === 'reviewed' ? (
-                        <Badge tone="green">
-                          Reviewed · {item.marks}/{item.max_marks}
-                        </Badge>
-                      ) : item.submission_status ? (
-                        <Badge tone="blue">{item.submission_status === 'late' ? 'Submitted late' : 'Submitted'}</Badge>
-                      ) : (
-                        <Badge tone="amber">Pending</Badge>
-                      )}
-                    </Td>
-                  ) : (
-                    <Td className="text-xs">
-                      {item.submission_count ?? 0} / {item.class_size ?? 0}
-                      {typeof item.reviewed_count === 'number' ? ` · ${item.reviewed_count} reviewed` : ''}
-                    </Td>
-                  )}
-                  <Td>
-                    <Link
-                      to={`/assignments/${item.id}`}
-                      className="rounded-md border border-slate-200 px-2.5 py-1 text-xs text-slate-600 hover:bg-slate-50"
-                    >
-                      Open
-                    </Link>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
+      {data && assignments.length === 0 ? (
+        <div className="sheet mt-5">
+          <EmptyState title="No assignments yet" description={isTeacher ? 'Create one for a class you teach.' : 'Work appears here when a teacher sets it.'} />
+        </div>
+      ) : null}
+      {data && assignments.length ? user?.role === 'student' ? <StudentBoard assignments={assignments} /> : <StaffBoard assignments={assignments} /> : null}
 
       {createOpen ? (
         <CreateAssignmentModal
@@ -150,6 +89,98 @@ export default function AssignmentsPage() {
         />
       ) : null}
     </div>
+  );
+}
+
+function StudentBoard({ assignments }: { assignments: Assignment[] }) {
+  const byDue = [...assignments].sort((a, b) => a.due_at.localeCompare(b.due_at));
+  const columns = [
+    { title: 'To do', color: 'bg-orange-solid', empty: 'Nothing is waiting.', rows: byDue.filter((row) => !row.submission_status) },
+    { title: 'With your teacher', color: 'bg-blue-solid', empty: 'Nothing is being marked.', rows: byDue.filter((row) => row.submission_status && row.submission_status !== 'reviewed') },
+    { title: 'Marked', color: 'bg-green-solid', empty: 'No marked work yet.', rows: byDue.filter((row) => row.submission_status === 'reviewed').reverse() },
+  ];
+  return (
+    <div className="mt-5 grid items-start gap-5 lg:grid-cols-3">
+      {columns.map((column) => (
+        <section key={column.title} aria-label={column.title} className="rounded-3xl bg-ink/[0.035] p-3">
+          <h2 className="flex items-center gap-2.5 px-2 pb-3 pt-1 font-semibold">
+            <span className={cn('h-2 w-2 rounded-full', column.color)} aria-hidden />
+            {column.title}
+            <span className="ml-auto text-sm font-normal tabular-nums text-muted">{column.rows.length}</span>
+          </h2>
+          <Reveal className="space-y-3">
+            {column.rows.length === 0 ? <p className="px-2 pb-3 text-sm text-muted">{column.empty}</p> : null}
+            {column.rows.map((row) => {
+              const left = Date.parse(row.due_at) - Date.now();
+              return (
+                <RevealItem key={row.id}>
+                  <Link to={`/assignments/${row.id}`} className="sheet lift block p-4">
+                    <p className="text-xs text-muted">
+                      {row.code} {row.course_title}
+                    </p>
+                    <p className="mt-1 font-medium leading-snug">{row.title}</p>
+                    {row.submission_status === 'reviewed' ? (
+                      <div className="mt-4">
+                        <p className="flex items-baseline justify-between text-xs text-muted">
+                          <span>Your mark</span>
+                          <span>
+                            <span className="text-lg font-semibold tabular-nums text-ink">{row.marks}</span> / {row.max_marks}
+                          </span>
+                        </p>
+                        <Meter percent={((row.marks ?? 0) / row.max_marks) * 100} tone="green" className="mt-1.5" />
+                        {row.feedback ? <p className="mt-3 line-clamp-2 text-xs text-muted">{row.feedback}</p> : null}
+                      </div>
+                    ) : (
+                      <p className="mt-4 flex items-center justify-between gap-3 text-xs">
+                        <span className={cn('flex items-center gap-1.5', row.submission_status ? 'text-muted' : left < 0 ? 'font-medium text-danger' : left < 2 * DAY ? 'font-medium text-orange-ink' : 'text-muted')}>
+                          <Clock size={14} aria-hidden />
+                          {row.submission_status ? (row.submission_status === 'late' ? 'Submitted late' : 'Submitted') : relativeDue(row.due_at)}
+                        </span>
+                        <span className="text-muted">{row.max_marks} marks</span>
+                      </p>
+                    )}
+                  </Link>
+                </RevealItem>
+              );
+            })}
+          </Reveal>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function StaffBoard({ assignments }: { assignments: Assignment[] }) {
+  return (
+    <Reveal className="mt-5 grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
+      {assignments.map((row) => {
+        const size = row.class_size ?? 0;
+        const submitted = row.submission_count ?? 0;
+        const waiting = row.reviewed_count === undefined ? null : submitted - row.reviewed_count;
+        return (
+          <RevealItem key={row.id}>
+            <Link to={`/assignments/${row.id}`} className="sheet lift flex h-full flex-col p-5">
+              <p className="flex justify-between gap-3 text-xs text-muted">
+                <span>
+                  {row.code}, section {row.section_name}
+                </span>
+                <span className={cn(Date.parse(row.due_at) < Date.now() && 'text-orange-ink')}>{relativeDue(row.due_at)}</span>
+              </p>
+              <h2 className="mt-1.5 text-lg font-semibold leading-snug">{row.title}</h2>
+              <div className="mt-auto pt-6">
+                <p className="flex items-baseline justify-between text-xs text-muted">
+                  <span>
+                    <span className="text-2xl font-semibold tabular-nums tracking-tight text-ink">{submitted}</span> of {size} submitted
+                  </span>
+                  {waiting === null ? null : <span className={cn(waiting > 0 && 'font-medium text-orange-ink')}>{waiting > 0 ? `${waiting} to mark` : submitted ? 'All marked' : ''}</span>}
+                </p>
+                <Meter percent={size ? (submitted / size) * 100 : 0} tone="blue" className="mt-2" />
+              </div>
+            </Link>
+          </RevealItem>
+        );
+      })}
+    </Reveal>
   );
 }
 

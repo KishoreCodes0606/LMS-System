@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
+import { config } from '../config.js';
 import { db, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
@@ -32,6 +33,57 @@ interface QrSession {
 
 function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+/** No 0/O or 1/I/L, so a code can be read from the back of the room. */
+const CODE_ALPHABET = '23456789ABCDEFGHJKMNPQRSTUVWXYZ';
+const CODE_LENGTH = 6;
+const MAX_WRONG_CODES = 5;
+const WRONG_CODE_WINDOW_MS = 10 * 60_000;
+
+function newCode(): string {
+  return Array.from({ length: CODE_LENGTH }, () => CODE_ALPHABET[crypto.randomInt(CODE_ALPHABET.length)]).join('');
+}
+
+function hashCode(code: string): string {
+  return crypto.createHmac('sha256', config.jwtSecret).update(code).digest('hex');
+}
+
+/** Wrong short codes per student. In memory, which is enough for one API process. */
+const wrongCodes = new Map<number, { count: number; resetAt: number }>();
+
+function assertMayTryCode(studentId: number): void {
+  const entry = wrongCodes.get(studentId);
+  if (entry && entry.resetAt <= Date.now()) wrongCodes.delete(studentId);
+  else if (entry && entry.count >= MAX_WRONG_CODES) {
+    throw new HttpError(429, 'Too many wrong codes. Ask your teacher to mark you present.');
+  }
+}
+
+function recordWrongCode(studentId: number): void {
+  const entry = wrongCodes.get(studentId) ?? { count: 0, resetAt: Date.now() + WRONG_CODE_WINDOW_MS };
+  entry.count += 1;
+  wrongCodes.set(studentId, entry);
+}
+
+/** The token behind a typed code, looked up only in the student's own open classes. */
+async function tokenHashForCode(studentId: number, code: string): Promise<string> {
+  assertMayTryCode(studentId);
+  const row = await db.one<{ token_hash: string }>(
+    `SELECT t.token_hash
+       FROM attendance_tokens t
+       JOIN attendance_sessions s ON s.id = t.attendance_session_id AND s.status = 'open'
+       JOIN class_sessions cs ON cs.id = s.class_session_id
+       JOIN enrollments e ON e.course_id = cs.course_id AND e.section_id = cs.section_id
+                         AND e.student_id = ? AND e.status = 'active'
+      WHERE t.code_hash = ? AND t.revoked_at IS NULL`,
+    [studentId, hashCode(code)],
+  );
+  if (!row) {
+    recordWrongCode(studentId);
+    throw new HttpError(400, 'This code is not right for any of your open classes. Check the current code.');
+  }
+  return row.token_hash;
 }
 
 function newToken(): string {
@@ -66,7 +118,7 @@ async function assertMonitor(user: { id: number; role: string; department_id: nu
   await assertSessionOwner(user, session);
 }
 
-async function issueToken(attendanceSessionId: number, closesAt: string): Promise<{ token: string; expires_at: string }> {
+async function issueToken(attendanceSessionId: number, closesAt: string): Promise<{ token: string; code: string; expires_at: string }> {
   // A new token revokes earlier ones. The raw token is returned once; only its
   // hash is stored, so a database read cannot replay a code.
   await db.exec(
@@ -74,13 +126,14 @@ async function issueToken(attendanceSessionId: number, closesAt: string): Promis
     [attendanceSessionId],
   );
   const token = newToken();
+  const code = newCode();
   const row = await db.one<{ expires_at: string }>(
-    `INSERT INTO attendance_tokens (attendance_session_id, token_hash, expires_at)
-     VALUES (?, ?, LEAST(now() + interval '90 seconds', ?::timestamptz))
+    `INSERT INTO attendance_tokens (attendance_session_id, token_hash, code_hash, expires_at)
+     VALUES (?, ?, ?, LEAST(now() + interval '90 seconds', ?::timestamptz))
      RETURNING expires_at`,
-    [attendanceSessionId, hashToken(token), closesAt],
+    [attendanceSessionId, hashToken(token), hashCode(code), closesAt],
   );
-  return { token, expires_at: row?.expires_at ?? closesAt };
+  return { token, code, expires_at: row?.expires_at ?? closesAt };
 }
 
 qrAttendanceRouter.post(
@@ -210,7 +263,7 @@ qrAttendanceRouter.post(
     if (!session) throw new HttpError(404, 'Attendance session not found');
     const classSession = await loadClassSession(session.class_session_id);
     await assertSessionOwner(req.user!, classSession);
-    await transaction(async (tx) => {
+    const markedAbsent = await transaction(async (tx) => {
       await tx.exec("UPDATE attendance_sessions SET status = 'closed', closed_at = now() WHERE id = ?", [id]);
       await tx.exec(
         'UPDATE attendance_tokens SET revoked_at = now() WHERE attendance_session_id = ? AND revoked_at IS NULL',
@@ -219,9 +272,18 @@ qrAttendanceRouter.post(
       await tx.exec("UPDATE class_sessions SET status = 'completed' WHERE id = ? AND status = 'scheduled'", [
         classSession.id,
       ]);
+      // Everyone enrolled gets a row. Without it an absence would not lower the percentage.
+      return tx.exec(
+        `INSERT INTO attendance (session_id, student_id, status, marked_by, verification_method)
+         SELECT ?, e.student_id, 'absent', ?, 'qr'
+           FROM enrollments e
+          WHERE e.course_id = ? AND e.section_id = ? AND e.status = 'active'
+         ON CONFLICT (session_id, student_id) DO NOTHING`,
+        [classSession.id, req.user!.id, classSession.course_id, classSession.section_id],
+      );
     });
-    audit(req.user!.id, 'close', 'attendance_session', id, classSession.session_date);
-    res.json({ ok: true });
+    audit(req.user!.id, 'close', 'attendance_session', id, `${classSession.session_date}, ${markedAbsent} absent`);
+    res.json({ ok: true, marked_absent: markedAbsent });
   }),
 );
 
@@ -230,8 +292,10 @@ qrAttendanceRouter.post(
   '/attendance/check-in',
   requireRole('student'),
   asyncHandler(async (req, res) => {
-    const body = parse(z.object({ token: z.string().min(8).max(200) }), req.body);
-    const tokenHash = hashToken(body.token.trim());
+    const body = parse(z.object({ token: z.string().trim().min(CODE_LENGTH).max(200) }), req.body);
+    const typed = body.token.replace(/[\s-]/g, '').toUpperCase();
+    const tokenHash =
+      typed.length === CODE_LENGTH ? await tokenHashForCode(req.user!.id, typed) : hashToken(body.token);
 
     const token = await db.one<{
       id: number;

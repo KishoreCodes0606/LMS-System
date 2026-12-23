@@ -1,26 +1,15 @@
+import { Check, Download } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { useParams } from 'react-router-dom';
+import { Avatar } from '../components/Avatar';
+import { Gauge, Meter } from '../components/charts';
+import { Reveal, RevealItem } from '../components/motion';
+import { BackLink, DeepPanel, DropZone, IconButton } from '../components/parts';
+import { glow } from '../components/Tile';
+import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Modal, Textarea, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  Field,
-  Input,
-  LoadingBlock,
-  Modal,
-  PageHeader,
-  Table,
-  Td,
-  Textarea,
-  Th,
-  useAsync,
-} from '../components/ui';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, relativeDue } from '../lib/format';
 
 interface Assignment {
   id: number;
@@ -59,12 +48,12 @@ export default function AssignmentDetailPage() {
   const { user } = useAuth();
   const { data, loading, error, reload } = useAsync(() => api.get<DetailResponse>(`/assignments/${assignmentId}`), [assignmentId]);
   const [gradeTarget, setGradeTarget] = useState<Submission | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [submitting, setSubmitting] = useState(false);
 
   if (loading) return <LoadingBlock />;
-  if (error) return <Card className="p-5 text-sm text-rose-600">{error}</Card>;
+  if (error) return <Alert>{error}</Alert>;
   if (!data) return null;
   const { assignment } = data;
   const isStudent = user?.role === 'student';
@@ -78,168 +67,157 @@ export default function AssignmentDetailPage() {
     setMessage(null);
     try {
       const result = await api.post<{ status: string }>(`/assignments/${assignmentId}/submit`, formData);
-      setMessage(result.status === 'late' ? 'Submitted after the deadline and marked late.' : 'Submission saved.');
+      setMessage({ tone: 'green', text: result.status === 'late' ? 'Your work is in. It is recorded as late.' : 'Your work is in.' });
       form.reset();
       if (fileRef.current) fileRef.current.value = '';
       reload();
     } catch (err) {
-      setMessage((err as Error).message);
+      setMessage({ tone: 'red', text: `Not submitted. ${(err as Error).message}` });
     } finally {
       setSubmitting(false);
     }
   }
 
+  const submission = data.submission;
+  const reviewed = submission?.status === 'reviewed';
+  const submissions = data.submissions ?? [];
+  const marked = submissions.filter((row) => row.marks !== null);
+  const average = marked.length ? Math.round((marked.reduce((sum, row) => sum + Number(row.marks), 0) / marked.length / assignment.max_marks) * 100) : null;
+
   return (
     <div>
-      <PageHeader
-        back={
-          <Link to="/assignments" className="mb-3 inline-block text-xs font-medium text-brand-600 hover:underline">
-            ← All assignments
-          </Link>
-        }
-        title={assignment.title}
-        description={`${assignment.code} · ${assignment.course_title} · Section ${assignment.section_name}`}
-        actions={
-          <Badge tone={overdue ? 'amber' : 'blue'}>
-            Due {formatDateTime(assignment.due_at)}
-          </Badge>
-        }
-      />
+      <BackLink to="/assignments">All assignments</BackLink>
+      <DeepPanel>
+        <p className="text-sm text-[#c9d2f4]">
+          {assignment.code} {assignment.course_title}, section {assignment.section_name}
+        </p>
+        <h1 className="mt-2 max-w-3xl text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{assignment.title}</h1>
+        <dl className="mt-6 flex flex-wrap gap-x-10 gap-y-4 text-sm">
+          <div>
+            <dt className="text-xs text-[#b4c0ec]">Due</dt>
+            <dd className={cn('mt-0.5 font-medium', overdue && !submission && isStudent && 'text-[#ffcf5c]')}>
+              {formatDateTime(assignment.due_at)} ({relativeDue(assignment.due_at).toLowerCase()})
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[#b4c0ec]">Marks</dt>
+            <dd className="mt-0.5 font-medium">{assignment.max_marks}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-[#b4c0ec]">Teacher</dt>
+            <dd className="mt-0.5 font-medium">{assignment.teacher_name}</dd>
+          </div>
+        </dl>
+      </DeepPanel>
 
-      {message ? <Alert tone={message.includes('late') || message.includes('saved') ? 'green' : 'red'}>{message}</Alert> : null}
+      {message ? <div className="mt-4"><Alert tone={message.tone}>{message.text}</Alert></div> : null}
 
-      <div className="mt-4 grid gap-6 xl:grid-cols-[1.3fr_1fr]">
-        <Card className="p-5">
-          <h2 className="text-sm font-semibold text-slate-800">Instructions</h2>
-          <p className="mt-2 whitespace-pre-wrap text-sm leading-relaxed text-slate-600">
-            {assignment.description || 'No extra instructions were added.'}
-          </p>
-          <dl className="mt-5 grid gap-3 text-sm sm:grid-cols-3">
-            <div>
-              <dt className="text-xs uppercase tracking-wide text-slate-500">Maximum marks</dt>
-              <dd className="mt-0.5 font-medium text-slate-800">{assignment.max_marks}</dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wide text-slate-500">Teacher</dt>
-              <dd className="mt-0.5 font-medium text-slate-800">{assignment.teacher_name}</dd>
-            </div>
-            <div>
-              <dt className="text-xs uppercase tracking-wide text-slate-500">Deadline</dt>
-              <dd className="mt-0.5 font-medium text-slate-800">{formatDateTime(assignment.due_at)}</dd>
-            </div>
-          </dl>
-        </Card>
+      <div className={cn('mt-5 grid items-start gap-5', isStudent ? 'xl:grid-cols-[1.2fr_1fr]' : 'xl:grid-cols-[1fr_1.6fr]')}>
+        <div className="space-y-5">
+          <section className="sheet p-6">
+            <h2 className="font-semibold">What to do</h2>
+            <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{assignment.description || 'Your teacher did not add instructions.'}</p>
+          </section>
+          {reviewed ? (
+            <section className="sheet glow flex flex-wrap items-center gap-6 p-6" style={glow('green')}>
+              <Gauge percent={Math.round(((submission.marks ?? 0) / assignment.max_marks) * 100)} tone="green" size={140}>
+                {submission.marks} of {assignment.max_marks}
+              </Gauge>
+              <div className="min-w-52 flex-1">
+                <h2 className="font-semibold">Feedback from your teacher</h2>
+                <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{submission.feedback || 'No written feedback.'}</p>
+              </div>
+            </section>
+          ) : null}
+          {!isStudent && submissions.length ? (
+            <section className="sheet grid grid-cols-2 gap-4 p-6">
+              <div>
+                <p className="text-3xl font-semibold tabular-nums tracking-tight">
+                  {marked.length} of {submissions.length}
+                </p>
+                <p className="text-xs text-muted">marked</p>
+              </div>
+              <div>
+                <p className="text-3xl font-semibold tabular-nums tracking-tight">{average === null ? '–' : `${average}%`}</p>
+                <p className="text-xs text-muted">average mark</p>
+              </div>
+              <Meter percent={(marked.length / submissions.length) * 100} tone="blue" className="col-span-2" />
+            </section>
+          ) : null}
+        </div>
 
         {isStudent ? (
-          <div className="space-y-4">
-            {data.submission ? (
-              <Card className="p-5">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-800">Your submission</h2>
-                  <Badge tone={data.submission.status === 'reviewed' ? 'green' : data.submission.status === 'late' ? 'amber' : 'blue'}>
-                    {data.submission.status}
-                  </Badge>
-                </div>
-                <p className="mt-2 text-xs text-slate-500">Submitted {formatDateTime(data.submission.submitted_at)}</p>
-                {data.submission.note ? (
-                  <p className="mt-2 rounded-md bg-slate-50 p-2 text-sm text-slate-600">{data.submission.note}</p>
-                ) : null}
-                {data.submission.file_name ? (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="mt-2"
-                    onClick={() => void api.download(`/assignments/submissions/${data.submission!.id}/file`, data.submission!.file_name ?? 'submission')}
-                  >
-                    Download {data.submission.file_name}
+          <div className="space-y-5">
+            {submission ? (
+              <section className="sheet p-6" aria-label="Your submission">
+                <p className="flex items-center gap-3 font-semibold">
+                  <span className={cn('grid h-9 w-9 place-items-center rounded-full text-white', submission.status === 'late' ? 'bg-orange-solid' : 'bg-green-solid')}>
+                    <Check size={18} strokeWidth={2.5} aria-hidden />
+                  </span>
+                  {submission.status === 'late' ? 'Submitted late' : 'Submitted'}
+                </p>
+                <p className="mt-3 text-sm text-muted">
+                  Received {formatDateTime(submission.submitted_at)}. Receipt number {submission.id}.
+                </p>
+                {submission.note ? <p className="mt-3 whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm">{submission.note}</p> : null}
+                {submission.file_name ? (
+                  <Button size="sm" variant="secondary" className="mt-3 max-w-full" onClick={() => void api.download(`/assignments/submissions/${submission.id}/file`, submission.file_name ?? 'submission')}>
+                    <Download size={16} aria-hidden />
+                    <span className="truncate">{submission.file_name}</span>
                   </Button>
                 ) : null}
-                {data.submission.status === 'reviewed' ? (
-                  <div className="mt-4 rounded-lg border border-emerald-200 bg-emerald-50 p-3">
-                    <p className="text-sm font-semibold text-emerald-800">
-                      Marks: {data.submission.marks} / {assignment.max_marks}
-                    </p>
-                    <p className="mt-1 text-sm text-emerald-900">{data.submission.feedback || 'No written feedback.'}</p>
-                  </div>
-                ) : null}
-              </Card>
+              </section>
             ) : null}
-
-            <Card>
-              <CardHeader title={data.submission ? 'Resubmit work' : 'Submit your work'} subtitle="Attach a file or write a note." />
-              <form onSubmit={submit} className="space-y-3 p-5">
-                <Field label="Note">
-                  <Textarea name="note" placeholder="Short answer or comment" />
+            {reviewed ? (
+              <p className="px-2 text-sm text-muted">Marked work cannot be changed. Speak to your teacher about a correction.</p>
+            ) : (
+              <form onSubmit={submit} className="sheet space-y-4 p-6">
+                <h2 className="font-semibold">{submission ? 'Replace your submission' : 'Hand in your work'}</h2>
+                {/* A new key clears the chosen file name after a submission. */}
+                <DropZone key={submission?.submitted_at ?? 'new'} name="file" accept=".pdf,.txt,.md,.csv" hint="PDF, TXT, MD or CSV, up to 10 MB" inputRef={fileRef} />
+                <Field label="Note to your teacher (optional with a file)">
+                  <Textarea name="note" />
                 </Field>
-                <Field label="File (optional, max 10 MB)">
-                  <input ref={fileRef} type="file" name="file" className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm" />
-                </Field>
-                <Button type="submit" loading={submitting} disabled={data.submission?.status === 'reviewed'}>
-                  {data.submission ? 'Update submission' : 'Submit assignment'}
+                {overdue ? <p className="text-sm font-medium text-orange-ink">The deadline has passed, so this will be marked late.</p> : null}
+                <Button type="submit" loading={submitting} className="w-full">
+                  {submission ? 'Replace submission' : 'Submit'}
                 </Button>
-                {overdue ? <p className="text-xs text-amber-700">The deadline has passed. Your submission will be marked late.</p> : null}
-                {data.submission?.status === 'reviewed' ? (
-                  <p className="text-xs text-slate-500">Reviewed submissions cannot be changed. Contact your teacher for a correction.</p>
-                ) : null}
               </form>
-            </Card>
+            )}
+          </div>
+        ) : submissions.length === 0 ? (
+          <div className="sheet">
+            <EmptyState title="No submissions yet" description="Work appears here as students hand it in." />
           </div>
         ) : (
-          <Card>
-            <CardHeader title="Submissions" subtitle={`${data.submissions?.length ?? 0} received`} />
-            {(data.submissions ?? []).length === 0 ? (
-              <EmptyState title="No submissions yet" />
-            ) : (
-              <Table>
-                <thead>
-                  <tr>
-                    <Th>Student</Th>
-                    <Th>Submitted</Th>
-                    <Th>Status</Th>
-                    <Th>Marks</Th>
-                    <Th />
-                  </tr>
-                </thead>
-                <tbody>
-                  {(data.submissions ?? []).map((submission) => (
-                    <tr key={submission.id}>
-                      <Td>
-                        <p className="font-medium text-slate-800">{submission.full_name}</p>
-                        <p className="text-xs text-slate-500">{submission.institutional_id}</p>
-                      </Td>
-                      <Td className="text-xs">{formatDateTime(submission.submitted_at)}</Td>
-                      <Td>
-                        <Badge tone={submission.status === 'reviewed' ? 'green' : submission.status === 'late' ? 'amber' : 'blue'}>
-                          {submission.status}
-                        </Badge>
-                      </Td>
-                      <Td className="text-xs">
-                        {submission.marks === null ? '—' : `${submission.marks}/${assignment.max_marks}`}
-                      </Td>
-                      <Td>
-                        <div className="flex gap-1">
-                          {submission.file_name ? (
-                            <Button
-                              size="sm"
-                              variant="ghost"
-                              onClick={() =>
-                                void api.download(`/assignments/submissions/${submission.id}/file`, submission.file_name ?? 'submission')
-                              }
-                            >
-                              File
-                            </Button>
-                          ) : null}
-                          <Button size="sm" variant="secondary" onClick={() => setGradeTarget(submission)}>
-                            Review
-                          </Button>
-                        </div>
-                      </Td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            )}
-          </Card>
+          <Reveal className="space-y-3">
+            {[...submissions]
+              .sort((a, b) => Number(a.marks !== null) - Number(b.marks !== null))
+              .map((row) => (
+                <RevealItem key={row.id} className="sheet flex flex-wrap items-center gap-4 p-4">
+                  <Avatar name={row.full_name} className="h-11 w-11" />
+                  <div className="min-w-40 flex-1">
+                    <p className="font-medium leading-tight">{row.full_name}</p>
+                    <p className={cn('text-xs', row.status === 'late' ? 'text-orange-ink' : 'text-muted')}>
+                      {formatDateTime(row.submitted_at)}
+                      {row.status === 'late' ? ', late' : ''}
+                    </p>
+                  </div>
+                  {row.marks === null ? null : (
+                    <p className="text-lg font-semibold tabular-nums">
+                      {row.marks}
+                      <span className="text-sm font-normal text-muted"> / {assignment.max_marks}</span>
+                    </p>
+                  )}
+                  <div className="flex items-center gap-1">
+                    {row.file_name ? <IconButton label={`Download ${row.file_name}`} icon={Download} onClick={() => void api.download(`/assignments/submissions/${row.id}/file`, row.file_name ?? 'submission')} /> : null}
+                    <Button size="sm" variant={row.marks === null ? 'primary' : 'secondary'} onClick={() => setGradeTarget(row)}>
+                      {row.marks === null ? 'Mark' : 'Change mark'}
+                    </Button>
+                  </div>
+                </RevealItem>
+              ))}
+          </Reveal>
         )}
       </div>
 
@@ -250,7 +228,7 @@ export default function AssignmentDetailPage() {
           onClose={() => setGradeTarget(null)}
           onSaved={() => {
             setGradeTarget(null);
-            setMessage('Grade and feedback saved.');
+            setMessage({ tone: 'green', text: 'Mark and feedback saved. The student has been notified.' });
             reload();
           }}
         />
@@ -292,12 +270,12 @@ function GradeModal({
   }
 
   return (
-    <Modal open onClose={onClose} title={`Review — ${submission.full_name}`}>
+    <Modal open onClose={onClose} title={`Mark ${submission.full_name}`}>
       <form onSubmit={submit} className="space-y-3">
         {error ? <Alert>{error}</Alert> : null}
         {submission.note ? (
           <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
-            <p className="text-xs uppercase tracking-wide text-slate-500">Student note</p>
+            <p className="text-xs text-slate-500">Student note</p>
             <p className="mt-1 whitespace-pre-wrap">{submission.note}</p>
           </div>
         ) : null}
@@ -312,7 +290,7 @@ function GradeModal({
             Cancel
           </Button>
           <Button type="submit" loading={busy}>
-            Save review
+            Save mark
           </Button>
         </div>
       </form>

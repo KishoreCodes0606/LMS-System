@@ -3,6 +3,8 @@ import { db } from '../db.js';
 import { asyncHandler } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
+
 export const insightsRouter = Router();
 insightsRouter.use(authenticate);
 
@@ -102,8 +104,10 @@ insightsRouter.get(
                  JOIN assignments a2 ON a2.id = s.assignment_id
                 WHERE s.student_id = ? AND a2.course_id = c.id AND a2.section_id = e.section_id
                   AND s.status = 'reviewed' AND s.marks IS NOT NULL) AS assignment_marks,
-              (SELECT COALESCE(SUM(a3.max_marks), 0) FROM assignments a3
-                WHERE a3.course_id = c.id AND a3.section_id = e.section_id) AS assignment_max,
+              (SELECT COALESCE(SUM(a3.max_marks), 0) FROM submissions s3
+                 JOIN assignments a3 ON a3.id = s3.assignment_id
+                WHERE s3.student_id = ? AND a3.course_id = c.id AND a3.section_id = e.section_id
+                  AND s3.status = 'reviewed' AND s3.marks IS NOT NULL) AS assignment_max,
               (SELECT COALESCE(SUM(er.marks), 0) FROM exam_results er
                  JOIN exams e2 ON e2.id = er.exam_id
                 WHERE er.student_id = ? AND e2.course_id = c.id AND e2.results_published) AS exam_marks,
@@ -114,7 +118,7 @@ insightsRouter.get(
          JOIN courses c ON c.id = e.course_id
         WHERE e.student_id = ? AND e.status = 'active'
         ORDER BY c.code`,
-      [studentId, studentId, studentId, studentId],
+      [studentId, studentId, studentId, studentId, studentId],
     );
 
     const submissions = await db.all<{
@@ -171,7 +175,7 @@ insightsRouter.get(
          FROM exams e
          JOIN enrollments en ON en.course_id = e.course_id AND en.section_id = e.section_id
          JOIN courses c ON c.id = e.course_id
-        WHERE en.student_id = ? AND e.exam_date >= ?
+        WHERE en.student_id = ? AND en.status = 'active' AND e.is_published AND e.exam_date >= ?
         ORDER BY e.exam_date LIMIT 5`,
       [studentId, formatDate(new Date())],
     );
@@ -239,14 +243,14 @@ insightsRouter.get(
     if ((Number(assignmentStats?.pending) || 0) > 0) {
       recommendations.push({
         tone: 'blue',
-        title: `${Number(assignmentStats?.pending)} assignment(s) still open`,
+        title: `${plural(Number(assignmentStats?.pending), 'assignment')} still open`,
         detail: 'Open the Assignments page to submit before the deadline.',
       });
     }
     if ((Number(assignmentStats?.late) || 0) > 0) {
       recommendations.push({
         tone: 'amber',
-        title: `${Number(assignmentStats?.late)} late submission(s)`,
+        title: plural(Number(assignmentStats?.late), 'late submission'),
         detail: 'Late work was accepted, but plan to submit earlier to keep marks safe.',
       });
     }

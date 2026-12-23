@@ -410,5 +410,12 @@ ALTER TABLE users ADD COLUMN IF NOT EXISTS photo_mime TEXT;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_registration_number
   ON users(registration_number) WHERE registration_number IS NOT NULL;
 
+-- A six-character code for students without a camera. It is short, so it is stored as a
+-- keyed hash and is only ever compared inside the student's own open classes.
+ALTER TABLE attendance_tokens ADD COLUMN IF NOT EXISTS code_hash TEXT;
+
+-- A password change or reset raises the version, which ends every older session.
+ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 0;
+
 -- Quiz review flag, per saved answer row.
 ALTER TABLE quiz_answers ADD COLUMN IF NOT EXISTS marked_for_review BOOLEAN NOT NULL DEFAULT FALSE;

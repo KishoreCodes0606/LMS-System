@@ -17,6 +17,17 @@ const userSelect = `SELECT u.id, u.full_name, u.email, u.institutional_id, u.rol
                             d.name AS department_name
                        FROM users u LEFT JOIN departments d ON d.id = u.department_id`;
 
+/** Names and mapping only: contact details stay with the administrator and the HOD. */
+const directorySelect = `SELECT u.id, u.full_name, u.email, u.institutional_id, u.role, u.status,
+                                u.department_id, u.semester_id, u.section_id, d.name AS department_name
+                           FROM users u LEFT JOIN departments d ON d.id = u.department_id`;
+
+/** A teacher finds colleagues and the students of their own classes. */
+const teacherReach = `(u.role <> 'student' OR EXISTS (
+  SELECT 1 FROM enrollments e
+    JOIN faculty_courses fc ON fc.course_id = e.course_id AND fc.section_id = e.section_id
+   WHERE e.student_id = u.id AND fc.teacher_id = ?))`;
+
 /**
  * A signed-in user may change only their own contact fields. Identity, role and
  * academic mapping are ignored here even if the request sends them: the schema
@@ -172,8 +183,13 @@ usersRouter.get(
       filters.push('u.department_id = ?');
       params.push(req.user!.department_id);
     }
+    const isTeacher = req.user!.role === 'teacher';
+    if (isTeacher) {
+      filters.push(teacherReach);
+      params.push(req.user!.id);
+    }
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
-    res.json({ users: await db.all(`${userSelect} ${where} ORDER BY u.role, u.full_name`, params) });
+    res.json({ users: await db.all(`${isTeacher ? directorySelect : userSelect} ${where} ORDER BY u.role, u.full_name`, params) });
   }),
 );
 
@@ -291,7 +307,7 @@ usersRouter.post(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const body = parse(z.object({ password: z.string().min(8) }), req.body);
-    const changed = await db.exec('UPDATE users SET password_hash = ? WHERE id = ?', [
+    const changed = await db.exec('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', [
       hashPassword(body.password),
       id,
     ]);
@@ -306,11 +322,19 @@ usersRouter.get(
   requireRole('admin', 'teacher', 'hod'),
   asyncHandler(async (req, res) => {
     const sectionId = Number(req.query.section_id) || null;
+    const user = req.user!;
+    const scope =
+      user.role === 'teacher'
+        ? { sql: `AND ${teacherReach}`, params: [user.id] }
+        : user.role === 'hod'
+          ? { sql: 'AND u.department_id = ?', params: [user.department_id] }
+          : { sql: '', params: [] };
     const rows = await db.all(
-      `${userSelect}
+      `${directorySelect}
         WHERE u.role = 'student' AND u.status = 'active' AND (?::int IS NULL OR u.section_id = ?::int)
+          ${scope.sql}
         ORDER BY u.full_name`,
-      [sectionId, sectionId],
+      [sectionId, sectionId, ...scope.params],
     );
     res.json({ students: rows });
   }),
@@ -321,7 +345,7 @@ usersRouter.get(
   requireRole('admin', 'hod'),
   asyncHandler(async (req, res) => {
     const rows = await db.all(
-      `${userSelect} WHERE u.role IN ('teacher','hod') AND u.status = 'active' ORDER BY u.full_name`,
+      `${directorySelect} WHERE u.role IN ('teacher','hod') AND u.status = 'active' ORDER BY u.full_name`,
     );
     res.json({ teachers: rows });
   }),

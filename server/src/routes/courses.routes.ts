@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { asyncHandler, HttpError, intParam } from '../http.js';
 import { authenticate } from '../middleware/auth.js';
-import { canAccessCourse, canManageCourse, scopeFor, teacherScope } from '../services/access.js';
+import { canAccessCourse, canManageCourse, readableResourceFilter, scopeFor, teacherScope } from '../services/access.js';
 
 export const coursesRouter = Router();
 coursesRouter.use(authenticate);
@@ -150,9 +150,11 @@ coursesRouter.get(
          FROM assignments a WHERE a.course_id = ? ORDER BY a.due_at DESC`,
       [id],
     );
+    const readable = readableResourceFilter(req.user!, 'r');
     const resources = await db.all(
-      'SELECT id, title, status, created_at FROM resources WHERE course_id = ? ORDER BY created_at DESC',
-      [id],
+      `SELECT r.id, r.title, r.status, r.created_at FROM resources r
+        WHERE r.course_id = ? AND ${readable.sql} ORDER BY r.created_at DESC`,
+      [id, ...readable.params],
     );
     res.json({ sessions, assignments, resources });
   }),

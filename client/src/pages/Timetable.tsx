@@ -1,18 +1,19 @@
-import { useState, type FormEvent } from 'react';
+import { MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
+import { motion } from 'motion/react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { confirmAction } from '../lib/confirm';
+import { EASE, Segmented } from '../components/motion';
 import { api } from '../lib/api';
 import {
   Alert,
-  Badge,
   Button,
-  Card,
-  CardHeader,
   EmptyState,
   Field,
   Input,
   LoadingBlock,
   Modal,
-  PageHeader,
   Select,
+  cn,
   useAsync,
 } from '../components/ui';
 import { DAY_NAMES } from '../lib/format';
@@ -44,7 +45,7 @@ export default function TimetablePage() {
   const canManage = user?.role === 'admin';
 
   async function remove(slot: Slot) {
-    if (!window.confirm(`Remove ${slot.code} on ${DAY_NAMES[slot.day_of_week - 1]} at ${slot.start_time}?`)) return;
+    if (!(await confirmAction({ title: `Remove ${slot.code}?`, body: `${DAY_NAMES[slot.day_of_week - 1]} at ${slot.start_time} becomes free in the weekly timetable.`, action: 'Remove', danger: true }))) return;
     try {
       await api.del(`/timetable/${slot.id}`);
       setProblem(null);
@@ -56,70 +57,29 @@ export default function TimetablePage() {
 
   return (
     <div>
-      <PageHeader
-        title="Weekly timetable"
-        description={
-          user?.role === 'student'
-            ? 'Class slots for the courses you are enrolled in.'
-            : user?.role === 'teacher'
-              ? 'Your assigned teaching slots.'
-              : 'Class schedule across the configured sections.'
-        }
-        actions={canManage ? <Button onClick={() => setOpen(true)}>Add class</Button> : null}
-      />
-      {problem ? <Alert>{problem}</Alert> : null}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold">Timetable</h1>
+          <p className="mt-0.5 text-muted">
+            {user?.role === 'student' ? 'Your classes this week.' : user?.role === 'teacher' ? 'The classes you teach each week.' : 'Weekly classes across sections.'}
+          </p>
+        </div>
+        {canManage ? (
+          <Button onClick={() => setOpen(true)}>
+            <Plus size={18} aria-hidden />
+            Add class
+          </Button>
+        ) : null}
+      </div>
+      {problem ? <div className="mt-4"><Alert>{problem}</Alert></div> : null}
       {loading ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
-      {!loading && !error && slots.length === 0 ? (
-        <Card>
-          <EmptyState
-            title="No timetable entries"
-            description={canManage ? 'Add the first class slot.' : 'An administrator or HOD adds class slots for each section.'}
-          />
-        </Card>
+      {data && slots.length === 0 ? (
+        <div className="sheet mt-5">
+          <EmptyState title="The timetable is empty" description={canManage ? 'Add the first class.' : 'Classes appear here once the office publishes them.'} />
+        </div>
       ) : null}
-
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {DAY_NAMES.map((day, index) => {
-          const daySlots = slots
-            .filter((slot) => slot.day_of_week === index + 1)
-            .sort((a, b) => a.start_time.localeCompare(b.start_time));
-          return (
-            <Card key={day} className="flex flex-col">
-              <CardHeader title={day} subtitle={`${daySlots.length} class${daySlots.length === 1 ? '' : 'es'}`} />
-              <div className="flex-1 space-y-2 p-4">
-                {daySlots.length === 0 ? <p className="text-sm text-slate-400">No classes</p> : null}
-                {daySlots.map((slot) => (
-                  <div key={slot.id} className="rounded-lg border border-slate-200 bg-slate-50/60 p-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-xs font-semibold text-brand-700">
-                        {slot.start_time}–{slot.end_time}
-                      </p>
-                      <Badge tone="blue">Sec {slot.section_name}</Badge>
-                    </div>
-                    <p className="mt-1 text-sm font-medium text-slate-800">
-                      {slot.code} · {slot.title}
-                    </p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      {slot.teacher_name} · {slot.room}
-                    </p>
-                    {canManage ? (
-                      <div className="mt-2 flex gap-3 text-xs">
-                        <button className="text-brand-600 hover:underline" onClick={() => setEditing(slot)}>
-                          Edit
-                        </button>
-                        <button className="text-rose-600 hover:underline" onClick={() => void remove(slot)}>
-                          Remove
-                        </button>
-                      </div>
-                    ) : null}
-                  </div>
-                ))}
-              </div>
-            </Card>
-          );
-        })}
-      </div>
+      {slots.length ? <Week slots={slots} showSection={user?.role !== 'student'} onEdit={canManage ? setEditing : undefined} onRemove={canManage ? (slot) => void remove(slot) : undefined} /> : null}
 
       {open || editing ? (
         <SlotModal
@@ -137,6 +97,161 @@ export default function TimetablePage() {
         />
       ) : null}
     </div>
+  );
+}
+
+const minutesOf = (time: string) => {
+  const [hours, minutes] = time.split(':').map(Number);
+  return hours * 60 + minutes;
+};
+const HOUR = 76;
+
+interface WeekProps {
+  slots: Slot[];
+  showSection: boolean;
+  onEdit?: (slot: Slot) => void;
+  onRemove?: (slot: Slot) => void;
+}
+
+/** Classes that overlap share the width of the day, each in its own lane. */
+function lanes(slots: Slot[]): Array<{ slot: Slot; lane: number; of: number }> {
+  const sorted = [...slots].sort((a, b) => a.start_time.localeCompare(b.start_time));
+  const result: Array<{ slot: Slot; lane: number; of: number }> = [];
+  let group: typeof result = [];
+  let groupEnd = 0;
+  let ends: number[] = [];
+  const close = () => {
+    group.forEach((row) => (row.of = ends.length));
+    group = [];
+    ends = [];
+  };
+  for (const slot of sorted) {
+    const start = minutesOf(slot.start_time);
+    if (start >= groupEnd) close();
+    let lane = ends.findIndex((end) => end <= start);
+    if (lane < 0) lane = ends.length;
+    ends[lane] = minutesOf(slot.end_time);
+    groupEnd = Math.max(start >= groupEnd ? 0 : groupEnd, ends[lane]);
+    const row = { slot, lane, of: 1 };
+    group.push(row);
+    result.push(row);
+  }
+  close();
+  return result;
+}
+
+function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const today = now.getDay();
+  const [shown, setShown] = useState(String(today || 1));
+  const first = Math.floor(Math.min(...slots.map((slot) => minutesOf(slot.start_time))) / 60);
+  const last = Math.ceil(Math.max(...slots.map((slot) => minutesOf(slot.end_time))) / 60);
+  const hours = Array.from({ length: last - first + 1 }, (_, index) => first + index);
+  const top = (time: number) => ((time - first * 60) / 60) * HOUR;
+  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const showNow = nowMinutes >= first * 60 && nowMinutes <= last * 60;
+  const sections = [...new Set(slots.map((slot) => slot.section_name))].sort();
+
+  return (
+    <>
+      <div className="mt-5 lg:hidden">
+        <Segmented id="day-pill" label="Day" value={shown} onChange={setShown} options={DAY_NAMES.map((name, index) => ({ id: String(index + 1), label: name.slice(0, 3) }))} />
+      </div>
+      <div className="sheet mt-4 overflow-x-auto lg:mt-5">
+        <div className="grid grid-cols-[3.75rem_1fr] lg:grid-cols-[4.25rem_repeat(6,minmax(8.5rem,1fr))]">
+          <span className="border-b border-rule" />
+          {DAY_NAMES.map((name, index) => (
+            <div key={name} className={cn('border-b border-l border-rule px-3 py-3 text-sm', String(index + 1) !== shown && 'max-lg:hidden', index + 1 === today ? 'font-semibold text-action' : 'text-muted')}>
+              {name}
+              {index + 1 === today ? <span className="ml-2 text-xs font-normal">Today</span> : null}
+            </div>
+          ))}
+
+          <div className="relative" style={{ height: (last - first) * HOUR + 20 }} aria-hidden>
+            {hours.map((hour) => (
+              <span key={hour} className="absolute right-3 text-xs tabular-nums text-muted" style={{ top: top(hour * 60) + 4 }}>
+                {String(hour).padStart(2, '0')}:00
+              </span>
+            ))}
+          </div>
+          {DAY_NAMES.map((name, index) => (
+            <div
+              key={name}
+              role="list"
+              aria-label={name}
+              className={cn('relative border-l border-rule', String(index + 1) !== shown && 'max-lg:hidden', index + 1 === today && 'bg-blue-soft/35')}
+              style={{ backgroundImage: 'linear-gradient(var(--rule) 1px, transparent 1px)', backgroundSize: `100% ${HOUR}px`, height: (last - first) * HOUR + 20 }}
+            >
+              {index + 1 === today && showNow ? (
+                <span className="pointer-events-none absolute inset-x-0 h-0.5 bg-danger/70" style={{ top: top(nowMinutes) }} aria-hidden>
+                  <span className="absolute -left-1 -top-[3px] h-2 w-2 rounded-full bg-danger" />
+                </span>
+              ) : null}
+              {lanes(slots.filter((slot) => slot.day_of_week === index + 1)).map(({ slot, lane, of }, order) => {
+                const live = index + 1 === today && nowMinutes >= minutesOf(slot.start_time) && nowMinutes < minutesOf(slot.end_time);
+                const second = showSection && sections.indexOf(slot.section_name) % 2 === 1;
+                return (
+                  <motion.div
+                    key={slot.id}
+                    role="listitem"
+                    initial={{ opacity: 0, scale: 0.95 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    transition={{ delay: 0.05 * (index + order), duration: 0.35, ease: EASE }}
+                    title={`${slot.title}, ${slot.start_time} to ${slot.end_time}, ${slot.room}, ${slot.teacher_name}, section ${slot.section_name}`}
+                    className={cn(
+                      'group absolute overflow-hidden rounded-xl p-2.5 text-xs transition-shadow hover:z-10 hover:shadow-float',
+                      live
+                        ? 'deep absolute! shadow-float'
+                        : second
+                          ? 'border border-violet-solid/20 bg-linear-to-b from-[#f4f0ff] to-violet-soft text-violet-ink'
+                          : 'border border-blue-solid/20 bg-linear-to-b from-[#f1f5ff] to-blue-soft text-blue-ink',
+                    )}
+                    style={{
+                      top: top(minutesOf(slot.start_time)) + 2,
+                      height: top(minutesOf(slot.end_time)) - top(minutesOf(slot.start_time)) - 4,
+                      left: `calc(${(lane / of) * 100}% + 3px)`,
+                      width: `calc(${100 / of}% - 6px)`,
+                    }}
+                  >
+                    <p className="truncate font-semibold leading-tight">{of > 1 ? slot.code : slot.title}</p>
+                    <p className="mt-0.5 truncate tabular-nums opacity-85">{live ? 'On now' : slot.start_time}</p>
+                    <p className="mt-0.5 flex items-center gap-1 truncate opacity-85">
+                      <MapPin size={12} className="shrink-0" aria-hidden />
+                      {slot.room}
+                      {showSection ? `, ${slot.section_name}` : ''}
+                    </p>
+                    {onEdit && onRemove ? (
+                      <span className="absolute right-1 top-1 flex rounded-lg bg-sheet opacity-0 shadow-lift transition-opacity focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+                        <button type="button" aria-label={`Edit ${slot.code}`} onClick={() => onEdit(slot)} className="grid h-8 w-8 place-items-center text-action">
+                          <Pencil size={14} aria-hidden />
+                        </button>
+                        <button type="button" aria-label={`Remove ${slot.code}`} onClick={() => onRemove(slot)} className="grid h-8 w-8 place-items-center text-danger">
+                          <Trash2 size={14} aria-hidden />
+                        </button>
+                      </span>
+                    ) : null}
+                  </motion.div>
+                );
+              })}
+            </div>
+          ))}
+        </div>
+      </div>
+      {showSection && sections.length > 1 ? (
+        <p className="mt-3 flex flex-wrap gap-4 text-xs text-muted">
+          {sections.map((name, index) => (
+            <span key={name} className="flex items-center gap-2">
+              <span className={cn('h-2.5 w-2.5 rounded-sm', index % 2 ? 'bg-violet-solid' : 'bg-blue-solid')} aria-hidden />
+              Section {name}
+            </span>
+          ))}
+        </p>
+      ) : null}
+    </>
   );
 }
 

@@ -1,68 +1,194 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import {
+  Bell,
+  BookOpen,
+  Building2,
+  CalendarDays,
+  ClipboardCheck,
+  Download,
+  FileClock,
+  FileText,
+  History,
+  LayoutList,
+  LineChart,
+  ListChecks,
+  LogOut,
+  Megaphone,
+  Menu,
+  MessageCircleQuestion,
+  NotebookPen,
+  NotebookTabs,
+  PencilRuler,
+  QrCode,
+  Search,
+  Settings,
+  Table2,
+  Trophy,
+  Users,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import { motion } from 'motion/react';
+import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { confirmAction } from '../lib/confirm';
 import { ROLE_LABEL, useAuth, type Role } from '../lib/auth';
-import { initials } from '../lib/format';
+import type { Tone } from '../lib/tones';
 import { api } from '../lib/api';
-import { cn } from './ui';
+import { clearAllDrafts, hasUnsentAnswers } from '../lib/quizAutosave';
+import { Avatar } from './Avatar';
+import { CommandPalette } from './CommandPalette';
+import { EASE, SPRING } from './motion';
+import { LoadingBlock, cn } from './ui';
 import { BCETLogo, INSTITUTION_SHORT } from './BCETLogo';
 
 interface NavItem {
   to: string;
   label: string;
-  icon: string;
-  roles: Role[];
+  icon: LucideIcon;
+  tone: Tone;
 }
 
-const NAV: Array<{ group: string; items: NavItem[] }> = [
+/** A destination. Its first item is the landing page; the others open inside it. */
+interface NavSection {
+  label: string;
+  icon: LucideIcon;
+  tone: Tone;
+  items: NavItem[];
+}
+
+const item = (to: string, label: string, icon: LucideIcon, tone: Tone): NavItem => ({ to, label, icon, tone });
+
+const STUDENT_NAV: NavSection[] = [
   {
-    group: 'Workspace',
+    label: 'Today',
+    icon: LayoutList,
+    tone: 'blue',
     items: [
-      { to: '/', label: 'Dashboard', icon: '▦', roles: ['student', 'teacher', 'hod', 'admin'] },
-      { to: '/courses', label: 'Courses', icon: '▤', roles: ['student', 'teacher', 'hod', 'admin'] },
-      { to: '/timetable', label: 'Timetable', icon: '▦', roles: ['student', 'teacher', 'hod', 'admin'] },
-      { to: '/notifications', label: 'Notifications', icon: '◉', roles: ['student', 'teacher', 'hod', 'admin'] },
+      item('/', 'Today', LayoutList, 'blue'),
+      item('/timetable', 'Timetable', Table2, 'blue'),
+      item('/calendar', 'Calendar', CalendarDays, 'blue'),
+      item('/qr-attendance', 'Check in', QrCode, 'green'),
+      item('/announcements', 'Notices', Megaphone, 'sky'),
     ],
   },
   {
-    group: 'Academics',
+    label: 'Courses',
+    icon: BookOpen,
+    tone: 'orange',
     items: [
-      { to: '/attendance', label: 'Attendance', icon: '✓', roles: ['student', 'teacher', 'hod'] },
-      { to: '/assignments', label: 'Assignments', icon: '✎', roles: ['student', 'teacher', 'hod'] },
-      { to: '/announcements', label: 'Announcements', icon: '◈', roles: ['student', 'teacher', 'hod', 'admin'] },
-      { to: '/exams', label: 'Examinations', icon: '◷', roles: ['student', 'teacher', 'hod', 'admin'] },
-      { to: '/quiz', label: 'Quizzes', icon: '◫', roles: ['student', 'teacher', 'hod', 'admin'] },
-      { to: '/qr-attendance', label: 'QR attendance', icon: '⊞', roles: ['student', 'teacher', 'hod', 'admin'] },
-      { to: '/calendar', label: 'Calendar', icon: '▦', roles: ['student', 'teacher', 'hod', 'admin'] },
-      { to: '/documents', label: 'My documents', icon: '⇩', roles: ['student'] },
-      { to: '/results', label: 'Result sheet', icon: '▣', roles: ['student'] },
-      { to: '/history', label: 'Academic history', icon: '≡', roles: ['student'] },
+      item('/courses', 'All courses', BookOpen, 'blue'),
+      item('/assignments', 'Assignments', NotebookPen, 'orange'),
+      item('/quiz', 'Quizzes', ListChecks, 'orange'),
+      item('/exams', 'Examinations', FileClock, 'pink'),
     ],
   },
+  { label: 'Tutor', icon: MessageCircleQuestion, tone: 'violet', items: [item('/tutor', 'Tutor', MessageCircleQuestion, 'violet')] },
   {
-    group: 'Intelligence',
+    label: 'Records',
+    icon: NotebookTabs,
+    tone: 'green',
     items: [
-      { to: '/insights', label: 'My insights', icon: '◔', roles: ['student'] },
-      { to: '/tutor', label: 'AI tutor', icon: '✦', roles: ['student', 'teacher', 'hod'] },
-      { to: '/quizzes', label: 'AI studio', icon: '◇', roles: ['teacher', 'hod', 'admin'] },
-      { to: '/reports', label: 'Reports', icon: '⤓', roles: ['hod', 'admin'] },
-    ],
-  },
-  {
-    group: 'Administration',
-    items: [
-      { to: '/admin/users', label: 'Users & roles', icon: '⚇', roles: ['admin'] },
-      { to: '/admin/academic', label: 'Academic setup', icon: '⚙', roles: ['admin'] },
-      { to: '/admin/results', label: 'Results', icon: '▣', roles: ['admin', 'hod'] },
-      { to: '/admin/settings', label: 'Settings', icon: '⚒', roles: ['admin'] },
-      { to: '/admin/audit', label: 'Audit log', icon: '⌘', roles: ['admin'] },
+      item('/attendance', 'Attendance', ClipboardCheck, 'green'),
+      item('/results', 'Result sheet', Trophy, 'amber'),
+      item('/insights', 'Insights', LineChart, 'violet'),
+      item('/history', 'Academic history', History, 'sky'),
+      item('/documents', 'Documents', Download, 'sky'),
     ],
   },
 ];
 
+const teaching = [
+  item('/courses', 'Courses', BookOpen, 'blue'),
+  item('/timetable', 'Timetable', Table2, 'blue'),
+  item('/assignments', 'Assignments', NotebookPen, 'orange'),
+  item('/quiz', 'Quizzes', ListChecks, 'orange'),
+  item('/exams', 'Examinations', FileClock, 'pink'),
+];
+
+const STAFF_NAV: Record<Exclude<Role, 'student'>, NavSection[]> = {
+  teacher: [
+    {
+      label: 'Today',
+      icon: LayoutList,
+      tone: 'blue',
+      items: [
+        item('/', 'Today', LayoutList, 'blue'),
+        item('/attendance', 'Attendance register', ClipboardCheck, 'green'),
+        item('/qr-attendance', 'QR check-in', QrCode, 'green'),
+        item('/announcements', 'Notices', Megaphone, 'sky'),
+      ],
+    },
+    { label: 'Teaching', icon: BookOpen, tone: 'blue', items: teaching },
+    {
+      label: 'Assistant',
+      icon: PencilRuler,
+      tone: 'violet',
+      items: [item('/quizzes', 'Question drafts', PencilRuler, 'violet'), item('/tutor', 'Tutor', MessageCircleQuestion, 'violet')],
+    },
+  ],
+  hod: [
+    {
+      label: 'Department',
+      icon: Building2,
+      tone: 'blue',
+      items: [
+        item('/', 'Overview', LayoutList, 'blue'),
+        item('/attendance', 'Attendance', ClipboardCheck, 'green'),
+        item('/admin/results', 'Results', Trophy, 'amber'),
+        item('/reports', 'Reports', Download, 'orange'),
+        item('/announcements', 'Notices', Megaphone, 'sky'),
+        item('/qr-attendance', 'QR check-in', QrCode, 'green'),
+      ],
+    },
+    { label: 'Teaching', icon: BookOpen, tone: 'blue', items: teaching },
+    {
+      label: 'Assistant',
+      icon: PencilRuler,
+      tone: 'violet',
+      items: [item('/quizzes', 'Question drafts', PencilRuler, 'violet'), item('/tutor', 'Tutor', MessageCircleQuestion, 'violet')],
+    },
+  ],
+  admin: [
+    {
+      label: 'Institution',
+      icon: Building2,
+      tone: 'blue',
+      items: [
+        item('/', 'Overview', LayoutList, 'blue'),
+        item('/admin/users', 'Users and roles', Users, 'sky'),
+        item('/admin/academic', 'Academic setup', Building2, 'pink'),
+        item('/admin/results', 'Results', Trophy, 'amber'),
+        item('/reports', 'Reports', Download, 'orange'),
+        item('/announcements', 'Notices', Megaphone, 'sky'),
+      ],
+    },
+    {
+      label: 'Teaching',
+      icon: BookOpen,
+      tone: 'blue',
+      items: [
+        ...teaching.filter((entry) => entry.to !== '/assignments'),
+        item('/qr-attendance', 'QR check-in', QrCode, 'green'),
+        item('/quizzes', 'Question drafts', PencilRuler, 'violet'),
+      ],
+    },
+    {
+      label: 'System',
+      icon: Settings,
+      tone: 'violet',
+      items: [item('/admin/settings', 'Settings', Settings, 'violet'), item('/admin/audit', 'Audit log', FileText, 'orange')],
+    },
+  ],
+};
+
+const matches = (path: string, to: string) => (to === '/' ? path === '/' : path === to || path.startsWith(`${to}/`));
+
 export function AppShell() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState(false);
   const [institution, setInstitution] = useState(INSTITUTION_SHORT);
 
   useEffect(() => {
@@ -77,139 +203,214 @@ export function AppShell() {
       .catch(() => undefined);
   }, []);
 
+  useEffect(() => setMenuOpen(false), [pathname]);
+
   if (!user) return null;
 
-  const groups = NAV.map((group) => ({
-    ...group,
-    items: group.items.filter((item) => item.roles.includes(user.role)),
-  })).filter((group) => group.items.length > 0);
+  const isStudent = user.role === 'student';
+  const sections = user.role === 'student' ? STUDENT_NAV : STAFF_NAV[user.role];
+  const current = sections.find((section) => section.items.some((entry) => matches(pathname, entry.to)));
+
+  async function signOut() {
+    // Phones are shared: answers must not stay behind, and must not vanish silently.
+    if (hasUnsentAnswers() && !(await confirmAction({ title: 'Some quiz answers are not sent yet', body: 'Signing out deletes them from this device.', action: 'Sign out', danger: true }))) return;
+    clearAllDrafts();
+    logout();
+    navigate('/login');
+  }
+
+  const pages = [...sections.flatMap((section) => section.items), { to: '/profile', label: 'Profile', icon: Users }];
+  const here = pages.find((entry) => matches(pathname, entry.to));
 
   return (
     <div className="min-h-screen lg:flex">
       <a
         href="#main"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-white focus:px-3 focus:py-2 focus:text-sm"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-sheet focus:px-3 focus:py-2 focus:text-sm"
       >
         Skip to content
       </a>
+      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} pages={pages} />
 
       <aside
         className={cn(
-          'fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate-200 bg-white transition-transform lg:sticky lg:top-0 lg:h-screen lg:translate-x-0',
-          menuOpen ? 'translate-x-0' : '-translate-x-full',
+          'fixed inset-y-0 left-0 z-40 w-[17rem] p-3 transition-transform duration-300 ease-out lg:sticky lg:top-0 lg:h-screen lg:translate-x-0',
+          menuOpen ? 'translate-x-0' : 'invisible -translate-x-full lg:visible',
         )}
-        aria-label="Main navigation"
       >
-        <div className="flex items-center gap-2.5 border-b border-slate-100 px-5 py-4">
-          <div className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-lg bg-white ring-1 ring-slate-200">
-            <BCETLogo height={34} />
+        <div className="deep flex h-full flex-col rounded-3xl shadow-float">
+          <div className="flex items-center gap-3 px-5 pb-4 pt-5">
+            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-white">
+              <BCETLogo height={34} />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold leading-tight tracking-tight">SmartLearn</p>
+              <p className="truncate text-xs text-[#b4c0ec]">{institution}</p>
+            </div>
+            <button type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="grid h-11 w-11 place-items-center rounded-lg lg:hidden">
+              <X size={20} strokeWidth={1.75} aria-hidden />
+            </button>
           </div>
-          <div className="min-w-0">
-            <p className="truncate text-sm font-semibold leading-tight text-slate-900">SmartLearn</p>
-            <p className="truncate text-[11px] text-slate-500">{institution}</p>
-          </div>
-        </div>
 
-        <nav className="sidebar-scroll flex-1 overflow-y-auto px-3 py-4">
-          {groups.map((group) => (
-            <div key={group.group} className="mb-4">
-              <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-                {group.group}
-              </p>
-              <ul className="space-y-0.5">
-                {group.items.map((item) => (
-                  <li key={item.to}>
-                    <NavLink
-                      to={item.to}
-                      end={item.to === '/'}
-                      onClick={() => setMenuOpen(false)}
-                      className={({ isActive }) =>
-                        cn(
-                          'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-sm transition',
-                          isActive
-                            ? 'bg-brand-50 font-medium text-brand-700'
-                            : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900',
-                        )
-                      }
-                    >
-                      <span aria-hidden className="w-4 text-center text-xs text-slate-400">
-                        {item.icon}
-                      </span>
-                      {item.label}
-                    </NavLink>
-                  </li>
+          <nav className="sidebar-scroll flex-1 overflow-y-auto px-3 pb-4" aria-label="Main">
+            {isStudent
+              ? sections.map((section) => (
+                  <div key={section.label} className="mb-1">
+                    <SideLink to={section.items[0].to} label={section.label} icon={section.icon} active={section === current} />
+                    {section === current && section.items.length > 1 ? (
+                      <motion.ul initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: 'auto' }} transition={{ duration: 0.28, ease: EASE }} className="overflow-hidden pl-[1.45rem]">
+                        {section.items.slice(section.items[0].label === section.label ? 1 : 0).map((entry) => (
+                          <li key={entry.to} className="border-l border-white/15 pl-3 first:mt-1 last:mb-3">
+                            <Link
+                              to={entry.to}
+                              aria-current={matches(pathname, entry.to) ? 'page' : undefined}
+                              className={cn(
+                                'flex min-h-9 items-center rounded-lg px-3 text-sm transition-colors',
+                                matches(pathname, entry.to) ? 'font-medium text-white' : 'text-[#b4c0ec] hover:text-white',
+                              )}
+                            >
+                              {entry.label}
+                            </Link>
+                          </li>
+                        ))}
+                      </motion.ul>
+                    ) : null}
+                  </div>
+                ))
+              : sections.map((section) => (
+                  <div key={section.label} className="mb-4">
+                    <p className="px-3 pb-1 text-xs text-[#94a3da]">{section.label}</p>
+                    <ul>
+                      {section.items.map((entry) => (
+                        <li key={entry.to}>
+                          <SideLink {...entry} active={matches(pathname, entry.to)} />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ))}
-              </ul>
-            </div>
-          ))}
-        </nav>
+          </nav>
 
-        <div className="border-t border-slate-100 p-3">
-          <div className="flex items-center gap-2.5 rounded-lg px-2 py-2">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-brand-100 text-xs font-semibold text-brand-700">
-              {initials(user.full_name)}
-            </div>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-slate-800">{user.full_name}</p>
-              <p className="truncate text-[11px] text-slate-500">{ROLE_LABEL[user.role]}</p>
-            </div>
-          </div>
-          <div className="mt-1 flex gap-1">
-            <NavLink to="/profile" className="flex-1 rounded-md px-2 py-1.5 text-center text-xs text-slate-600 hover:bg-slate-50">
-              Profile
-            </NavLink>
-            <button
-              onClick={() => {
-                logout();
-                navigate('/login');
-              }}
-              className="flex-1 rounded-md px-2 py-1.5 text-center text-xs text-rose-600 hover:bg-rose-50"
-            >
-              Sign out
+          <div className="glass m-3 mt-0 flex items-center gap-1 p-1.5">
+            <Link to="/profile" className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 hover:bg-white/10">
+              <Avatar name={user.full_name} className="h-9 w-9" />
+              <span className="min-w-0">
+                <span className="block truncate text-sm font-medium leading-tight">{user.full_name}</span>
+                <span className="block truncate text-xs text-[#b4c0ec]">{ROLE_LABEL[user.role]}</span>
+              </span>
+            </Link>
+            <button type="button" onClick={signOut} aria-label="Sign out" title="Sign out" className="grid h-11 w-10 shrink-0 place-items-center rounded-lg text-[#b4c0ec] hover:bg-white/10 hover:text-white">
+              <LogOut size={18} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
         </div>
       </aside>
 
       {menuOpen ? (
-        <button
-          aria-label="Close navigation"
-          className="fixed inset-0 z-30 bg-slate-900/30 lg:hidden"
-          onClick={() => setMenuOpen(false)}
-        />
+        <button aria-label="Close menu" className="fixed inset-0 z-30 bg-[#0d1330]/50 backdrop-blur-sm lg:hidden" onClick={() => setMenuOpen(false)} />
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-3 border-b border-slate-200 bg-white/90 px-4 py-3 backdrop-blur lg:px-8">
+        <header className="sticky top-0 z-20 flex items-center gap-2 bg-desk/90 px-4 py-2.5 backdrop-blur-xl lg:px-8 lg:py-3">
           <button
-            className="rounded-md border border-slate-300 px-2.5 py-1.5 text-sm lg:hidden"
+            type="button"
+            className="-ml-2 grid h-11 w-11 place-items-center rounded-lg text-ink lg:hidden"
             onClick={() => setMenuOpen(true)}
-            aria-label="Open navigation"
+            aria-label="Open menu"
+            aria-expanded={menuOpen}
           >
-            ☰
+            <Menu size={22} strokeWidth={1.75} aria-hidden />
           </button>
-          <div className="min-w-0 flex-1">
-            <p className="text-xs text-slate-500">
-              {user.semester_number ? `Semester ${user.semester_number}` : 'SmartLearn'}
-              {user.department_name ? ` · ${user.department_name}` : ''}
-            </p>
-          </div>
-          <span className="hidden rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-600 sm:inline">
-            {user.institutional_id}
-          </span>
+          <p className="min-w-0 flex-1 truncate text-sm text-muted">
+            <span className="max-md:hidden">
+              {[user.department_name, user.semester_number ? `Semester ${user.semester_number}` : null, user.section_name ? `Section ${user.section_name}` : null]
+                .filter(Boolean)
+                .join(', ')}
+            </span>
+            <span className="font-medium text-ink md:hidden">{here?.label}</span>
+          </p>
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="flex h-10 items-center gap-2.5 rounded-xl border border-ink/8 bg-sheet/80 px-3 text-sm text-muted shadow-[0_1px_2px_rgb(19_27_51/0.05)] transition hover:border-edge hover:text-ink md:w-64"
+          >
+            <Search size={17} strokeWidth={1.75} aria-hidden />
+            <span className="flex-1 text-left max-md:sr-only">Search or jump to</span>
+            <kbd className="rounded-md border border-rule bg-desk px-1.5 font-sans text-xs max-md:hidden">Ctrl K</kbd>
+          </button>
           <NotificationBell />
-          <span className="rounded-full bg-brand-50 px-3 py-1 text-xs font-medium text-brand-700">
-            {ROLE_LABEL[user.role]}
-          </span>
         </header>
-        <main id="main" className="flex-1 px-4 py-6 lg:px-8 lg:py-8">
-          <Outlet />
-        </main>
-        <footer className="border-t border-slate-200 px-4 py-3 text-xs text-slate-400 lg:px-8">
-          SmartLearn prototype · AI answers are advisory and need teacher review. Official marks and attendance come only from validated records.
-        </footer>
+
+        {isStudent && current && current.items.length > 1 ? (
+          <nav aria-label={current.label} className="flex gap-1 overflow-x-auto px-3 pb-1 [scrollbar-width:none] lg:hidden">
+            {current.items.map((entry) => {
+              const active = matches(pathname, entry.to);
+              return (
+                <Link
+                  key={entry.to}
+                  to={entry.to}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn('relative flex min-h-11 items-center whitespace-nowrap px-3.5 text-sm', active ? 'font-medium text-ink' : 'text-muted')}
+                >
+                  {active ? <motion.span layoutId="sub-pill" transition={SPRING} className="absolute inset-x-0 inset-y-1 rounded-xl bg-sheet shadow-lift" /> : null}
+                  <span className="relative">{entry.label}</span>
+                </Link>
+              );
+            })}
+          </nav>
+        ) : null}
+
+        <motion.main
+          id="main"
+          key={pathname}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.3, ease: EASE }}
+          className={cn('mx-auto w-full max-w-[92rem] flex-1 px-4 pb-10 pt-3 lg:px-8', isStudent && 'max-lg:pb-28')}
+        >
+          <Suspense fallback={<LoadingBlock label="Opening" />}>
+            <Outlet />
+          </Suspense>
+        </motion.main>
       </div>
+
+      {isStudent ? (
+        <nav aria-label="Main" className="no-print fixed inset-x-3 bottom-3 z-20 grid grid-cols-4 rounded-2xl border border-white/10 bg-[#111943]/92 p-1.5 text-white shadow-float backdrop-blur-xl lg:hidden">
+          {sections.map((section) => (
+            <Link
+              key={section.label}
+              to={section.items[0].to}
+              aria-current={section === current ? 'page' : undefined}
+              className={cn('relative flex min-h-13 flex-col items-center justify-center gap-0.5 text-xs', section === current ? 'font-medium' : 'text-[#b4c0ec]')}
+            >
+              {section === current ? <motion.span layoutId="tab-pill" transition={SPRING} className="absolute inset-0 rounded-xl bg-white/14" /> : null}
+              <section.icon size={20} strokeWidth={1.75} aria-hidden className="relative" />
+              <span className="relative">{section.label}</span>
+            </Link>
+          ))}
+        </nav>
+      ) : null}
     </div>
+  );
+}
+
+function SideLink({ to, label, icon: Icon, active }: Omit<NavItem, 'tone'> & { active: boolean }) {
+  return (
+    <Link
+      to={to}
+      aria-current={active ? 'page' : undefined}
+      className={cn('relative flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm transition-colors', active ? 'font-medium text-white' : 'text-[#c9d2f4] hover:text-white')}
+    >
+      {active ? (
+        <motion.span
+          layoutId="side-pill"
+          transition={SPRING}
+          className="absolute inset-0 rounded-xl border border-white/15 bg-white/12 shadow-[inset_0_1px_0_rgb(255_255_255/0.18),0_8px_20px_-10px_rgb(0_0_0/0.6)]"
+        />
+      ) : null}
+      <Icon size={19} strokeWidth={1.75} aria-hidden className="relative" />
+      <span className="relative">{label}</span>
+    </Link>
   );
 }
 
@@ -240,11 +441,11 @@ function NotificationBell() {
     <NavLink
       to="/notifications"
       aria-label={unread ? `Notifications, ${unread} unread` : 'Notifications'}
-      className="relative rounded-full px-2 py-1 text-lg leading-none text-slate-500 hover:bg-slate-100"
+      className="relative grid h-11 w-11 place-items-center rounded-lg text-muted hover:bg-slate-100 hover:text-ink"
     >
-      <span aria-hidden>◉</span>
+      <Bell size={20} strokeWidth={1.75} aria-hidden />
       {unread > 0 ? (
-        <span className="absolute -right-0.5 -top-0.5 rounded-full bg-rose-600 px-1.5 text-[10px] font-semibold leading-4 text-white">
+        <span className="absolute right-0.5 top-0.5 rounded-full bg-danger px-1.5 text-xs font-semibold leading-4 text-white">
           {unread > 99 ? '99+' : unread}
         </span>
       ) : null}
@@ -252,5 +453,6 @@ function NotificationBell() {
   );
 }
 
-export function RoleNote({ children }: { children: ReactNode }) {  return <div className="mb-4 rounded-lg border border-brand-100 bg-brand-50/60 px-3 py-2 text-xs text-brand-800">{children}</div>;
+export function RoleNote({ children }: { children: ReactNode }) {
+  return <div className="mb-4 rounded-lg border border-brand-100 bg-brand-50 px-3 py-2 text-xs text-brand-800">{children}</div>;
 }

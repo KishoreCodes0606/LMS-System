@@ -122,11 +122,11 @@ reportsRouter.get(
       throw new HttpError(403, 'Not allowed');
     }
     const courses = await db.all(
-      `SELECT c.code, c.title, c.credits, s.number AS semester, sem.academic_year,
+      `SELECT c.code, c.title, c.credits, sem.number AS semester, sem.academic_year,
               e.status,
-              (SELECT ROUND(AVG(sub.marks)::numeric, 1) FROM submissions sub
+              (SELECT ROUND((100.0 * SUM(sub.marks) / NULLIF(SUM(a.max_marks), 0))::numeric, 1) FROM submissions sub
                  JOIN assignments a ON a.id = sub.assignment_id
-                WHERE sub.student_id = e.student_id AND a.course_id = c.id AND sub.marks IS NOT NULL) AS average_marks,
+                WHERE sub.student_id = e.student_id AND a.course_id = c.id AND sub.marks IS NOT NULL) AS marks_percent,
               (SELECT COUNT(a.id) FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
                 WHERE a.student_id = e.student_id AND cs.course_id = c.id AND cs.status = 'completed') AS sessions
          FROM enrollments e

@@ -1,19 +1,12 @@
+import { CalendarClock, Check, ClipboardCheck, History, Lightbulb, NotebookPen, TriangleAlert, Trophy } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { AreaTrend, Gauge, Meter } from '../components/charts';
+import { Reveal, RevealItem } from '../components/motion';
+import { DateChip, Tile } from '../components/Tile';
+import { Alert, LoadingBlock, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
-import {
-  Alert,
-  Badge,
-  Card,
-  CardHeader,
-  EmptyState,
-  LoadingBlock,
-  PageHeader,
-  Stat,
-  Table,
-  Td,
-  Th,
-  useAsync,
-} from '../components/ui';
 import { formatDate } from '../lib/format';
+import type { Tone } from '../lib/tones';
 
 interface CourseAttendance {
   id: number;
@@ -69,231 +62,144 @@ interface Insights {
   generated_at: string;
 }
 
-function Bar({ percent, tone }: { percent: number | null; tone?: 'green' | 'amber' | 'red' }) {
-  const value = percent ?? 0;
-  const colour = tone ?? (value >= 75 ? 'green' : value >= 50 ? 'amber' : 'red');
-  const classes = {
-    green: 'bg-emerald-500',
-    amber: 'bg-amber-500',
-    red: 'bg-rose-500',
-  }[colour];
-  return (
-    <div className="h-2 w-full rounded-full bg-slate-100" role="img" aria-label={`${percent ?? 0} percent`}>
-      <div className={`h-2 rounded-full ${classes}`} style={{ width: `${Math.min(100, Math.max(0, value))}%` }} />
-    </div>
-  );
-}
-
 export default function InsightsPage() {
   const { data, loading, error } = useAsync(() => api.get<Insights>('/insights/me'), []);
 
-  if (loading) return <LoadingBlock label="Building your insights…" />;
+  if (loading) return <LoadingBlock label="Building your insights" />;
   if (error) return <Alert>{error}</Alert>;
   if (!data) return null;
 
-  const months = data.attendance.trend;
+  const months = data.attendance.trend.filter((month) => month.percent !== null);
+  const { assignments } = data;
+  const next = [
+    ...data.upcoming.assignments.map((row) => ({ key: `a-${row.id}`, date: row.due_at, title: row.title, note: `${row.code} assignment`, to: `/assignments/${row.id}`, tone: 'orange' as Tone })),
+    ...data.upcoming.exams.map((row) => ({ key: `e-${row.id}`, date: row.exam_date, title: `${row.code} ${row.exam_type.replace('_', ' ')}`, note: `${row.start_time}, ${row.room || 'room to be announced'}`, to: '/exams', tone: 'pink' as Tone })),
+  ].sort((a, b) => Date.parse(a.date) - Date.parse(b.date));
 
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="My learning insights"
-        description="A plain summary of your recorded attendance, assignments and marks. Advice here is advisory, not a grade."
-      />
+    <div>
+      <h1 className="text-3xl font-semibold">Insights</h1>
+      <p className="mt-0.5 text-muted">Built only from your own records. You are never compared with anyone.</p>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Stat
-          label="Attendance"
-          value={data.attendance.percent === null ? '—' : `${data.attendance.percent}%`}
-          hint={`${data.attendance.attended} of ${data.attendance.eligible} marked classes`}
-        />
-        <Stat
-          label="Assignment completion"
-          value={data.assignments.completion_percent === null ? '—' : `${data.assignments.completion_percent}%`}
-          hint={`${data.assignments.submitted} of ${data.assignments.total} submitted`}
-        />
-        <Stat
-          label="Open tasks"
-          value={data.assignments.pending + data.assignments.overdue}
-          hint={`${data.assignments.pending} open · ${data.assignments.overdue} past due`}
-        />
-        <Stat
-          label="Late submissions"
-          value={data.assignments.late}
-          hint={`${data.assignments.reviewed} work item(s) reviewed`}
-        />
-      </div>
-
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Card>
-          <CardHeader title="Attendance by course" subtitle="Present and late count as attended." />
-          {data.attendance.courses.length === 0 ? (
-            <EmptyState title="No attendance records" description="Records appear after your teacher marks a class." />
-          ) : (
-            <ul className="space-y-4 px-5 py-4">
-              {data.attendance.courses.map((course) => (
-                <li key={course.id}>
-                  <div className="mb-1 flex items-center justify-between gap-2 text-sm">
-                    <span className="font-medium text-slate-800">
-                      {course.code} <span className="text-xs font-normal text-slate-500">{course.title}</span>
-                    </span>
-                    <span className="tabular-nums text-slate-600">{course.percent === null ? '—' : `${course.percent}%`}</span>
+      <Reveal className="mt-5 grid gap-5 xl:grid-cols-12">
+        <RevealItem className="deep aurora rounded-3xl p-6 shadow-float sm:p-7 xl:col-span-7">
+          <h2 className="text-2xl font-semibold tracking-tight">What to do next</h2>
+          <ul className="mt-5 space-y-3">
+            {data.recommendations.map((item, index) => {
+              const Icon = item.tone === 'amber' ? TriangleAlert : item.tone === 'green' ? Check : Lightbulb;
+              return (
+                <li key={index} className="glass flex gap-4 p-4">
+                  <Icon size={20} strokeWidth={1.75} className={cn('mt-0.5 shrink-0', item.tone === 'amber' ? 'text-[#ffcf5c]' : item.tone === 'green' ? 'text-[#6fe0b2]' : 'text-[#a9bcff]')} aria-hidden />
+                  <div>
+                    <p className="font-medium leading-snug">{item.title}</p>
+                    <p className="mt-0.5 text-sm text-[#c9d2f4]">{item.detail}</p>
                   </div>
-                  <Bar percent={course.percent} />
-                  <p className="mt-1 text-xs text-slate-500">
-                    {course.attended} attended · {course.absent} absent · {course.late} late · {course.excused} excused
-                  </p>
                 </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+              );
+            })}
+          </ul>
+        </RevealItem>
 
-        <Card>
-          <CardHeader title="Attendance trend" subtitle="Last six months of completed sessions." />
-          {months.length === 0 ? (
-            <EmptyState title="No trend data yet" />
-          ) : (
-            <div className="px-5 py-4">
-              <div className="flex h-40 items-end gap-3">
-                {months.map((month) => (
-                  <div key={month.month} className="flex flex-1 flex-col items-center gap-1">
-                    <span className="text-[11px] tabular-nums text-slate-500">
-                      {month.percent === null ? '—' : `${month.percent}%`}
-                    </span>
-                    <div className="flex h-28 w-full items-end rounded bg-slate-50">
-                      <div
-                        className="w-full rounded bg-brand-500"
-                        style={{ height: `${Math.min(100, Math.max(4, month.percent ?? 0))}%` }}
-                        aria-hidden
-                      />
-                    </div>
-                    <span className="text-[11px] text-slate-500">{month.month.slice(2)}</span>
-                  </div>
-                ))}
-              </div>
-              <p className="mt-3 text-xs text-slate-500">
-                Each bar is the share of marked classes you attended in that month.
-              </p>
-            </div>
-          )}
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader title="Assessment performance" subtitle="Reviewed assignment marks plus published examination marks." />
-        {data.assessment.length === 0 ? (
-          <EmptyState
-            title="No assessment marks yet"
-            description="Marks appear after a teacher reviews your submission or publishes an examination result."
-          />
-        ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Course</Th>
-                <Th>Assignments</Th>
-                <Th>Examinations</Th>
-                <Th>Combined</Th>
-                <Th className="w-40">Progress</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.assessment.map((row) => (
-                <tr key={row.course_id}>
-                  <Td className="font-medium text-slate-800">{row.code}</Td>
-                  <Td className="text-xs">
-                    {row.assignment_max ? `${row.assignment_marks} / ${row.assignment_max}` : '—'}
-                  </Td>
-                  <Td className="text-xs">{row.exam_max ? `${row.exam_marks} / ${row.exam_max}` : '—'}</Td>
-                  <Td className="text-sm font-medium">{row.percent === null ? '—' : `${row.percent}%`}</Td>
-                  <Td>
-                    <Bar percent={row.percent} />
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
-
-      <div className="grid gap-6 xl:grid-cols-2">
-        <Card>
-          <CardHeader title="What you can do next" subtitle="Rule-based advice from your records." />
-          <ul className="divide-y divide-slate-100">
-            {data.recommendations.map((item, index) => (
-              <li key={index} className="px-5 py-3">
-                <div className="flex items-center gap-2">
-                  <Badge tone={item.tone === 'amber' ? 'amber' : item.tone === 'green' ? 'green' : 'blue'}>
-                    {item.tone === 'amber' ? 'Improve' : item.tone === 'green' ? 'On track' : 'Action'}
-                  </Badge>
-                  <p className="text-sm font-medium text-slate-800">{item.title}</p>
+        <Tile title="Assignments" icon={NotebookPen} tone="orange" to="/assignments" className="xl:col-span-5">
+          <div className="flex flex-wrap items-center gap-6">
+            <Gauge percent={Math.round(assignments.completion_percent ?? 0)} tone="orange" size={150}>
+              {assignments.submitted} of {assignments.total}
+            </Gauge>
+            <dl className="grid flex-1 grid-cols-2 gap-x-4 gap-y-4">
+              {[
+                ['still open', assignments.pending],
+                ['past due', assignments.overdue],
+                ['handed in late', assignments.late],
+                ['marked', assignments.reviewed],
+              ].map(([label, value]) => (
+                <div key={label} className="flex flex-col-reverse">
+                  <dt className="text-xs text-muted">{label}</dt>
+                  <dd className="text-2xl font-semibold tabular-nums tracking-tight">{value}</dd>
                 </div>
-                <p className="mt-1 text-sm text-slate-600">{item.detail}</p>
+              ))}
+            </dl>
+          </div>
+        </Tile>
+
+        <Tile title="Attendance by month" icon={ClipboardCheck} tone="green" to="/attendance" className="xl:col-span-7">
+          {months.length > 1 ? (
+            <AreaTrend
+              name="Monthly attendance"
+              tone="green"
+              target={75}
+              height={200}
+              points={months.map((month) => ({ label: new Date(`${month.month}-01T00:00`).toLocaleDateString('en-IN', { month: 'short', year: '2-digit' }), value: Math.round(month.percent!) }))}
+            />
+          ) : (
+            <p className="text-sm text-muted">The chart appears after two months of classes.</p>
+          )}
+        </Tile>
+        <Tile title="Attendance by course" icon={ClipboardCheck} tone="green" className="xl:col-span-5">
+          <ul className="space-y-4">
+            {data.attendance.courses.map((course) => (
+              <li key={course.id}>
+                <p className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="truncate font-medium">{course.title}</span>
+                  <span className="font-semibold tabular-nums">{course.percent === null ? 'New' : `${course.percent}%`}</span>
+                </p>
+                <Meter percent={course.percent ?? 0} target={75} tone={(course.percent ?? 100) < 75 ? 'orange' : 'green'} className="mt-1.5" />
+                <p className="mt-1 text-xs text-muted">
+                  {course.absent} absent, {course.late} late, {course.excused} excused
+                </p>
               </li>
             ))}
           </ul>
-        </Card>
+        </Tile>
 
-        <Card>
-          <CardHeader title="Coming up" subtitle="Open assignments and scheduled examinations." />
-          {(data.upcoming.assignments.length === 0 && data.upcoming.exams.length === 0) ? (
-            <EmptyState title="Nothing scheduled" description="New work and exam dates appear here." />
-          ) : (
-            <ul className="divide-y divide-slate-100">
-              {data.upcoming.assignments.map((item) => (
-                <li key={`a-${item.id}`} className="flex items-center justify-between gap-3 px-5 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-slate-800">{item.title}</p>
-                    <p className="text-xs text-slate-500">{item.code} · assignment</p>
-                  </div>
-                  <span className="whitespace-nowrap text-xs text-slate-600">{formatDate(item.due_at)}</span>
-                </li>
-              ))}
-              {data.upcoming.exams.map((exam) => (
-                <li key={`e-${exam.id}`} className="flex items-center justify-between gap-3 px-5 py-3">
-                  <div>
-                    <p className="text-sm font-medium text-slate-800">
-                      {exam.code} · <span className="capitalize">{exam.exam_type.replace('_', ' ')}</span>
-                    </p>
-                    <p className="text-xs text-slate-500">{exam.room || 'Room to be announced'}</p>
-                  </div>
-                  <span className="whitespace-nowrap text-xs text-slate-600">
-                    {formatDate(exam.exam_date)} · {exam.start_time}
+        <Tile title="Marks so far" icon={Trophy} tone="amber" to="/results" className="xl:col-span-4">
+          {data.assessment.length === 0 ? <p className="text-sm text-muted">Marks appear once a teacher releases them.</p> : null}
+          <ul className="space-y-4">
+            {data.assessment.map((row) => (
+              <li key={row.course_id}>
+                <p className="flex items-baseline justify-between gap-3 text-sm">
+                  <span className="font-medium">{row.code}</span>
+                  <span className="font-semibold tabular-nums">{row.percent === null ? '–' : `${row.percent}%`}</span>
+                </p>
+                <Meter percent={row.percent ?? 0} tone="amber" className="mt-1.5" />
+                <p className="mt-1 text-xs text-muted">
+                  {row.assignment_max ? `Assignments ${row.assignment_marks} of ${row.assignment_max}` : 'No marked assignments'}
+                  {row.exam_max ? `, exams ${row.exam_marks} of ${row.exam_max}` : ''}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Tile>
+        <Tile title="Coming up" icon={CalendarClock} tone="pink" to="/calendar" className="xl:col-span-4">
+          {next.length === 0 ? <p className="text-sm text-muted">Nothing is scheduled.</p> : null}
+          <ul className="space-y-1">
+            {next.slice(0, 5).map((row) => (
+              <li key={row.key}>
+                <Link to={row.to} className="-mx-2 flex items-center gap-3 rounded-xl p-2 transition hover:bg-slate-50">
+                  <DateChip date={row.date} tone={row.tone} />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium first-letter:uppercase">{row.title}</span>
+                    <span className="block truncate text-xs text-muted">{row.note}</span>
                   </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader title="Recent academic activity" subtitle="Latest submissions and published results." />
-        {data.activity.length === 0 ? (
-          <EmptyState title="No activity yet" />
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {data.activity.map((item, index) => (
-              <li key={index} className="flex items-center justify-between gap-3 px-5 py-3">
-                <div>
-                  <p className="text-sm font-medium text-slate-800">
-                    {item.kind === 'exam' ? `${item.code} · ${item.title.replace('_', ' ')} result` : `${item.code} · ${item.title}`}
-                  </p>
-                  <p className="text-xs text-slate-500">{formatDate(item.at)}</p>
-                </div>
-                <span className="text-sm text-slate-700">
-                  {item.marks === null ? 'Not marked' : `${item.marks} / ${item.max_marks}`}
-                </span>
+                </Link>
               </li>
             ))}
           </ul>
-        )}
-      </Card>
-
-      <p className="text-xs text-slate-500">
-        Built from your own records only. No prediction or comparison with other students is made. Generated{' '}
-        {new Date(data.generated_at).toLocaleString('en-IN')}.
-      </p>
+        </Tile>
+        <Tile title="Recently" icon={History} tone="sky" className="xl:col-span-4">
+          {data.activity.length === 0 ? <p className="text-sm text-muted">Your submissions and results appear here.</p> : null}
+          <ul className="divide-y divide-rule/70">
+            {data.activity.slice(0, 6).map((item, index) => (
+              <li key={index} className="flex items-center justify-between gap-3 py-2.5 first:pt-0">
+                <span className="min-w-0">
+                  <span className="block truncate text-sm font-medium">{item.kind === 'exam' ? `${item.code} ${item.title.replace('_', ' ')} result` : item.title}</span>
+                  <span className="text-xs text-muted">{formatDate(item.at)}</span>
+                </span>
+                <span className="shrink-0 text-sm font-medium tabular-nums">{item.marks === null ? <span className="font-normal text-muted">Not marked</span> : `${item.marks} / ${item.max_marks}`}</span>
+              </li>
+            ))}
+          </ul>
+        </Tile>
+      </Reveal>
     </div>
   );
 }

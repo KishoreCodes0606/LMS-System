@@ -1,9 +1,11 @@
-import { Link } from 'react-router-dom';
+import { ArrowUpRight, Search } from 'lucide-react';
 import { useState } from 'react';
-import { useAuth } from '../lib/auth';
+import { Link } from 'react-router-dom';
+import { Meter } from '../components/charts';
+import { Reveal, RevealItem } from '../components/motion';
+import { Alert, EmptyState, Input, LoadingBlock, useAsync } from '../components/ui';
 import { api } from '../lib/api';
-import { Badge, Card, EmptyState, Input, LoadingBlock, PageHeader, useAsync } from '../components/ui';
-import { percentTone } from '../lib/format';
+import { useAuth } from '../lib/auth';
 
 interface Course {
   id: number;
@@ -18,84 +20,87 @@ interface Course {
   attendance: { percent: number | null; present: number; eligible: number } | null;
 }
 
+const INTRO = {
+  student: 'Everything you are enrolled in this semester.',
+  teacher: 'The classes assigned to you.',
+  hod: 'Courses in your department.',
+  admin: 'The whole course catalogue.',
+};
+
 export default function CoursesPage() {
   const { user } = useAuth();
   const [query, setQuery] = useState('');
   const { data, loading, error } = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
-  const courses = (data?.courses ?? []).filter((course) =>
-    `${course.code} ${course.title} ${course.teachers.join(' ')}`.toLowerCase().includes(query.toLowerCase()),
-  );
+  const all = data?.courses ?? [];
+  const courses = all.filter((course) => `${course.code} ${course.title} ${course.teachers.join(' ')}`.toLowerCase().includes(query.toLowerCase()));
 
   return (
     <div>
-      <PageHeader
-        title="Courses"
-        description={
-          user?.role === 'student'
-            ? 'Courses you are enrolled in for the active semester.'
-            : user?.role === 'teacher'
-              ? 'Courses assigned to you by the department.'
-              : 'Course catalogue for your scope of access.'
-        }
-        actions={
-          <Input
-            placeholder="Search code, title or teacher"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            className="w-64"
-            aria-label="Search courses"
-          />
-        }
-      />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold">Courses</h1>
+          <p className="mt-0.5 text-muted">{user ? INTRO[user.role] : ''}</p>
+        </div>
+        <div className="relative w-full sm:w-72">
+          <Search size={17} strokeWidth={1.75} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-muted" aria-hidden />
+          <Input placeholder="Code, title or teacher" value={query} onChange={(event) => setQuery(event.target.value)} className="pl-10" aria-label="Search courses" />
+        </div>
+      </div>
 
       {loading ? <LoadingBlock /> : null}
-      {error ? <Card className="p-5 text-sm text-rose-600">{error}</Card> : null}
-      {!loading && !error && courses.length === 0 ? (
-        <Card>
+      {error ? <Alert>{error}</Alert> : null}
+      {data && courses.length === 0 ? (
+        <div className="sheet mt-5">
           <EmptyState
-            title="No courses found"
-            description="Enrolments or faculty assignments create the course list. Ask an administrator to configure them."
+            title={query ? 'No course matches your search' : 'No courses yet'}
+            description={query ? 'Try the course code or a teacher\'s name.' : 'Courses appear here once the office assigns them to you.'}
           />
-        </Card>
+        </div>
       ) : null}
 
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-        {courses.map((course) => (
-          <Link
-            key={course.id}
-            to={`/courses/${course.id}`}
-            className="group flex flex-col rounded-xl border border-slate-200 bg-white p-5 shadow-sm transition hover:-translate-y-0.5 hover:border-brand-300 hover:shadow-md"
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-wide text-brand-600">{course.code}</p>
-                <h2 className="mt-1 text-base font-semibold leading-snug text-slate-900 group-hover:text-brand-700">
-                  {course.title}
-                </h2>
-              </div>
-              <Badge tone="slate">{course.credits} cr</Badge>
-            </div>
-            <p className="mt-2 line-clamp-2 text-sm text-slate-500">{course.description || 'No description yet.'}</p>
-            <div className="mt-4 flex flex-wrap gap-1.5 text-[11px] text-slate-500">
-              <span className="rounded-full bg-slate-100 px-2 py-0.5">Sem {course.semester_number}</span>
-              <span className="rounded-full bg-slate-100 px-2 py-0.5">{course.department_code}</span>
-              {course.sections.map((section) => (
-                <span key={section} className="rounded-full bg-slate-100 px-2 py-0.5">
-                  Section {section}
-                </span>
-              ))}
-            </div>
-            <div className="mt-4 flex items-end justify-between gap-3 border-t border-slate-100 pt-3">
-              <p className="truncate text-xs text-slate-500">{course.teachers.join(', ') || 'Faculty not assigned'}</p>
-              {course.attendance ? (
-                <p className={`whitespace-nowrap text-xs font-semibold ${percentTone(course.attendance.percent)}`}>
-                  {course.attendance.percent === null ? 'No sessions' : `${course.attendance.percent}% attendance`}
-                </p>
-              ) : null}
-            </div>
-          </Link>
-        ))}
-      </div>
+      {data ? (
+        <Reveal className="mt-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+          {courses.map((course) => (
+            <RevealItem key={course.id}>
+              <Link to={`/courses/${course.id}`} className="sheet lift group flex h-full flex-col">
+                <div className="deep flex min-h-36 flex-col justify-between p-5">
+                  {/* The course number is the cover art. */}
+                  <span aria-hidden className="absolute -bottom-7 -right-2 select-none text-[7.5rem] font-bold leading-none tracking-tighter text-white/8 transition-transform duration-500 group-hover:-translate-y-2">
+                    {course.code.replace(/\D/g, '')}
+                  </span>
+                  <p className="flex items-center justify-between text-sm text-[#c9d2f4]">
+                    {course.code}
+                    <ArrowUpRight size={18} strokeWidth={1.75} className="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" aria-hidden />
+                  </p>
+                  <h2 className="max-w-[85%] text-2xl font-semibold leading-tight tracking-tight">{course.title}</h2>
+                </div>
+                <div className="flex flex-1 flex-col p-5">
+                  <p className="line-clamp-2 text-sm text-muted">{course.description || 'No description yet.'}</p>
+                  <p className="mt-3 text-sm">{course.teachers.join(', ') || 'Teacher not assigned'}</p>
+                  <div className="mt-auto pt-5">
+                    {course.attendance ? (
+                      <>
+                        <p className="flex justify-between text-xs">
+                          <span className="text-muted">
+                            {course.attendance.eligible ? `${course.attendance.present} of ${course.attendance.eligible} classes attended` : 'No classes marked yet'}
+                          </span>
+                          <span className="font-semibold tabular-nums">{course.attendance.percent === null ? '' : `${Math.round(course.attendance.percent)}%`}</span>
+                        </p>
+                        <Meter percent={course.attendance.percent ?? 0} target={75} tone={(course.attendance.percent ?? 100) < 75 ? 'orange' : 'green'} className="mt-2" />
+                      </>
+                    ) : (
+                      <p className="text-xs text-muted">
+                        Semester {course.semester_number}, {course.credits} credits
+                        {course.sections.length ? `, section ${course.sections.join(' and ')}` : ''}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </Link>
+            </RevealItem>
+          ))}
+        </Reveal>
+      ) : null}
     </div>
   );
 }

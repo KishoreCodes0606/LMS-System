@@ -1,17 +1,13 @@
+import { Bell, Check, FileClock, FileText, ListChecks, Megaphone, NotebookPen, Trophy, type LucideIcon } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { Segmented } from '../components/motion';
+import { IconButton } from '../components/parts';
+import { IconChip } from '../components/Tile';
+import { Alert, Button, EmptyState, LoadingBlock, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  LoadingBlock,
-  PageHeader,
-  useAsync,
-} from '../components/ui';
-import { formatDateTime } from '../lib/format';
+import type { Tone } from '../lib/tones';
 
 interface NotificationRow {
   id: number;
@@ -24,16 +20,21 @@ interface NotificationRow {
   created_at: string;
 }
 
-const TYPE_LABEL: Record<string, string> = {
-  announcement: 'Announcement',
-  assignment_new: 'Assignment',
-  assignment_graded: 'Evaluation',
-  exam_scheduled: 'Examination',
-  resource_new: 'Study material',
+const KIND: Record<string, { icon: LucideIcon; tone: Tone }> = {
+  announcement: { icon: Megaphone, tone: 'sky' },
+  assignment_new: { icon: NotebookPen, tone: 'orange' },
+  assignment_graded: { icon: Trophy, tone: 'amber' },
+  exam_scheduled: { icon: FileClock, tone: 'pink' },
+  resource_new: { icon: FileText, tone: 'blue' },
+  quiz_published: { icon: ListChecks, tone: 'violet' },
+  quiz_result: { icon: Trophy, tone: 'amber' },
 };
 
-function typeLabel(type: string): string {
-  return TYPE_LABEL[type] ?? 'Update';
+function dayLabel(value: string): string {
+  const date = new Date(value);
+  const start = (day: Date) => new Date(day.getFullYear(), day.getMonth(), day.getDate()).getTime();
+  const days = Math.round((start(new Date()) - start(date)) / 86_400_000);
+  return days === 0 ? 'Today' : days === 1 ? 'Yesterday' : date.toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
 }
 
 export default function NotificationsPage() {
@@ -79,79 +80,75 @@ export default function NotificationsPage() {
     }
   }
 
+  const groups = [...new Set(visible.map((row) => dayLabel(row.created_at)))];
+
   return (
-    <div>
-      <PageHeader
-        title="Notifications"
-        description="Academic updates for you. Only you can see and clear these notices."
-        actions={
-          <>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => setFilter(filter === 'all' ? 'unread' : 'all')}
-            >
-              {filter === 'all' ? 'Show unread only' : 'Show all'}
-            </Button>
-            <Button size="sm" onClick={() => void markAll()} loading={busy === 'all'} disabled={!data?.unread}>
-              Mark all read
-            </Button>
-          </>
-        }
-      />
-
-      {problem ? <Alert>{problem}</Alert> : null}
-      {error ? <Alert>{error}</Alert> : null}
-      {loading ? <LoadingBlock /> : null}
-
-      <Card className="mt-4">
-        <CardHeader
-          title={filter === 'all' ? 'All notifications' : 'Unread notifications'}
-          subtitle={data ? `${data.unread} unread of ${rows.length} shown` : undefined}
-        />
-        {!loading && visible.length === 0 ? (
-          <EmptyState
-            title={filter === 'all' ? 'No notifications yet' : 'Nothing unread'}
-            description="New assignments, evaluations, notices and exam dates appear here."
+    <div className="mx-auto max-w-3xl">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <h1 className="text-3xl font-semibold">Notifications</h1>
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            id="notification-filter"
+            label="Show"
+            value={filter}
+            onChange={setFilter}
+            options={[
+              { id: 'all', label: 'All' },
+              { id: 'unread', label: 'Unread', count: data?.unread ?? 0 },
+            ]}
           />
-        ) : (
-          <ul className="divide-y divide-slate-100">
-            {visible.map((row) => (
-              <li
-                key={row.id}
-                className={`flex flex-wrap items-start justify-between gap-3 px-5 py-4 ${row.read_at ? '' : 'bg-brand-50/40'}`}
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge tone={row.read_at ? 'slate' : 'blue'}>{typeLabel(row.type)}</Badge>
-                    {row.course_code ? <span className="text-xs text-slate-500">{row.course_code}</span> : null}
-                    <span className="text-xs text-slate-400">{formatDateTime(row.created_at)}</span>
-                  </div>
-                  <p className="mt-1 text-sm font-medium text-slate-800">{row.title}</p>
-                  {row.body ? <p className="mt-0.5 text-sm text-slate-600">{row.body}</p> : null}
-                  {row.link ? (
-                    <a href={row.link} className="mt-1 inline-block text-xs font-medium text-brand-600 hover:underline">
-                      Open
-                    </a>
-                  ) : null}
-                </div>
-                {row.read_at ? (
-                  <span className="text-xs text-slate-400">Read</span>
-                ) : (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => void markRead(row.id)}
-                    loading={busy === row.id}
-                  >
-                    Mark read
-                  </Button>
-                )}
-              </li>
-            ))}
+          <Button size="sm" variant="ghost" onClick={() => void markAll()} loading={busy === 'all'} disabled={!data?.unread}>
+            Mark all read
+          </Button>
+        </div>
+      </div>
+      {problem ? <div className="mt-4"><Alert>{problem}</Alert></div> : null}
+      {error ? <div className="mt-4"><Alert>{error}</Alert></div> : null}
+      {loading && !data ? <LoadingBlock /> : null}
+      {data && visible.length === 0 ? (
+        <div className="sheet mt-5">
+          <EmptyState title={filter === 'all' ? 'Nothing yet' : 'You are all caught up'} description="New work, marks, notices and exam dates appear here." />
+        </div>
+      ) : null}
+
+      {groups.map((group) => (
+        <section key={group} className="mt-6">
+          <h2 className="mb-2 px-1 text-sm text-muted">{group}</h2>
+          <ul className="sheet divide-y divide-rule/70">
+            <AnimatePresence initial={false}>
+              {visible
+                .filter((row) => dayLabel(row.created_at) === group)
+                .map((row) => {
+                  const kind = KIND[row.type] ?? { icon: Bell, tone: 'sky' as Tone };
+                  const text = (
+                    <>
+                      <span className={cn('block leading-snug', !row.read_at && 'font-semibold')}>{row.title}</span>
+                      {row.body ? <span className="mt-0.5 line-clamp-2 block text-sm text-muted">{row.body}</span> : null}
+                      <span className="mt-1 block text-xs text-muted">
+                        {row.course_code ? `${row.course_code}, ` : ''}
+                        {new Date(row.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
+                      </span>
+                    </>
+                  );
+                  return (
+                    <motion.li key={row.id} layout exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.22 }} className="relative flex items-start gap-4 px-5 py-4">
+                      {row.read_at ? null : <span className="absolute left-1.5 top-7 h-2 w-2 rounded-full bg-action" aria-label="Unread" />}
+                      <IconChip icon={kind.icon} tone={kind.tone} />
+                      {row.link ? (
+                        <Link to={row.link} onClick={() => !row.read_at && void markRead(row.id)} className="min-w-0 flex-1 underline-offset-4 hover:underline">
+                          {text}
+                        </Link>
+                      ) : (
+                        <span className="min-w-0 flex-1">{text}</span>
+                      )}
+                      {row.read_at ? null : <IconButton label="Mark as read" icon={Check} disabled={busy === row.id} onClick={() => void markRead(row.id)} />}
+                    </motion.li>
+                  );
+                })}
+            </AnimatePresence>
           </ul>
-        )}
-      </Card>
+        </section>
+      ))}
     </div>
   );
 }

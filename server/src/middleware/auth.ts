@@ -12,14 +12,14 @@ declare global {
   }
 }
 
-async function loadUser(id: number): Promise<SessionUser | null> {
+async function loadUser(id: number, tokenVersion: number): Promise<SessionUser | null> {
   const row = await db.one(
     `SELECT id, email, role, full_name, department_id, programme_id, batch_id, semester_id,
-            section_id, institutional_id, status
+            section_id, institutional_id, status, token_version
        FROM users WHERE id = ?`,
     [id],
   );
-  if (!row || row.status !== 'active') return null;
+  if (!row || row.status !== 'active' || Number(row.token_version) !== tokenVersion) return null;
   return row as unknown as SessionUser;
 }
 
@@ -34,10 +34,10 @@ export function authenticate(req: Request, _res: Response, next: NextFunction): 
     next(new HttpError(401, 'Session expired or invalid'));
     return;
   }
-  loadUser(payload.userId)
+  loadUser(payload.userId, payload.tokenVersion)
     .then((user) => {
       if (!user) {
-        next(new HttpError(401, 'Account is not active'));
+        next(new HttpError(401, 'Session ended. Please sign in again.'));
         return;
       }
       req.user = user;

@@ -847,7 +847,7 @@ describe('quizzes', () => {
     const request = (await import('supertest')).default;
     const res = await request(app).get(`/api/quizzes/${quizId}`).set('authorization', `Bearer ${studentToken}`);
     assert.equal(res.status, 200);
-    assert.equal(res.body.questions[0].correct_answers, undefined);
+    assert.equal(res.body.questions.length, 0);
   });
 
   it('starts, saves and submits an attempt and grades it on the server', async () => {
@@ -862,6 +862,7 @@ describe('quizzes', () => {
 
     const quiz = await request(app).get(`/api/quizzes/${quizId}`).set('authorization', `Bearer ${studentToken}`);
     const questionId = quiz.body.questions[0].id;
+    assert.equal(quiz.body.questions[0].correct_answers, undefined);
 
     const saved = await request(app)
       .put(`/api/quiz-attempts/${attemptId}`)
@@ -874,7 +875,7 @@ describe('quizzes', () => {
       .set('authorization', `Bearer ${studentToken}`)
       .send({});
     assert.equal(submitted.status, 200);
-    assert.equal(submitted.body.attempt.score, 2);
+    assert.equal(submitted.body.attempt.score, null, 'the score waits for the release');
     assert.equal(submitted.body.attempt.status, 'evaluated');
 
     const again = await request(app)
@@ -1649,5 +1650,389 @@ describe('graded work notification', () => {
       `submission-graded-${submissionId}`,
     ]);
     assert.equal(row?.link, `/assignments/${assignmentId}`);
+  });
+});
+
+describe('quiz integrity', () => {
+  const as = async (token: string) => {
+    const request = (await import('supertest')).default;
+    const auth = `Bearer ${token}`;
+    return {
+      get: (path: string) => request(app).get(`/api${path}`).set('authorization', auth),
+      post: (path: string, body: object = {}) => request(app).post(`/api${path}`).set('authorization', auth).send(body),
+      put: (path: string, body: object) => request(app).put(`/api${path}`).set('authorization', auth).send(body),
+    };
+  };
+  const question = { type: 'true_false', prompt: 'Is water wet?', correct_answers: ['true'], marks: 2 };
+
+  /** A published quiz with one true/false question. Times are SQL offsets from now. */
+  async function makeQuiz(visibility: string, start = '-1 hour', section = sectionId, attempts = 1) {
+    const quizId = await db.insert(
+      `INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, start_at, end_at,
+         result_visibility, is_published, total_marks, max_attempts)
+       SELECT ?, id, semester_id, ?, 'Integrity quiz', now() + ?::interval, now() + interval '1 day', ?, TRUE, 2, ?
+         FROM sections WHERE id = ?`,
+      [courseId, fixtures.teacherId, start, visibility, attempts, section],
+    );
+    const questionId = await db.insert(
+      `INSERT INTO quiz_questions (quiz_id, type, prompt, correct_answers, marks)
+       VALUES (?, 'true_false', 'Water is wet', '["true"]'::jsonb, 2)`,
+      [quizId],
+    );
+    return { quizId, questionId };
+  }
+
+  it('sends no questions or answers before the student starts', async () => {
+    const student = await as(studentToken);
+    for (const quiz of [await makeQuiz('immediate'), await makeQuiz('after_release', '1 day')]) {
+      const res = await student.get(`/quizzes/${quiz.quizId}`);
+      assert.equal(res.status, 200);
+      assert.deepEqual(res.body.questions, []);
+      assert.equal(res.body.quiz.question_count, 1);
+    }
+  });
+
+  it('shows answers of an immediate quiz only when no attempt is left', async () => {
+    const student = await as(studentToken);
+    const { quizId, questionId } = await makeQuiz('immediate', '-1 hour', sectionId, 2);
+    const answersSent = async () =>
+      (await student.get(`/quizzes/${quizId}`)).body.questions.some((row: object) => 'correct_answers' in row);
+    for (const expected of [false, true]) {
+      const started = await student.post(`/quizzes/${quizId}/attempts`);
+      assert.equal(started.status, 201);
+      assert.equal(await answersSent(), false, 'hidden during an attempt');
+      const attemptId = started.body.attempt.id;
+      await student.put(`/quiz-attempts/${attemptId}`, { answers: [{ question_id: questionId, answer: ['true'] }] });
+      const submitted = await student.post(`/quiz-attempts/${attemptId}/submit`);
+      assert.equal(submitted.body.attempt.score, 2);
+      assert.equal(await answersSent(), expected);
+    }
+  });
+
+  it('hides unreleased scores and correctness from every student response', async () => {
+    const student = await as(studentToken);
+    const { quizId, questionId } = await makeQuiz('after_release');
+    const attemptId = (await student.post(`/quizzes/${quizId}/attempts`)).body.attempt.id;
+    await student.put(`/quiz-attempts/${attemptId}`, { answers: [{ question_id: questionId, answer: ['true'] }] });
+    const submitted = await student.post(`/quiz-attempts/${attemptId}/submit`);
+    assert.equal(submitted.body.attempt.score, null);
+    const repeated = await student.post(`/quiz-attempts/${attemptId}/submit`);
+    assert.equal(repeated.body.attempt.score, null);
+    const hidden = await student.get(`/quiz-attempts/${attemptId}`);
+    assert.equal(hidden.body.attempt.score, null);
+    assert.equal(hidden.body.answers[0].is_correct, null);
+    assert.equal(hidden.body.answers[0].awarded_marks, null);
+
+    await db.exec('UPDATE quizzes SET results_released = TRUE WHERE id = ?', [quizId]);
+    const released = await student.get(`/quiz-attempts/${attemptId}`);
+    assert.equal(released.body.attempt.score, 2);
+    assert.equal(released.body.answers[0].is_correct, true);
+  });
+
+  it('locks a question once a student has answered it, and reports analytics', async () => {
+    const student = await as(studentToken);
+    const teacher = await as(teacherToken);
+    const { quizId, questionId } = await makeQuiz('after_release');
+    assert.equal((await teacher.put(`/quiz-questions/${questionId}`, question)).status, 200);
+    const attemptId = (await student.post(`/quizzes/${quizId}/attempts`)).body.attempt.id;
+    await student.put(`/quiz-attempts/${attemptId}`, { answers: [{ question_id: questionId, answer: ['false'] }] });
+    assert.equal((await teacher.put(`/quiz-questions/${questionId}`, question)).status, 409);
+    await student.post(`/quiz-attempts/${attemptId}/submit`);
+
+    const analytics = await teacher.get(`/quizzes/${quizId}/analytics`);
+    assert.equal(analytics.status, 200);
+    assert.equal(analytics.body.questions.length, 1);
+    assert.equal(analytics.body.questions[0].answered, 1);
+    assert.equal(analytics.body.questions[0].correct, 0);
+  });
+
+  it('keeps a teacher out of sections they are not assigned to', async () => {
+    const teacher = await as(teacherToken);
+    const student = await as(studentToken);
+    const otherSection = await db.insert(
+      `INSERT INTO sections (name, programme_id, batch_id, semester_id)
+       SELECT 'SCOPE-B', programme_id, batch_id, semester_id FROM sections WHERE id = ?`,
+      [sectionId],
+    );
+    const { quizId } = await makeQuiz('after_release', '-1 hour', otherSection);
+    assert.equal((await teacher.get(`/quizzes/${quizId}`)).status, 403);
+    const quizIds = (await teacher.get('/quizzes')).body.quizzes.map((row: { id: number }) => row.id);
+    assert.equal(quizIds.includes(quizId), false);
+
+    const assignment = await db.insert(
+      `INSERT INTO assignments (course_id, section_id, teacher_id, title, due_at) VALUES (?, ?, ?, 'B task', now())`,
+      [courseId, otherSection, fixtures.teacherId],
+    );
+    const submission = await db.insert('INSERT INTO submissions (assignment_id, student_id) VALUES (?, ?)', [
+      assignment,
+      otherStudentId,
+    ]);
+    assert.equal((await teacher.get(`/assignments/${assignment}`)).status, 403);
+    assert.equal((await teacher.post(`/assignments/submissions/${submission}/grade`, { marks: 1 })).status, 403);
+    assert.equal((await teacher.get(`/assignments/submissions/${submission}/file`)).status, 403);
+
+    const exam = await db.insert(
+      `INSERT INTO exams (course_id, section_id, semester_id, exam_type, exam_date, start_time, published_by)
+       SELECT ?, id, semester_id, 'internal', '2027-05-01', '10:00', ? FROM sections WHERE id = ?`,
+      [courseId, fixtures.teacherId, otherSection],
+    );
+    assert.equal((await teacher.get(`/exams/${exam}/results`)).status, 403);
+    assert.equal((await teacher.put(`/exams/${exam}/results`, { records: [] })).status, 403);
+    const examIds = (await student.get('/exams')).body.exams.map((row: { id: number }) => row.id);
+    assert.equal(examIds.includes(exam), false);
+
+    const material = (section: number | null) =>
+      db.insert(
+        `INSERT INTO resources (course_id, section_id, uploader_id, title, file_name, text_content, status)
+         VALUES (?, ?, ?, 'Section notes', 'n.txt', 'Section text', 'indexed')`,
+        [courseId, section, fixtures.teacherId],
+      );
+    const foreign = await material(otherSection);
+    const own = await material(sectionId);
+    const shared = await material(null);
+    const listed = (await student.get(`/resources?course_id=${courseId}`)).body.resources.map(
+      (row: { id: number }) => row.id,
+    );
+    assert.deepEqual([foreign, own, shared].map((id) => listed.includes(id)), [false, true, true]);
+    assert.equal((await student.get(`/resources/${own}`)).status, 200);
+    for (const path of [`/resources/${foreign}`, `/resources/${foreign}/download`]) {
+      assert.equal((await student.get(path)).status, 403, path);
+    }
+    assert.equal((await student.post('/ai/summarize', { resource_id: foreign })).status, 403);
+    const { permittedDocuments } = await import('../routes/ai.routes.js');
+    const allowed = await permittedDocuments({ id: fixtures.studentId, role: 'student' } as never, courseId);
+    assert.equal(allowed.includes(`resource-${foreign}`), false);
+    assert.equal(allowed.includes(`resource-${own}`), true);
+  });
+
+  it('records absentees when a QR session closes', async () => {
+    const teacher = await as(teacherToken);
+    const session = await db.insert(
+      `INSERT INTO class_sessions (course_id, section_id, teacher_id, session_date, start_time)
+       VALUES (?, ?, ?, '2026-12-01', '07:00')`,
+      [courseId, sectionId, fixtures.teacherId],
+    );
+    const opened = await teacher.post('/attendance-sessions', { class_session_id: session });
+    const student = await as(studentToken);
+    assert.equal((await student.post('/attendance/check-in', { token: opened.body.token })).status, 200);
+    const enrolled = await db.one<{ n: number }>(
+      "SELECT COUNT(*) AS n FROM enrollments WHERE course_id = ? AND section_id = ? AND status = 'active'",
+      [courseId, sectionId],
+    );
+    assert.ok(Number(enrolled?.n) >= 2, 'the class has someone who did not check in');
+    const closed = await teacher.post(`/attendance-sessions/${opened.body.session.id}/close`);
+    assert.equal(closed.body.marked_absent, Number(enrolled?.n) - 1);
+    const rows = await db.all<{ student_id: number; status: string }>(
+      'SELECT student_id, status FROM attendance WHERE session_id = ?',
+      [session],
+    );
+    assert.equal(rows.length, Number(enrolled?.n));
+    assert.equal(rows.find((row) => row.student_id === fixtures.studentId)?.status, 'present');
+    assert.equal(rows.find((row) => row.student_id === otherStudentId)?.status, 'absent');
+  });
+
+  it('measures insight marks only against evaluated work', async () => {
+    const student = await as(studentToken);
+    const expected = await db.one<{ total: number }>(
+      `SELECT COALESCE(SUM(a.max_marks), 0) AS total FROM submissions s JOIN assignments a ON a.id = s.assignment_id
+        WHERE s.student_id = ? AND a.course_id = ? AND a.section_id = ? AND s.status = 'reviewed' AND s.marks IS NOT NULL`,
+      [fixtures.studentId, courseId, sectionId],
+    );
+    const insights = await student.get('/insights/me');
+    const row = insights.body.assessment.find((item: { course_id: number }) => item.course_id === courseId);
+    assert.equal(row.assignment_max, Number(expected?.total));
+  });
+});
+
+describe('account protection', () => {
+  const login = async (email: string, password: string) => {
+    const request = (await import('supertest')).default;
+    return request(app).post('/api/auth/login').send({ email, password });
+  };
+  const addUser = (email: string, role = 'student') =>
+    db.insert(
+      `INSERT INTO users (full_name, email, institutional_id, password_hash, role, phone, address)
+       VALUES ('Extra User', ?, ?, ?, ?, '9000000001', 'Private address')`,
+      [email, email, hashPassword('Passw0rd!'), role],
+    );
+
+  it('slows down repeated wrong passwords for one account only', async () => {
+    await addUser('locked@test.edu');
+    for (let i = 0; i < 8; i += 1) assert.equal((await login('locked@test.edu', 'wrong')).status, 401);
+    const blocked = await login('locked@test.edu', 'Passw0rd!');
+    assert.equal(blocked.status, 429);
+    assert.ok(Number(blocked.headers['retry-after']) > 0);
+    assert.equal((await login('teacher@test.edu', 'Passw0rd!')).status, 200);
+  });
+
+  it('ends old sessions when a password is changed or reset', async () => {
+    const request = (await import('supertest')).default;
+    const id = await addUser('session@test.edu');
+    const me = (token: string) => request(app).get('/api/auth/me').set('authorization', `Bearer ${token}`);
+    const first = (await login('session@test.edu', 'Passw0rd!')).body.token;
+    const changed = await request(app)
+      .post('/api/auth/change-password')
+      .set('authorization', `Bearer ${first}`)
+      .send({ current_password: 'Passw0rd!', new_password: 'NewPassw0rd!' });
+    assert.equal(changed.status, 200);
+    assert.equal((await me(first)).status, 401);
+    assert.equal((await me(changed.body.token)).status, 200, 'the device that changed it stays signed in');
+    await request(app)
+      .post(`/api/users/${id}/reset-password`)
+      .set('authorization', `Bearer ${adminToken}`)
+      .send({ password: 'ResetPassw0rd!' });
+    assert.equal((await me(changed.body.token)).status, 401);
+  });
+
+  it('gives a teacher only their own students, without contact details', async () => {
+    const request = (await import('supertest')).default;
+    const outsider = await addUser('outsider@test.edu');
+    for (const path of ['/users', '/users/directory/students']) {
+      const res = await request(app).get(`/api${path}`).set('authorization', `Bearer ${teacherToken}`);
+      assert.equal(res.status, 200);
+      const rows: Array<Record<string, unknown>> = res.body.users ?? res.body.students;
+      assert.ok(rows.some((row) => row.id === fixtures.studentId));
+      assert.equal(rows.some((row) => row.id === outsider), false, path);
+      assert.equal(rows.some((row) => 'phone' in row || 'address' in row), false, path);
+    }
+    const admin = await request(app).get('/api/users').set('authorization', `Bearer ${adminToken}`);
+    assert.ok(admin.body.users.some((row: { id: number; phone: string }) => row.id === outsider && row.phone));
+  });
+});
+
+describe('pilot page data', () => {
+  it('ranks open work for the student and hides unreleased scores and unpublished exams', async () => {
+    const request = (await import('supertest')).default;
+    const semester = await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [sectionId]);
+    const quiz = (title: string, ends: string) =>
+      db.insert(
+        `INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, start_at, end_at, is_published, total_marks)
+         VALUES (?, ?, ?, ?, ?, now() - interval '1 hour', now() + ?::interval, TRUE, 5)`,
+        [courseId, sectionId, semester!.semester_id, fixtures.teacherId, title, ends],
+      );
+    const attempt = (quizId: number, status: string) =>
+      db.exec(
+        `INSERT INTO quiz_attempts (quiz_id, student_id, expires_at, status, score)
+         VALUES (?, ?, now() + interval '20 minutes', ?, 4)`,
+        [quizId, fixtures.studentId, status],
+      );
+    const running = await quiz('Agenda running', '6 days');
+    const finished = await quiz('Agenda finished', '1 minute');
+    await attempt(running, 'in_progress');
+    await attempt(finished, 'evaluated');
+    const task = (title: string, due: string) =>
+      db.insert(
+        `INSERT INTO assignments (course_id, section_id, teacher_id, title, due_at) VALUES (?, ?, ?, ?, now() + ?::interval)`,
+        [courseId, sectionId, fixtures.teacherId, title, due],
+      );
+    await task('Agenda soon', '2 hours');
+    await task('Agenda late', '-1 day');
+    const hiddenExam = await db.insert(
+      `INSERT INTO exams (course_id, section_id, semester_id, exam_type, exam_date, start_time, published_by, is_published)
+       VALUES (?, ?, ?, 'internal', to_char(now() + interval '1 day', 'YYYY-MM-DD'), '16:00', ?, FALSE)`,
+      [courseId, sectionId, semester!.semester_id, fixtures.teacherId],
+    );
+
+    const res = await request(app).get('/api/dashboard').set('authorization', `Bearer ${studentToken}`);
+    assert.equal(res.status, 200);
+    const titles = res.body.open_work
+      .map((row: { title: string }) => row.title)
+      .filter((title: string) => title.startsWith('Agenda'));
+    // Running quiz first, then nearest deadline; overdue work follows what can still be on time.
+    assert.deepEqual(titles, ['Agenda running', 'Agenda soon', 'Agenda late']);
+    assert.equal(res.body.upcoming_exams.some((row: { id: number }) => row.id === hiddenExam), false);
+    const done = res.body.upcoming_quizzes.find((row: { id: number }) => row.id === finished);
+    assert.equal(done.score, null);
+    const strip = res.body.attendance.find((row: { course_id: number }) => row.course_id === courseId);
+    assert.ok(strip.marks.every((mark: { date: string; status: string }) => mark.date && mark.status));
+    assert.equal(typeof res.body.attendance_required, 'number');
+  });
+
+  it('shows only classes of the own section in the timetable', async () => {
+    const request = (await import('supertest')).default;
+    const other = await db.one<{ id: number; semester_id: number }>("SELECT id, semester_id FROM sections WHERE name = 'SCOPE-B'");
+    const slot = await db.insert(
+      `INSERT INTO timetable (section_id, course_id, teacher_id, semester_id, day_of_week, start_time, end_time, room)
+       VALUES (?, ?, ?, ?, 6, '16:00', '17:00', 'B-1')`,
+      [other!.id, courseId, fixtures.teacherId, other!.semester_id],
+    );
+    for (const token of [studentToken, teacherToken]) {
+      const res = await request(app).get('/api/timetable').set('authorization', `Bearer ${token}`);
+      assert.equal(res.status, 200);
+      assert.equal(res.body.timetable.some((row: { id: number }) => row.id === slot), false);
+    }
+    const admin = await request(app).get('/api/timetable').set('authorization', `Bearer ${adminToken}`);
+    assert.equal(admin.body.timetable.some((row: { id: number }) => row.id === slot), true);
+  });
+
+  it('does not count unmarked assignments as zero in the result sheet', async () => {
+    const request = (await import('supertest')).default;
+    const read = async () => {
+      const res = await request(app).get('/api/results/me').set('authorization', `Bearer ${studentToken}`);
+      return res.body.courses.find((row: { course_id: number }) => row.course_id === courseId);
+    };
+    const before = await read();
+    await db.insert(
+      `INSERT INTO assignments (course_id, section_id, teacher_id, title, due_at, max_marks)
+       VALUES (?, ?, ?, 'Not due yet', now() + interval '9 days', 50)`,
+      [courseId, sectionId, fixtures.teacherId],
+    );
+    const after = await read();
+    assert.equal(after.assignments.count, before.assignments.count + 1);
+    assert.equal(after.total_max_marks, before.total_max_marks);
+    assert.equal(after.percentage, before.percentage);
+  });
+
+  it('checks a student in with the short code, and limits guessing', async () => {
+    const request = (await import('supertest')).default;
+    const post = (token: string, path: string, body: object = {}) =>
+      request(app).post(`/api${path}`).set('authorization', `Bearer ${token}`).send(body);
+    const session = await db.insert(
+      `INSERT INTO class_sessions (course_id, section_id, teacher_id, session_date, start_time)
+       VALUES (?, ?, ?, '2026-12-02', '07:30')`,
+      [courseId, sectionId, fixtures.teacherId],
+    );
+    const opened = await post(teacherToken, '/attendance-sessions', { class_session_id: session });
+    assert.match(opened.body.code, /^[2-9A-HJKMNP-Z]{6}$/);
+    const stored = await db.one<{ code_hash: string }>(
+      'SELECT code_hash FROM attendance_tokens WHERE attendance_session_id = ?',
+      [opened.body.session.id],
+    );
+    assert.notEqual(stored?.code_hash, opened.body.code);
+
+    // Lower case and a space are fine: people type what they see.
+    const typed = `${opened.body.code.slice(0, 3)} ${opened.body.code.slice(3)}`.toLowerCase();
+    assert.equal((await post(studentToken, '/attendance/check-in', { token: typed })).status, 200);
+
+    const login = await request(app).post('/api/auth/login').send({ email: 'student2@test.edu', password: 'Passw0rd!' });
+    const wrong = opened.body.code === 'AAAAAA' ? 'BBBBBB' : 'AAAAAA';
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal((await post(login.body.token, '/attendance/check-in', { token: wrong })).status, 400);
+    }
+    assert.equal((await post(login.body.token, '/attendance/check-in', { token: opened.body.code })).status, 429);
+  });
+
+  it('returns the academic history of the student', async () => {
+    const request = (await import('supertest')).default;
+    const res = await request(app).get('/api/reports/my-history').set('authorization', `Bearer ${studentToken}`);
+    assert.equal(res.status, 200);
+    assert.equal(res.body.history.find((row: { code: string }) => row.code === 'CS701').semester, 7);
+  });
+
+  it('returns a register of students by class date to the class teacher only', async () => {
+    const request = (await import('supertest')).default;
+    const get = (token: string, section = sectionId) =>
+      request(app)
+        .get(`/api/attendance/register?course_id=${courseId}&section_id=${section}`)
+        .set('authorization', `Bearer ${token}`);
+    assert.equal((await get(studentToken)).status, 403);
+    const other = await db.one<{ id: number }>("SELECT id FROM sections WHERE name = 'SCOPE-B'");
+    assert.equal((await get(teacherToken, other!.id)).status, 403);
+    const res = await get(teacherToken);
+    assert.equal(res.status, 200);
+    const dates = res.body.sessions.map((row: { session_date: string }) => row.session_date);
+    assert.deepEqual(dates, [...dates].sort(), 'oldest class first');
+    const student = res.body.students.find((row: { student_id: number }) => row.student_id === fixtures.studentId);
+    assert.equal(student.marks[String(sessionId)], 'late');
   });
 });

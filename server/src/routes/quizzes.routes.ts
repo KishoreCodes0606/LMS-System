@@ -5,7 +5,7 @@ import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import type { SessionUser } from '../auth.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canManageCourse, scopeFor } from '../services/access.js';
+import { canManageClass, scopeFor } from '../services/access.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
 export const quizzesRouter = Router();
@@ -97,13 +97,32 @@ const questionSchema = z
   });
 
 async function loadQuiz(id: number): Promise<QuizRow> {
-  const quiz = await db.one<QuizRow>('SELECT * FROM quizzes WHERE id = ?', [id]);
+  const quiz = await db.one<QuizRow>(
+    `SELECT q.*, c.code, c.title AS course_title, s.name AS section_name
+       FROM quizzes q JOIN courses c ON c.id = q.course_id JOIN sections s ON s.id = q.section_id
+      WHERE q.id = ?`,
+    [id],
+  );
   if (!quiz) throw new HttpError(404, 'Quiz not found');
   return quiz;
 }
 
 async function assertCanManage(user: SessionUser, quiz: QuizRow): Promise<void> {
-  if (!(await canManageCourse(user, quiz.course_id))) throw new HttpError(403, 'This is not your quiz');
+  if (!(await canManageClass(user, quiz.course_id, quiz.section_id))) throw new HttpError(403, 'This is not your quiz');
+}
+
+/** Answers travel over a network, so a save may arrive shortly after the deadline. */
+const SUBMIT_GRACE_MS = 60_000;
+
+/** A finished attempt shows its result at once, or after the teacher releases it. */
+function resultVisible(quiz: QuizRow, attempt: AttemptRow | undefined): boolean {
+  if (!attempt || attempt.status === 'in_progress') return false;
+  return quiz.results_released || quiz.result_visibility === 'immediate';
+}
+
+/** The attempt as its student may see it: no score before the result is visible. */
+function studentView(quiz: QuizRow, attempt: AttemptRow): AttemptRow {
+  return resultVisible(quiz, attempt) ? attempt : { ...attempt, score: null, feedback: null } as AttemptRow;
 }
 
 async function questionsFor(quizId: number): Promise<QuestionRow[]> {
@@ -201,7 +220,7 @@ async function loadOwnAttempt(userId: number, attemptId: number): Promise<Attemp
   const attempt = await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [attemptId]);
   if (!attempt) throw new HttpError(404, 'Attempt not found');
   if (Number(attempt.student_id) !== userId) throw new HttpError(403, 'This is not your attempt');
-  if (attempt.status === 'in_progress' && new Date(attempt.expires_at).getTime() <= Date.now()) {
+  if (attempt.status === 'in_progress' && new Date(attempt.expires_at).getTime() + SUBMIT_GRACE_MS <= Date.now()) {
     return finalizeAttempt(attempt.id);
   }
   return attempt;
@@ -267,6 +286,18 @@ quizzesRouter.get(
       res.json({ quizzes: await db.all(`${base} ORDER BY q.created_at DESC`) });
       return;
     }
+    if (req.user!.role === 'teacher') {
+      res.json({
+        quizzes: await db.all(
+          `${base}
+            WHERE EXISTS (SELECT 1 FROM faculty_courses fc WHERE fc.teacher_id = ?
+                             AND fc.course_id = q.course_id AND fc.section_id = q.section_id)
+            ORDER BY q.created_at DESC`,
+          [req.user!.id],
+        ),
+      });
+      return;
+    }
     const ids = scope.courseIds.length ? scope.courseIds : [-1];
     res.json({
       quizzes: await db.all(
@@ -298,7 +329,7 @@ quizzesRouter.post(
       }),
       req.body,
     );
-    if (!(await canManageCourse(req.user!, body.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'Not your course');
     if (new Date(body.end_at).getTime() <= new Date(body.start_at).getTime()) {
       throw new HttpError(400, 'The end must be after the start');
     }
@@ -371,11 +402,14 @@ quizzesRouter.get(
           )
         : [];
 
-    const resultVisible =
-      req.user!.role === 'student' &&
-      ((quiz.result_visibility === 'immediate' && attempt?.status !== 'in_progress') || quiz.results_released);
+    const isStudent = req.user!.role === 'student';
+    // Answers stay hidden while the student could still use them in another attempt.
+    const noAttemptLeft = attemptCount >= quiz.max_attempts || new Date(quiz.end_at).getTime() <= Date.now();
+    const answersVisible = !isStudent || (resultVisible(quiz, attempt) && noAttemptLeft);
 
-    const studentQuestions = (quiz.randomize ? shuffle(questions) : questions).map((question) => {
+    // Questions are sent only after an attempt starts, so the timer covers reading them.
+    const readable = isStudent && !attempt ? [] : questions;
+    const studentQuestions = (quiz.randomize ? shuffle(readable) : readable).map((question) => {
       const base = {
         id: question.id,
         type: question.type,
@@ -384,7 +418,7 @@ quizzesRouter.get(
         marks: Number(question.marks),
         position: question.position,
       };
-      if (req.user!.role === 'student' && !resultVisible) {
+      if (!answersVisible) {
         return { ...base, negative_marks: Number(question.negative_marks) };
       }
       return {
@@ -397,6 +431,7 @@ quizzesRouter.get(
     res.json({
       quiz: {
         ...quiz,
+        question_count: questions.length,
         can_start:
           req.user!.role === 'student' &&
           quiz.is_published &&
@@ -407,9 +442,7 @@ quizzesRouter.get(
       },
       questions: studentQuestions,
       attempt:
-        attempt && req.user!.role === 'student' && !resultVisible && attempt.status !== 'in_progress'
-          ? { ...attempt, score: null, max_marks: null }
-          : (attempt ?? null),
+        attempt && isStudent ? studentView(quiz, attempt) : (attempt ?? null),
       attempt_count: attemptCount,
       saved_answers: answers,
       marked_questions:
@@ -559,6 +592,12 @@ quizzesRouter.post(
   }),
 );
 
+/** A question is part of the record once answered: changing it would alter past results. */
+async function assertUnanswered(questionId: number): Promise<void> {
+  const answered = await db.one('SELECT 1 AS ok FROM quiz_answers WHERE question_id = ? LIMIT 1', [questionId]);
+  if (answered) throw new HttpError(409, 'Students have answered this question, so it cannot be changed');
+}
+
 quizzesRouter.put(
   '/quiz-questions/:id',
   requireRole('teacher', 'admin'),
@@ -568,6 +607,7 @@ quizzesRouter.put(
     if (!existing) throw new HttpError(404, 'Question not found');
     const quiz = await loadQuiz(existing.quiz_id);
     await assertCanManage(req.user!, quiz);
+    await assertUnanswered(questionId);
     const body = parse(questionSchema, req.body);
     await db.exec(
       `UPDATE quiz_questions SET type = ?, prompt = ?, options = ?::jsonb, correct_answers = ?::jsonb,
@@ -598,10 +638,7 @@ quizzesRouter.delete(
     if (!existing) throw new HttpError(404, 'Question not found');
     const quiz = await loadQuiz(existing.quiz_id);
     await assertCanManage(req.user!, quiz);
-    const answered = Number(
-      (await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM quiz_answers WHERE question_id = ?', [questionId]))?.n ?? 0,
-    );
-    if (answered > 0) throw new HttpError(409, 'Students have answered this question');
+    await assertUnanswered(questionId);
     await db.exec('DELETE FROM quiz_questions WHERE id = ?', [questionId]);
     await syncTotal(quiz.id);
     audit(req.user!.id, 'delete', 'quiz_question', questionId, `quiz ${quiz.id}`);
@@ -665,12 +702,15 @@ quizzesRouter.get(
   asyncHandler(async (req, res) => {
     const attempt = await loadOwnAttempt(req.user!.id, intParam(req.params.id));
     const quiz = await loadQuiz(attempt.quiz_id);
-    const answers = await db.all(
+    const rows = await db.all<{ question_id: number; answer: string[]; marked_for_review: boolean }>(
       'SELECT question_id, answer, awarded_marks, is_correct, feedback, marked_for_review FROM quiz_answers WHERE attempt_id = ?',
       [attempt.id],
     );
+    const answers = resultVisible(quiz, attempt)
+      ? rows
+      : rows.map((row) => ({ ...row, awarded_marks: null, is_correct: null, feedback: null }));
     res.json({
-      attempt,
+      attempt: studentView(quiz, attempt),
       quiz: {
         id: quiz.id,
         title: quiz.title,
@@ -745,14 +785,15 @@ quizzesRouter.post(
   requireRole('student'),
   asyncHandler(async (req, res) => {
     const attempt = await loadOwnAttempt(req.user!.id, intParam(req.params.id));
+    const quiz = await loadQuiz(attempt.quiz_id);
     if (attempt.status !== 'in_progress') {
       // Duplicate submit: return the stored result instead of grading again.
-      res.json({ attempt, duplicate: true });
+      res.json({ attempt: studentView(quiz, attempt), duplicate: true });
       return;
     }
     const finalized = await finalizeAttempt(attempt.id);
     audit(req.user!.id, 'submit', 'quiz_attempt', attempt.id, `quiz ${attempt.quiz_id}`);
-    res.json({ attempt: finalized, duplicate: false });
+    res.json({ attempt: studentView(quiz, finalized), duplicate: false });
   }),
 );
 
@@ -878,13 +919,14 @@ quizzesRouter.get(
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
     await assertCanManage(req.user!, quiz);
-    const questions = await questionsFor(id);
     const perQuestion = await db.all(
       `SELECT qq.id, qq.prompt, qq.marks,
               COUNT(qa.id) AS answered,
-              SUM(CASE WHEN qa.is_correct THEN 1 ELSE 0 END) AS correct
+              COUNT(qa.id) FILTER (WHERE qa.is_correct) AS correct
          FROM quiz_questions qq
-         LEFT JOIN quiz_answers qa ON qa.question_id = qq.id
+         LEFT JOIN (quiz_answers qa JOIN quiz_attempts at ON at.id = qa.attempt_id AND at.status <> 'in_progress')
+                ON qa.question_id = qq.id AND jsonb_array_length(qa.answer) > 0
+        WHERE qq.quiz_id = ?
         GROUP BY qq.id ORDER BY qq.position, qq.id`,
       [id],
     );

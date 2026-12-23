@@ -4,7 +4,8 @@ import { db, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canAccessCourse, canManageCourse, teacherSectionsForCourse } from '../services/access.js';
+import { canAccessCourse, canManageClass, canManageCourse, teacherSectionsForCourse } from '../services/access.js';
+import { loadSettings } from '../services/settings.js';
 import { buildPdf, sendPdf, type PdfLine } from '../services/pdf.js';
 
 export const attendanceRouter = Router();
@@ -375,6 +376,55 @@ attendanceRouter.get(
     lines.push({ text: 'Cancelled classes and unmarked sessions are not counted.', size: 8.5, gap: 4 });
 
     sendPdf(res, `attendance-${student.institutional_id}.pdf`, buildPdf('SmartLearn - Attendance report', lines));
+  }),
+);
+
+/** One class as a register: students down the side, the latest class dates across. */
+const REGISTER_CLASSES = 8;
+
+attendanceRouter.get(
+  '/attendance/register',
+  requireRole('teacher', 'hod', 'admin'),
+  asyncHandler(async (req, res) => {
+    const courseId = intParam(String(req.query.course_id ?? ''));
+    const sectionId = intParam(String(req.query.section_id ?? ''));
+    if (!(await canManageClass(req.user!, courseId, sectionId))) throw new HttpError(403, 'This is not your class');
+    const sessions = await db.all<{ id: number }>(
+      `SELECT * FROM (
+         SELECT id, session_date, start_time, topic, status FROM class_sessions
+          WHERE course_id = ? AND section_id = ? AND status <> 'cancelled'
+          ORDER BY session_date DESC, start_time DESC LIMIT ?
+       ) latest ORDER BY session_date, start_time`,
+      [courseId, sectionId, REGISTER_CLASSES],
+    );
+    // Totals cover every completed class, not only the dates shown.
+    const students = await db.all<{ student_id: number }>(
+      `SELECT u.id AS student_id, u.full_name, u.institutional_id,
+              COUNT(a.id) AS marked,
+              COUNT(a.id) FILTER (WHERE a.status IN ('present', 'late')) AS attended
+         FROM enrollments e
+         JOIN users u ON u.id = e.student_id
+         LEFT JOIN (attendance a JOIN class_sessions cs ON cs.id = a.session_id AND cs.status = 'completed')
+                ON a.student_id = u.id AND cs.course_id = e.course_id
+        WHERE e.course_id = ? AND e.section_id = ? AND e.status = 'active'
+        GROUP BY u.id ORDER BY u.full_name`,
+      [courseId, sectionId],
+    );
+    const marks = await db.all<{ session_id: number; student_id: number; status: string }>(
+      'SELECT session_id, student_id, status FROM attendance WHERE session_id = ANY(?::int[])',
+      [sessions.map((session) => session.id)],
+    );
+    const byStudent = new Map<number, Record<number, string>>();
+    for (const mark of marks) {
+      const row = byStudent.get(mark.student_id) ?? {};
+      row[mark.session_id] = mark.status;
+      byStudent.set(mark.student_id, row);
+    }
+    res.json({
+      required_percent: (await loadSettings()).attendance_warning_percent,
+      sessions,
+      students: students.map((student) => ({ ...student, marks: byStudent.get(student.student_id) ?? {} })),
+    });
   }),
 );
 

@@ -1,35 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { Camera, Check, Maximize2, QrCode, RefreshCw } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import QRCode from 'qrcode';
+import { useEffect, useRef, useState } from 'react';
+import { confirmAction } from '../lib/confirm';
+import { Avatar } from '../components/Avatar';
+import { Meter } from '../components/charts';
+import { CountUp, Reveal, RevealItem, SPRING } from '../components/motion';
+import { BackLink, DeepPanel } from '../components/parts';
+import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
+import { MARK_LETTER, MARK_STYLE, type Mark } from '../lib/attendance';
 import { useAuth } from '../lib/auth';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  Field,
-  Input,
-  LoadingBlock,
-  Modal,
-  PageHeader,
-  Select,
-  Table,
-  Td,
-  Th,
-  useAsync,
-} from '../components/ui';
-import { formatDate, formatDateTime } from '../lib/format';
+import { formatDate } from '../lib/format';
+
+const CODE_LENGTH = 6;
 
 export default function QrAttendancePage() {
   const { user } = useAuth();
   if (user?.role === 'student') return <StudentCheckIn />;
-  if (user?.role === 'hod') return <HodView />;
-  return <TeacherQr />;
+  return <StaffQr canRun={user?.role !== 'hod'} />;
 }
 
-// ---- Teacher ---------------------------------------------------------------
+// ---- Staff -----------------------------------------------------------------
 
 interface SessionRow {
   id: number;
@@ -38,6 +30,8 @@ interface SessionRow {
   topic: string | null;
   section_name: string;
   checked_in: number;
+  status: string;
+  closes_at: string;
 }
 
 interface MonitorData {
@@ -48,88 +42,110 @@ interface MonitorData {
   token_active: boolean;
 }
 
-function TeacherQr() {
+interface ClassRow {
+  id: number;
+  session_date: string;
+  start_time: string | null;
+  section_name: string;
+  topic: string | null;
+  status: string;
+}
+
+function StaffQr({ canRun }: { canRun: boolean }) {
   const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
-  const [courseId, setCourseId] = useState<number | ''>('');
+  const [chosen, setChosen] = useState<number | null>(null);
+  const courseId = chosen ?? courses.data?.courses[0]?.id ?? null;
   const [startOpen, setStartOpen] = useState(false);
   const [activeId, setActiveId] = useState<number | null>(null);
   const sessions = useAsync(
     () => (courseId ? api.get<{ sessions: SessionRow[] }>(`/attendance-sessions?course_id=${courseId}`) : Promise.resolve(null)),
     [courseId],
   );
-  const classSessions = useAsync(
-    () => (courseId ? api.get<{ sessions: Array<{ id: number; session_date: string; start_time: string | null; section_name: string; topic: string | null; status: string }> }>(`/sessions?course_id=${courseId}`) : Promise.resolve(null)),
-    [courseId],
-  );
+  const classes = useAsync(() => (courseId && canRun ? api.get<{ sessions: ClassRow[] }>(`/sessions?course_id=${courseId}`) : Promise.resolve(null)), [courseId, canRun]);
+
+  if (activeId) {
+    return (
+      <LiveCheckIn
+        sessionId={activeId}
+        onClose={() => {
+          setActiveId(null);
+          sessions.reload();
+        }}
+      />
+    );
+  }
+
+  const rows = sessions.data?.sessions ?? [];
+  const isOpen = (row: SessionRow) => row.status === 'open' && Date.parse(row.closes_at) > Date.now();
+  // Only a class that has begun its day, and is not marked or run already, can start a check-in.
+  const today = new Date().toLocaleDateString('en-CA');
+  const available = (classes.data?.sessions ?? []).filter((row) => row.status === 'scheduled' && row.session_date <= today && !rows.some((run) => run.session_date === row.session_date && run.section_name === row.section_name && run.start_time === row.start_time))
+    .sort((a, b) => b.session_date.localeCompare(a.session_date));
 
   return (
     <div>
-      <PageHeader
-        title="QR attendance"
-        description="Open a short-lived QR session. Students scan the code from their own account to check in."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <Select value={courseId} onChange={(event) => setCourseId(Number(event.target.value) || '')} aria-label="Select course">
-              <option value="">Select a course</option>
-              {(courses.data?.courses ?? []).map((course) => (
-                <option key={course.id} value={course.id}>{course.code}</option>
-              ))}
-            </Select>
-            <Button disabled={!courseId} onClick={() => setStartOpen(true)}>Start QR session</Button>
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold">QR check-in</h1>
+          <p className="mt-0.5 text-muted">{canRun ? 'Show the code in class. Students scan it or type six characters.' : 'Check-ins run in your department. You can look but not start one.'}</p>
+        </div>
+        <Select value={courseId ?? ''} onChange={(event) => setChosen(Number(event.target.value))} aria-label="Course" className="sm:w-64">
+          {(courses.data?.courses ?? []).map((course) => (
+            <option key={course.id} value={course.id}>
+              {course.title}
+            </option>
+          ))}
+        </Select>
+      </div>
+
+      {canRun ? (
+        <DeepPanel className="aurora mt-5 flex flex-wrap items-center justify-between gap-6">
+          <div className="flex items-center gap-5">
+            <span className="glass grid h-16 w-16 shrink-0 place-items-center">
+              <QrCode size={32} strokeWidth={1.5} aria-hidden />
+            </span>
+            <div>
+              <p className="text-2xl font-semibold tracking-tight">{available.length ? 'Ready when your class is' : 'No class is waiting'}</p>
+              <p className="text-sm text-[#c9d2f4]">{available.length ? 'Codes change every minute, so an old photo of one stops working.' : 'Add a class in the attendance register first.'}</p>
+            </div>
           </div>
-        }
-      />
-      {sessions.loading ? <LoadingBlock /> : null}
+          <Button variant="secondary" onClick={() => setStartOpen(true)} disabled={!available.length}>
+            Start a check-in
+          </Button>
+        </DeepPanel>
+      ) : null}
+
+      {sessions.loading && !sessions.data ? <LoadingBlock /> : null}
       {sessions.error ? <Alert>{sessions.error}</Alert> : null}
-      {!courseId ? (
-        <Card><EmptyState title="Choose a course" description="Then start a QR session for one of its classes." /></Card>
-      ) : (
-        <Card>
-          <CardHeader title="Recent QR sessions" subtitle="Token codes expire after 90 seconds and are replaced on refresh." />
-          {(sessions.data?.sessions ?? []).length === 0 ? (
-            <EmptyState title="No QR sessions yet" />
-          ) : (
-            <Table className="min-w-[640px]">
-              <thead>
-                <tr>
-                  <Th>Date</Th>
-                  <Th>Section</Th>
-                  <Th>Checked in</Th>
-                  <Th>Opened</Th>
-                  <Th>Status</Th>
-                  <Th />
-                </tr>
-              </thead>
-              <tbody>
-                {(sessions.data?.sessions ?? []).map((row) => (
-                  <tr key={row.id}>
-                    <Td className="whitespace-nowrap text-xs">{formatDate(row.session_date)} {row.start_time ?? ''}</Td>
-                    <Td className="text-xs">{row.section_name}</Td>
-                    <Td className="text-xs">{row.checked_in}</Td>
-                    <Td className="text-xs">{formatDateTime((row as unknown as { opened_at: string }).opened_at)}</Td>
-                    <Td className="text-xs text-slate-500">Token rotates</Td>
-                    <Td><Button size="sm" variant="secondary" onClick={() => setActiveId(row.id)}>Open</Button></Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-        </Card>
-      )}
+      <h2 className="mb-3 mt-7 text-lg font-semibold">Earlier check-ins</h2>
+      {sessions.data && rows.length === 0 ? <p className="text-muted">None for this course yet.</p> : null}
+      <Reveal className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+        {rows.map((row) => (
+          <RevealItem key={row.id}>
+            <button type="button" onClick={() => setActiveId(row.id)} className="sheet lift flex w-full items-center gap-4 p-5 text-left">
+              <span className="text-3xl font-semibold tabular-nums tracking-tight">{row.checked_in}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-medium">{row.topic || 'Class'}</span>
+                <span className="text-xs text-muted">
+                  {formatDate(row.session_date)}, section {row.section_name}
+                </span>
+              </span>
+              {isOpen(row) ? <span className="text-xs font-semibold text-green-ink">Open now</span> : null}
+            </button>
+          </RevealItem>
+        ))}
+      </Reveal>
 
       {startOpen ? (
         <StartSessionModal
-          classSessions={classSessions.data?.sessions ?? []}
+          classSessions={available}
           onClose={() => setStartOpen(false)}
           onStarted={(id) => {
             setStartOpen(false);
             setActiveId(id);
-            sessions.reload();
           }}
         />
       ) : null}
-
-      {activeId ? <QrMonitorPanel sessionId={activeId} onClose={() => { setActiveId(null); sessions.reload(); }} /> : null}
     </div>
   );
 }
@@ -139,11 +155,11 @@ function StartSessionModal({
   onClose,
   onStarted,
 }: {
-  classSessions: Array<{ id: number; session_date: string; start_time: string | null; section_name: string; topic: string | null; status: string }>;
+  classSessions: ClassRow[];
   onClose: () => void;
   onStarted: (id: number) => void;
 }) {
-  const [classSessionId, setClassSessionId] = useState('');
+  const [classSessionId, setClassSessionId] = useState(String(classSessions[0]?.id ?? ''));
   const [duration, setDuration] = useState(15);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -165,16 +181,15 @@ function StartSessionModal({
   }
 
   return (
-    <Modal open onClose={onClose} title="Start a QR attendance session">
+    <Modal open onClose={onClose} title="Start a check-in">
       <div className="space-y-3">
         {error ? <Alert>{error}</Alert> : null}
-        <Field label="Class session">
+        <Field label="Class">
           <Select value={classSessionId} onChange={(event) => setClassSessionId(event.target.value)}>
-            <option value="">Select a class</option>
             {classSessions.map((row) => (
               <option key={row.id} value={row.id}>
-                {formatDate(row.session_date)} · {row.start_time ?? ''} · Section {row.section_name}
-                {row.topic ? ` · ${row.topic}` : ''}
+                {formatDate(row.session_date)} {row.start_time ?? ''}, section {row.section_name}
+                {row.topic ? `, ${row.topic}` : ''}
               </option>
             ))}
           </Select>
@@ -183,20 +198,25 @@ function StartSessionModal({
           <Input type="number" min={1} max={120} value={duration} onChange={(event) => setDuration(Number(event.target.value))} />
         </Field>
         <p className="text-xs text-slate-500">
-          You need a class session first. Create one on the Attendance page if the list is empty.
+          When you finish, everyone who has not checked in is marked absent. You can correct that in the register.
         </p>
         <div className="flex justify-end gap-2">
           <Button variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button onClick={() => void start()} loading={busy} disabled={!classSessionId}>Generate QR</Button>
+          <Button onClick={() => void start()} loading={busy} disabled={!classSessionId}>Show the code</Button>
         </div>
       </div>
     </Modal>
   );
 }
 
-function QrMonitorPanel({ sessionId, onClose }: { sessionId: number; onClose: () => void }) {
+/** The screen to project: the code on one side, students arriving on the other. */
+function LiveCheckIn({ sessionId, onClose }: { sessionId: number; onClose: () => void }) {
   const monitor = useAsync(() => api.get<MonitorData>(`/attendance-sessions/${sessionId}`), [sessionId]);
+  const { user } = useAuth();
+  const canRun = user?.role !== 'hod';
+  const stage = useRef<HTMLDivElement>(null);
   const [token, setToken] = useState<string | null>(null);
+  const [code, setCode] = useState<string | null>(null);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
   const [qrImage, setQrImage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -204,12 +224,15 @@ function QrMonitorPanel({ sessionId, onClose }: { sessionId: number; onClose: ()
   const [now, setNow] = useState(Date.now());
   const refreshing = useRef(false);
 
+  const running = canRun && monitor.data?.session.status === 'open';
+
   async function refreshToken() {
     if (refreshing.current) return;
     refreshing.current = true;
     try {
-      const result = await api.post<{ token: string; expires_at: string }>(`/attendance-sessions/${sessionId}/token`, {});
+      const result = await api.post<{ token: string; code: string; expires_at: string }>(`/attendance-sessions/${sessionId}/token`, {});
       setToken(result.token);
+      setCode(result.code);
       setExpiresAt(result.expires_at);
       setError(null);
     } catch (err) {
@@ -220,6 +243,7 @@ function QrMonitorPanel({ sessionId, onClose }: { sessionId: number; onClose: ()
   }
 
   useEffect(() => {
+    if (!running) return;
     void refreshToken();
     const tokenTimer = window.setInterval(() => void refreshToken(), 60_000);
     const poll = window.setInterval(() => monitor.reload(), 5_000);
@@ -230,15 +254,15 @@ function QrMonitorPanel({ sessionId, onClose }: { sessionId: number; onClose: ()
       window.clearInterval(clock);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId]);
+  }, [sessionId, running]);
 
   useEffect(() => {
     if (!token) return;
-    QRCode.toDataURL(token, { width: 260, margin: 1 }).then(setQrImage).catch(() => setQrImage(null));
+    QRCode.toDataURL(token, { width: 640, margin: 1, color: { dark: '#0d1330' } }).then(setQrImage).catch(() => setQrImage(null));
   }, [token]);
 
   async function close() {
-    if (!window.confirm('Close this attendance session? Later scans will be refused.')) return;
+    if (!(await confirmAction({ title: 'Finish this check-in?', body: 'Everyone who has not checked in is marked absent. You can correct that in the register.', action: 'Finish check-in' }))) return;
     setBusy(true);
     try {
       await api.post(`/attendance-sessions/${sessionId}/close`, {});
@@ -251,113 +275,89 @@ function QrMonitorPanel({ sessionId, onClose }: { sessionId: number; onClose: ()
   }
 
   const secondsLeft = expiresAt ? Math.max(0, Math.floor((new Date(expiresAt).getTime() - now) / 1000)) : 0;
-  const closed = monitor.data?.session.status !== 'open';
+  const data = monitor.data;
+  if (!data) return monitor.error ? <Alert>{monitor.error}</Alert> : <LoadingBlock label="Opening the check-in" />;
+  const inClass = data.checked_in.filter((row) => row.status !== 'absent');
+  const absent = data.checked_in.filter((row) => row.status === 'absent');
+  const total = data.checked_in.length + data.pending.length;
 
-  return (
-    <Modal open onClose={onClose} title="Live QR attendance" width="max-w-2xl">
-      {monitor.loading ? <LoadingBlock /> : null}
-      {monitor.error ? <Alert>{monitor.error}</Alert> : null}
-      {error ? <Alert>{error}</Alert> : null}
-      {monitor.data ? (
-        <div className="space-y-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <p className="text-sm font-medium text-slate-800">
-                {formatDate(monitor.data.class_session.session_date)} · {monitor.data.class_session.start_time ?? ''}
-              </p>
-              <p className="text-xs text-slate-500">Checked in: {monitor.data.checked_in.length}</p>
-            </div>
-            <Badge tone={closed ? 'slate' : 'green'}>{closed ? 'Closed' : 'Open'}</Badge>
-          </div>
-
-          {!closed ? (
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-slate-200 p-4">
-              {qrImage ? <img src={qrImage} alt="Attendance QR code" className="h-64 w-64" /> : <LoadingBlock label="Making the code…" />}
-              <p className="text-xs text-slate-500">Code changes every minute. Expires in {secondsLeft}s.</p>
-              <div className="flex gap-2">
-                <Button size="sm" variant="secondary" onClick={() => void refreshToken()}>New code</Button>
-                <Button size="sm" variant="danger" onClick={() => void close()} loading={busy}>Close session</Button>
-              </div>
-            </div>
-          ) : (
-            <Alert tone="amber">This session is closed. Start a new session for the next class.</Alert>
-          )}
-
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Checked in</p>
-            {monitor.data.checked_in.length === 0 ? (
-              <p className="text-sm text-slate-500">No student has checked in yet.</p>
-            ) : (
-              <ul className="divide-y divide-slate-100 text-sm">
-                {monitor.data.checked_in.map((row) => (
-                  <li key={row.student_id} className="flex justify-between gap-2 py-1.5">
-                    <span>{row.full_name} <span className="text-xs text-slate-500">{row.institutional_id}</span></span>
-                    <span className="text-xs text-slate-500">{row.verification_method === 'qr' ? 'QR' : 'Manual'} · {formatDateTime(row.marked_at ?? null)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div>
-            <p className="mb-1 text-xs font-semibold uppercase tracking-wide text-slate-500">Not checked in ({monitor.data.pending.length})</p>
-            <p className="text-sm text-slate-600">{monitor.data.pending.map((row) => row.full_name).join(', ') || 'Everyone is in.'}</p>
-          </div>
-        </div>
-      ) : null}
-    </Modal>
-  );
-}
-
-// ---- HOD -------------------------------------------------------------------
-
-function HodView() {
-  const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
-  const [courseId, setCourseId] = useState<number | ''>('');
-  const sessions = useAsync(
-    () => (courseId ? api.get<{ sessions: SessionRow[] }>(`/attendance-sessions?course_id=${courseId}`) : Promise.resolve(null)),
-    [courseId],
-  );
   return (
     <div>
-      <PageHeader title="QR attendance oversight" description="Read-only view of QR sessions in your department." />
-      <Card>
-        <CardHeader
-          title="Sessions"
-          action={
-            <Select value={courseId} onChange={(event) => setCourseId(Number(event.target.value) || '')} aria-label="Select course">
-              <option value="">Select a course</option>
-              {(courses.data?.courses ?? []).map((course) => (
-                <option key={course.id} value={course.id}>{course.code}</option>
-              ))}
-            </Select>
-          }
-        />
-        {sessions.loading ? <LoadingBlock /> : null}
-        {sessions.error ? <Alert>{sessions.error}</Alert> : null}
-        {!courseId ? <EmptyState title="Choose a course" /> : null}
-        {courseId && (sessions.data?.sessions ?? []).length === 0 ? <EmptyState title="No QR sessions" /> : null}
-        {courseId && (sessions.data?.sessions ?? []).length > 0 ? (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Date</Th>
-                <Th>Section</Th>
-                <Th>Checked in</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {(sessions.data?.sessions ?? []).map((row) => (
-                <tr key={row.id}>
-                  <Td className="whitespace-nowrap text-xs">{formatDate(row.session_date)} {row.start_time ?? ''}</Td>
-                  <Td className="text-xs">{row.section_name}</Td>
-                  <Td className="text-xs">{row.checked_in}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+      <button type="button" onClick={onClose} className="mb-3 inline-flex min-h-9 items-center text-sm text-muted hover:text-ink">
+        Back to check-ins
+      </button>
+      {error ? <Alert>{error}</Alert> : null}
+      <div ref={stage} className={cn('deep grid gap-8 rounded-3xl p-6 shadow-float sm:p-9', running && 'lg:grid-cols-[auto_1fr]')}>
+        {running ? (
+          <div className="mx-auto w-full max-w-sm">
+            <div className="grid aspect-square place-items-center rounded-3xl bg-white p-4">
+              {qrImage ? (
+                <AnimatePresence mode="popLayout">
+                  <motion.img key={qrImage} initial={{ opacity: 0, scale: 0.96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} transition={{ duration: 0.3 }} src={qrImage} alt="Check-in QR code" className="h-full w-full" />
+                </AnimatePresence>
+              ) : (
+                <LoadingBlock label="Making the code" />
+              )}
+            </div>
+            <p className="mt-5 text-center text-sm text-[#c9d2f4]">Or type this code</p>
+            <p className="text-center text-5xl font-semibold tabular-nums tracking-[0.18em]" aria-label={code?.split('').join(' ')}>
+              {code ?? '······'}
+            </p>
+            <div className="mt-4 h-1.5 overflow-hidden rounded-full bg-white/15" aria-hidden>
+              <div className="h-full rounded-full bg-[#ffcf5c] transition-[width] duration-1000 ease-linear" style={{ width: `${Math.min(100, (secondsLeft / 90) * 100)}%` }} />
+            </div>
+            <div className="mt-5 flex justify-center gap-2">
+              <button type="button" onClick={() => void refreshToken()} className="glass flex min-h-11 items-center gap-2 px-4 text-sm hover:bg-white/20">
+                <RefreshCw size={16} aria-hidden />
+                New code
+              </button>
+              <button type="button" onClick={() => void stage.current?.requestFullscreen?.()} className="glass flex min-h-11 items-center gap-2 px-4 text-sm hover:bg-white/20">
+                <Maximize2 size={16} aria-hidden />
+                Full screen
+              </button>
+            </div>
+          </div>
         ) : null}
-      </Card>
+
+        <div className="flex min-w-0 flex-col">
+          <p className="text-sm text-[#c9d2f4]">
+            {formatDate(data.class_session.session_date)}
+            {data.class_session.start_time ? `, ${data.class_session.start_time}` : ''}
+          </p>
+          <p className="mt-1 text-6xl font-semibold tabular-nums leading-none tracking-tight">
+            <CountUp value={inClass.length} />
+            <span className="text-3xl font-normal text-[#b4c0ec]"> of {total} here</span>
+          </p>
+          <Meter percent={total ? (inClass.length / total) * 100 : 0} tone="green" className="mt-5 bg-white/15" />
+
+          <ul className="mt-6 grid gap-2 sm:grid-cols-2" aria-live="polite">
+            <AnimatePresence initial={false}>
+              {[...inClass].reverse().map((row) => (
+                <motion.li key={row.student_id} layout initial={{ opacity: 0, scale: 0.85 }} animate={{ opacity: 1, scale: 1 }} transition={SPRING} className="glass flex items-center gap-3 p-2.5">
+                  <Avatar name={row.full_name} className="h-9 w-9" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium">{row.full_name}</span>
+                  <Check size={18} strokeWidth={2.5} className="text-[#6fe0b2]" aria-label={row.verification_method === 'qr' ? 'Checked in' : 'Marked by teacher'} />
+                </motion.li>
+              ))}
+            </AnimatePresence>
+          </ul>
+          {data.pending.length || absent.length ? (
+            <p className="mt-6 text-sm text-[#c9d2f4]">
+              {data.pending.length ? 'Not here yet: ' : 'Absent: '}
+              {[...data.pending, ...absent].map((row) => row.full_name).join(', ')}
+            </p>
+          ) : null}
+          <div className="mt-auto flex flex-wrap items-center gap-3 pt-8">
+            {running ? (
+              <Button variant="secondary" onClick={() => void close()} loading={busy}>
+                Finish check-in
+              </Button>
+            ) : (
+              <p className="text-sm text-[#c9d2f4]">{data.session.status === 'open' ? 'This check-in is open.' : 'This check-in is finished.'}</p>
+            )}
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
@@ -395,7 +395,7 @@ function StudentCheckIn() {
     setMessage(null);
     try {
       const result = await api.post<{ ok: boolean; session_date: string }>('/attendance/check-in', { token: code.trim() });
-      setMessage(`Attendance recorded for ${formatDate(result.session_date)}.`);
+      setMessage(formatDate(result.session_date));
       setToken('');
       history.reload();
       stopCamera();
@@ -423,7 +423,7 @@ function StudentCheckIn() {
     setCameraNote(null);
     const BarcodeDetectorCtor = (window as unknown as { BarcodeDetector?: new (options: { formats: string[] }) => { detect: (source: CanvasImageSource) => Promise<Array<{ rawValue: string }>> } }).BarcodeDetector;
     if (!BarcodeDetectorCtor || !navigator.mediaDevices?.getUserMedia) {
-      setCameraNote('This browser cannot scan QR codes. Type the code the teacher shows instead.');
+      setCameraNote('This browser cannot scan QR codes. Type the six characters instead.');
       startingRef.current = false;
       return;
     }
@@ -432,7 +432,7 @@ function StudentCheckIn() {
       streamRef.current = stream;
       setCameraOn(true);
     } catch {
-      setCameraNote('Camera permission was refused or no camera is available. Type the code instead.');
+      setCameraNote('Camera permission was refused or no camera is available. Type the six characters instead.');
       stopCamera();
     } finally {
       startingRef.current = false;
@@ -474,7 +474,7 @@ function StudentCheckIn() {
       .play()
       .then(scan)
       .catch(() => {
-        setCameraNote('The camera could not start. Type the code the teacher shows instead.');
+        setCameraNote('The camera could not start. Type the six characters instead.');
         stopCamera();
       });
     return () => {
@@ -483,53 +483,107 @@ function StudentCheckIn() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cameraOn]);
 
+  const typed = token.replace(/[\s-]/g, '').toUpperCase().slice(0, CODE_LENGTH);
+
   return (
-    <div>
-      <PageHeader title="QR check-in" description="Scan the code your teacher shows, or type the short code. Your attendance is recorded on your own account only." />
-      {error ? <Alert>{error}</Alert> : null}
-      {message ? <Alert tone="green">{message}</Alert> : null}
-      {cameraNote ? <Alert tone="amber">{cameraNote}</Alert> : null}
+    <div className="mx-auto max-w-5xl">
+      <BackLink to="/">Today</BackLink>
+      <div className="grid items-start gap-5 lg:grid-cols-[1.15fr_1fr]">
+        <DeepPanel className="aurora">
+          <AnimatePresence mode="wait" initial={false}>
+            {message ? (
+              <motion.div key="done" role="status" initial={{ opacity: 0, scale: 0.92 }} animate={{ opacity: 1, scale: 1 }} transition={SPRING} className="py-10 text-center">
+                <motion.span initial={{ scale: 0 }} animate={{ scale: 1 }} transition={{ ...SPRING, delay: 0.1 }} className="mx-auto grid h-24 w-24 place-items-center rounded-full bg-[#35c98f] text-[#04331f]">
+                  <Check size={48} strokeWidth={2.5} aria-hidden />
+                </motion.span>
+                <p className="mt-6 text-3xl font-semibold tracking-tight">You are present</p>
+                <p className="mt-1 text-[#c9d2f4]">Recorded for {message}.</p>
+              </motion.div>
+            ) : (
+              <motion.div key="form" exit={{ opacity: 0 }}>
+                <h1 className="text-3xl font-semibold tracking-tight">Check in to class</h1>
+                <p className="mt-1.5 text-[#c9d2f4]">Scan the code on the board, or type the six characters under it.</p>
+                {error ? <div className="mt-4"><Alert>{error}</Alert></div> : null}
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card className="p-5">
-          <p className="text-sm font-semibold text-slate-900">Scan the code</p>
-          <p className="mt-1 text-xs text-slate-500">The camera works only on a secure page or localhost. Codes expire quickly, so scan the current one.</p>
-          {cameraOn ? (
-            <div className="mt-3">
-              <video ref={videoRef} className="w-full rounded-lg border border-slate-200" muted playsInline />
-              <Button className="mt-2" variant="secondary" onClick={stopCamera}>Stop camera</Button>
-            </div>
-          ) : (
-            <Button className="mt-3" onClick={() => void startCamera()}>Open camera</Button>
-          )}
-          <div className="mt-4 border-t border-slate-100 pt-4">
-            <Field label="Or type the code">
-              <Input value={token} onChange={(event) => setToken(event.target.value)} placeholder="Code from the teacher" />
-            </Field>
-            <Button className="mt-2" onClick={() => void checkIn(token)} loading={busy} disabled={token.trim().length < 8}>
-              Check in
-            </Button>
-          </div>
-        </Card>
+                <form
+                  className="mt-7"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    void checkIn(typed);
+                  }}
+                >
+                  <label className="relative block">
+                    <span className="sr-only">Six-character code</span>
+                    <input
+                      value={typed}
+                      onChange={(event) => setToken(event.target.value)}
+                      autoCapitalize="characters"
+                      autoComplete="off"
+                      spellCheck={false}
+                      className="peer absolute inset-0 h-full w-full cursor-text opacity-0"
+                    />
+                    {/* The boxes show what the field above holds. */}
+                    <span className="grid grid-cols-6 gap-2 peer-focus:[&>*:nth-child(1)]:border-white/60" aria-hidden>
+                      {Array.from({ length: CODE_LENGTH }, (_, index) => (
+                        <span key={index} className={cn('glass grid aspect-[4/5] place-items-center text-3xl font-semibold transition', index === typed.length && 'border-white! bg-white/20', typed[index] && 'bg-white/20')}>
+                          {typed[index] ?? ''}
+                        </span>
+                      ))}
+                    </span>
+                  </label>
+                  <button
+                    type="submit"
+                    disabled={busy || typed.length < CODE_LENGTH}
+                    className="mt-5 min-h-12 w-full rounded-xl bg-white font-semibold text-[#1b2a78] transition active:scale-[0.98] disabled:bg-white/15 disabled:text-[#c9d2f4]"
+                  >
+                    {busy ? 'Checking in' : 'Check in'}
+                  </button>
+                </form>
 
-        <Card>
-          <CardHeader title="Recent attendance" subtitle="Your latest marked classes" />
-          {history.loading ? <LoadingBlock /> : null}
+                <div className="mt-6 border-t border-white/15 pt-6">
+                  {cameraOn ? (
+                    <>
+                      <div className="relative overflow-hidden rounded-2xl">
+                        <video ref={videoRef} className="aspect-square w-full bg-black object-cover" muted playsInline />
+                        <span className="pointer-events-none absolute inset-[18%] rounded-2xl border-4 border-white/80" aria-hidden />
+                      </div>
+                      <button type="button" onClick={stopCamera} className="glass mt-3 min-h-11 w-full hover:bg-white/20">
+                        Stop camera
+                      </button>
+                    </>
+                  ) : (
+                    <button type="button" onClick={() => void startCamera()} className="glass flex min-h-12 w-full items-center justify-center gap-2.5 font-medium hover:bg-white/20">
+                      <Camera size={19} aria-hidden />
+                      Scan with the camera
+                    </button>
+                  )}
+                  {cameraNote ? <p className="mt-3 text-sm text-[#ffcf5c]">{cameraNote}</p> : null}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </DeepPanel>
+
+        <section className="sheet p-5" aria-label="Your latest classes">
+          <h2 className="mb-2 font-semibold">Your latest classes</h2>
+          {history.loading && !history.data ? <LoadingBlock /> : null}
           {history.error ? <Alert>{history.error}</Alert> : null}
-          {(history.data?.history ?? []).length === 0 ? <EmptyState title="No attendance records yet" /> : (
-            <ul className="divide-y divide-slate-100 text-sm">
-              {(history.data?.history ?? []).slice(0, 8).map((row, index) => (
-                <li key={index} className="flex items-center justify-between gap-2 px-5 py-2">
-                  <span>
-                    <span className="block text-xs text-slate-500">{formatDate(row.session_date)} · {row.code}</span>
-                    {row.topic || row.title}
-                  </span>
-                  <Badge tone={row.status === 'present' ? 'green' : row.status === 'absent' ? 'red' : 'amber'}>{row.status}</Badge>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
+          {history.data?.history.length === 0 ? <EmptyState title="No classes marked yet" /> : null}
+          <ul>
+            {(history.data?.history ?? []).slice(0, 7).map((row, index) => (
+              <li key={index} className="flex items-center gap-4 border-b border-rule/70 py-3 last:border-0">
+                <span className={cn('grid h-9 w-9 shrink-0 place-items-center rounded-lg text-sm font-semibold', MARK_STYLE[row.status as Mark])} title={row.status}>
+                  {MARK_LETTER[row.status as Mark]}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{row.title}</span>
+                  <span className="block truncate text-xs text-muted">{row.topic || row.code}</span>
+                </span>
+                <span className="text-xs text-muted">{formatDate(row.session_date)}</span>
+              </li>
+            ))}
+          </ul>
+        </section>
       </div>
     </div>
   );

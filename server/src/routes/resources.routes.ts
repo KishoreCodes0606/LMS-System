@@ -5,7 +5,7 @@ import { db } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canAccessCourse, canManageCourse } from '../services/access.js';
+import { canAccessCourse, canManageCourse, canReadResource, readableResourceFilter } from '../services/access.js';
 import { extractText, filePathFor, removeFile, upload } from '../services/files.js';
 import { deleteDocument, indexDocument } from '../services/aiClient.js';
 import { courseStudentIds, enrolledStudentIds, notifyUsers } from '../services/notify.js';
@@ -13,25 +13,21 @@ import { courseStudentIds, enrolledStudentIds, notifyUsers } from '../services/n
 export const resourcesRouter = Router();
 resourcesRouter.use(authenticate);
 
-function visibleFor(role: string): string[] {
-  return role === 'student' ? ['students', 'all'] : ['students', 'faculty', 'all'];
-}
-
 resourcesRouter.get(
   '/',
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
     if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot access this course');
-    const audiences = visibleFor(req.user!.role);
+    const readable = readableResourceFilter(req.user!, 'r');
     const rows = await db.all(
       `SELECT r.id, r.course_id, r.title, r.description, r.file_name, r.mime_type, r.size_bytes,
               r.audience, r.status, r.index_message, r.version, r.created_at,
               u.full_name AS uploader, LENGTH(COALESCE(r.text_content, '')) AS text_length
          FROM resources r JOIN users u ON u.id = r.uploader_id
-        WHERE r.course_id = ? AND r.audience IN (${audiences.map(() => '?').join(',')})
+        WHERE r.course_id = ? AND ${readable.sql}
         ORDER BY r.created_at DESC`,
-      [courseId, ...audiences],
+      [courseId, ...readable.params],
     );
     res.json({ resources: rows });
   }),
@@ -48,10 +44,7 @@ resourcesRouter.get(
       [id],
     );
     if (!row) throw new HttpError(404, 'Resource not found');
-    if (!(await canAccessCourse(req.user!, Number(row.course_id)))) throw new HttpError(403, 'Not allowed');
-    if (req.user!.role === 'student' && !visibleFor('student').includes(String(row.audience))) {
-      throw new HttpError(403, 'This resource is for faculty');
-    }
+    if (!(await canReadResource(req.user!, row as never))) throw new HttpError(403, 'You cannot open this material');
     res.json({ resource: row });
   }),
 );
@@ -190,10 +183,7 @@ resourcesRouter.get(
     const id = intParam(req.params.id);
     const row = await db.one('SELECT * FROM resources WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Resource not found');
-    if (!(await canAccessCourse(req.user!, Number(row.course_id)))) throw new HttpError(403, 'Not allowed');
-    if (req.user!.role === 'student' && !visibleFor('student').includes(String(row.audience))) {
-      throw new HttpError(403, 'This resource is for faculty');
-    }
+    if (!(await canReadResource(req.user!, row as never))) throw new HttpError(403, 'You cannot open this material');
     if (row.stored_name) {
       const file = filePathFor(String(row.stored_name));
       if (fs.existsSync(file)) {

@@ -96,8 +96,10 @@ async function buildResultSheet(studentId: number, preferredSemesterId: number |
 
   const courses = await db.all<CourseRow>(
     `SELECT c.id AS course_id, c.code, c.title, c.credits, e.section_id, sec.name AS section_name,
-            (SELECT COALESCE(SUM(a.max_marks), 0) FROM assignments a
-              WHERE a.course_id = c.id AND a.section_id = e.section_id) AS assignment_max,
+            (SELECT COALESCE(SUM(a.max_marks), 0) FROM submissions sm
+               JOIN assignments a ON a.id = sm.assignment_id
+              WHERE sm.student_id = ? AND a.course_id = c.id AND a.section_id = e.section_id
+                AND sm.status = 'reviewed' AND sm.marks IS NOT NULL) AS assignment_max,
             (SELECT COALESCE(SUM(s.marks), 0) FROM submissions s
                JOIN assignments a2 ON a2.id = s.assignment_id
               WHERE s.student_id = ? AND a2.course_id = c.id AND a2.section_id = e.section_id
@@ -112,7 +114,7 @@ async function buildResultSheet(studentId: number, preferredSemesterId: number |
        JOIN sections sec ON sec.id = e.section_id
       WHERE e.student_id = ? AND e.semester_id = ? AND e.status IN ('active', 'completed')
       ORDER BY c.code`,
-    [studentId, studentId, studentId, selected.id],
+    [studentId, studentId, studentId, studentId, selected.id],
   );
 
   const exams = await db.all<ExamRow>(
@@ -284,7 +286,7 @@ resultsRouter.get(
     });
     if (sheet.pending_exams) {
       lines.push({
-        text: `${sheet.pending_exams} examination(s) are not published and are not included.`,
+        text: `Examinations not yet published, and not included here: ${sheet.pending_exams}.`,
         size: 9,
         gap: 6,
       });

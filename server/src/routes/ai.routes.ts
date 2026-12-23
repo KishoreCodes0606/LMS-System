@@ -2,8 +2,9 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
+import type { SessionUser } from '../auth.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
-import { canAccessCourse, canManageCourse, scopeFor } from '../services/access.js';
+import { canAccessCourse, canManageCourse, canReadResource, readableResourceFilter, scopeFor } from '../services/access.js';
 import {
   aiHealth,
   askTutor,
@@ -16,13 +17,12 @@ import {
 export const aiRouter = Router();
 aiRouter.use(authenticate);
 
-async function permittedDocuments(userRole: string, courseId: number): Promise<string[]> {
-  const audiences = userRole === 'student' ? ['students', 'all'] : ['students', 'faculty', 'all'];
+/** Indexed documents of one course that the tutor may quote to this user. */
+export async function permittedDocuments(user: SessionUser, courseId: number): Promise<string[]> {
+  const readable = readableResourceFilter(user, 'r');
   const rows = await db.all<{ id: number }>(
-    `SELECT id FROM resources
-      WHERE course_id = ? AND status = 'indexed'
-        AND audience IN (${audiences.map(() => '?').join(',')})`,
-    [courseId, ...audiences],
+    `SELECT r.id FROM resources r WHERE r.course_id = ? AND r.status = 'indexed' AND ${readable.sql}`,
+    [courseId, ...readable.params],
   );
   return rows.map((r) => `resource-${r.id}`);
 }
@@ -52,7 +52,7 @@ aiRouter.post(
       body.course_id,
     ]);
     if (!course) throw new HttpError(404, 'Course not found');
-    const documentIds = await permittedDocuments(req.user!.role, body.course_id);
+    const documentIds = await permittedDocuments(req.user!, body.course_id);
     if (!documentIds.length) {
       res.json({
         answer:
@@ -111,13 +111,11 @@ aiRouter.post(
       course_id: number;
       title: string;
       text_content: string | null;
+      section_id: number | null;
       audience: string;
     }>('SELECT * FROM resources WHERE id = ?', [body.resource_id]);
     if (!row) throw new HttpError(404, 'Resource not found');
-    if (!(await canAccessCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not allowed');
-    if (req.user!.role === 'student' && row.audience === 'faculty') {
-      throw new HttpError(403, 'This resource is for faculty');
-    }
+    if (!(await canReadResource(req.user!, row))) throw new HttpError(403, 'You cannot open this material');
     if (!row.text_content) throw new HttpError(400, 'This resource has no text to summarize');
     const result = await summarize({
       text: row.text_content.slice(0, 12_000),

@@ -1,22 +1,11 @@
+import { GraduationCap, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { confirmAction } from '../../lib/confirm';
+import { Reveal, RevealItem, Segmented } from '../../components/motion';
+import { DeepPanel, IconButton, SearchField } from '../../components/parts';
+import { IconChip } from '../../components/Tile';
+import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, cn, useAsync } from '../../components/ui';
 import { api } from '../../lib/api';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  Field,
-  Input,
-  LoadingBlock,
-  Modal,
-  PageHeader,
-  Select,
-  Table,
-  Td,
-  Th,
-  useAsync,
-} from '../../components/ui';
 
 interface Catalog {
   departments: Array<{ id: number; code: string; name: string }>;
@@ -40,7 +29,7 @@ const TITLES: Record<Kind, string> = {
   course: 'Course',
 };
 
-const EDIT_FIELDS: Record<Kind, Array<{ name: string; label: string; type?: string; list?: Kind; min?: number; max?: number }>> = {
+const FIELDS: Record<Kind, Array<{ name: string; label: string; type?: string; list?: Kind; min?: number; max?: number; optional?: boolean; createOnly?: boolean; start?: string | number }>> = {
   department: [
     { name: 'code', label: 'Code' },
     { name: 'name', label: 'Name' },
@@ -49,7 +38,7 @@ const EDIT_FIELDS: Record<Kind, Array<{ name: string; label: string; type?: stri
     { name: 'code', label: 'Code' },
     { name: 'name', label: 'Name' },
     { name: 'department_id', label: 'Department', list: 'department' },
-    { name: 'duration_years', label: 'Duration (years)', type: 'number', min: 1, max: 6 },
+    { name: 'duration_years', label: 'Duration (years)', type: 'number', min: 1, max: 6, start: 4 },
   ],
   batch: [
     { name: 'name', label: 'Batch name' },
@@ -68,25 +57,34 @@ const EDIT_FIELDS: Record<Kind, Array<{ name: string; label: string; type?: stri
     { name: 'semester_id', label: 'Semester', list: 'semester' },
   ],
   course: [
+    { name: 'code', label: 'Course code', createOnly: true },
+    { name: 'department_id', label: 'Department', list: 'department', createOnly: true },
     { name: 'title', label: 'Title' },
-    { name: 'description', label: 'Description' },
-    { name: 'credits', label: 'Credits', type: 'number', min: 1, max: 10 },
+    { name: 'description', label: 'Description', optional: true },
+    { name: 'credits', label: 'Credits', type: 'number', min: 1, max: 10, start: 3 },
     { name: 'semester_number', label: 'Semester number', type: 'number', min: 1, max: 8 },
   ],
 };
 
+interface FormTarget {
+  kind: Kind;
+  /** The record to change, or the known parents of a new one. */
+  row: Row;
+}
+
 export default function AcademicAdminPage() {
   const { data, loading, error, reload } = useAsync(() => api.get<Catalog>('/catalog'), []);
-  const [modal, setModal] = useState<Kind | null>(null);
-  const [editing, setEditing] = useState<{ kind: Kind; row: Row } | null>(null);
+  const [view, setView] = useState<'structure' | 'courses'>('structure');
+  const [form, setForm] = useState<FormTarget | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
 
-  async function activate(id: number) {
+  async function activate(semester: { id: number; number: number }) {
+    if (!(await confirmAction({ title: `Make semester ${semester.number} current?`, body: 'New classes and enrolments use the current semester.', action: 'Make current' }))) return;
     try {
-      await api.post(`/semesters/${id}/activate`);
+      await api.post(`/semesters/${semester.id}/activate`);
       setProblem(null);
-      setMessage('Active semester updated. New allocations use this semester.');
+      setMessage(`Semester ${semester.number} is now current.`);
       reload();
     } catch (err) {
       setProblem((err as Error).message);
@@ -96,21 +94,21 @@ export default function AcademicAdminPage() {
   async function create(kind: Kind, payload: Record<string, unknown>) {
     await api.post(`/${kind}s`, payload);
     setMessage(`${TITLES[kind]} created.`);
-    setModal(null);
+    setForm(null);
     setProblem(null);
     reload();
   }
 
   async function update(kind: Kind, id: number, payload: Record<string, unknown>) {
     await api.put(`/${kind}s/${id}`, payload);
-    setMessage(`${TITLES[kind]} updated. The change is visible in every dashboard that reads it.`);
-    setEditing(null);
+    setMessage(`${TITLES[kind]} saved.`);
+    setForm(null);
     setProblem(null);
     reload();
   }
 
   async function remove(kind: Kind, id: number, label: string) {
-    if (!window.confirm(`Delete ${TITLES[kind].toLowerCase()} “${label}”? This cannot be undone.`)) return;
+    if (!(await confirmAction({ title: `Delete ${label}?`, body: 'This cannot be undone. A record that classes, marks or people still use is kept.', action: 'Delete', danger: true }))) return;
     try {
       await api.del(`/${kind}s/${id}`);
       setMessage(`${TITLES[kind]} deleted.`);
@@ -125,463 +123,258 @@ export default function AcademicAdminPage() {
   if (error) return <Alert>{error}</Alert>;
   if (!data) return null;
 
-  const actions = (kind: Kind, id: number, label: string, row: Row) => (
-    <Td className="whitespace-nowrap text-xs">
-      <button className="text-brand-600 hover:underline" onClick={() => setEditing({ kind, row })}>
-        Edit
-      </button>
-      <button className="ml-3 text-rose-600 hover:underline" onClick={() => void remove(kind, id, label)}>
-        Delete
-      </button>
-    </Td>
+  const add = (kind: Kind, row: Row = {}) => setForm({ kind, row });
+  const tools = (kind: Kind, row: { id: number }, label: string) => (
+    <span className="flex">
+      <IconButton label={`Edit ${label}`} icon={Pencil} onClick={() => setForm({ kind, row: row as unknown as Row })} />
+      <IconButton label={`Delete ${label}`} icon={Trash2} danger onClick={() => void remove(kind, row.id, label)} />
+    </span>
   );
 
   return (
     <div>
-      <PageHeader
-        title="Academic setup"
-        description="Departments, programmes, batches, semesters, sections and courses form the academic master data."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            {(Object.keys(TITLES) as Kind[]).map((kind) => (
-              <Button key={kind} onClick={() => setModal(kind)}>
-                {TITLES[kind]}
-              </Button>
-            ))}
+      <DeepPanel>
+        <div className="flex flex-wrap items-start justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-semibold tracking-tight">Academic setup</h1>
+            <p className="mt-1 text-[#c9d2f4]">
+              {data.activeSemester ? `Semester ${data.activeSemester.number} of ${data.activeSemester.academic_year} is running.` : 'No semester is running. Choose one below.'}
+            </p>
           </div>
-        }
-      />
+          <Button variant="secondary" onClick={() => add('semester')}>
+            <Plus size={17} aria-hidden />
+            Semester
+          </Button>
+        </div>
+        <ul className="mt-6 flex gap-3 overflow-x-auto pb-3 [scrollbar-color:rgb(255_255_255/0.3)_transparent] [scrollbar-width:thin]" aria-label="Semesters">
+          {[...data.semesters].sort((a, b) => Number(b.is_active) - Number(a.is_active)).map((semester) => (
+            <li key={semester.id} className={cn('flex w-52 shrink-0 flex-col rounded-2xl p-4', semester.is_active ? 'bg-white text-ink' : 'glass')}>
+              <p className="text-lg font-semibold">Semester {semester.number}</p>
+              <p className={cn('text-xs', semester.is_active ? 'text-muted' : 'text-[#b4c0ec]')}>{semester.academic_year}</p>
+              <div className="mt-4 flex items-center justify-between">
+                {semester.is_active ? (
+                  <span className="text-sm font-medium text-green-ink">Running now</span>
+                ) : (
+                  <button type="button" onClick={() => void activate(semester)} className="min-h-10 text-sm font-medium underline-offset-4 hover:underline">
+                    Make current
+                  </button>
+                )}
+                <span className="-mr-2 flex">
+                  <IconButton label={`Edit semester ${semester.number}`} icon={Pencil} onClick={() => setForm({ kind: 'semester', row: semester as unknown as Row })} className={semester.is_active ? undefined : 'text-[#c9d2f4]! hover:bg-white/10!'} />
+                  {semester.is_active ? null : <IconButton label={`Delete semester ${semester.number}`} icon={Trash2} onClick={() => void remove('semester', semester.id, `semester ${semester.number}`)} className="text-[#c9d2f4]! hover:bg-white/10!" />}
+                </span>
+              </div>
+            </li>
+          ))}
+        </ul>
+      </DeepPanel>
 
-      {problem ? <Alert>{problem}</Alert> : null}
-      {message ? <Alert tone="blue">{message}</Alert> : null}
-
-      <div className="mt-4 grid gap-6 xl:grid-cols-2">
-        <Card>
-          <CardHeader
-            title="Departments"
-            subtitle={`${data.departments.length} configured`}
-            action={<Button size="sm" variant="secondary" onClick={() => setModal('department')}>Add</Button>}
-          />
-          <Table>
-            <thead>
-              <tr>
-                <Th>Code</Th>
-                <Th>Name</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {data.departments.map((dept) => (
-                <tr key={dept.id}>
-                  <Td className="font-medium text-slate-800">{dept.code}</Td>
-                  <Td>{dept.name}</Td>
-                  {actions('department', dept.id, dept.name, dept)}
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-
-        <Card>
-          <CardHeader
-            title="Semesters"
-            subtitle={data.activeSemester ? `Active: semester ${data.activeSemester.number} (${data.activeSemester.academic_year})` : 'No active semester'}
-            action={<Button size="sm" variant="secondary" onClick={() => setModal('semester')}>Add</Button>}
-          />
-          <Table>
-            <thead>
-              <tr>
-                <Th>Semester</Th>
-                <Th>Academic year</Th>
-                <Th>Status</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {data.semesters.map((semester) => (
-                <tr key={semester.id}>
-                  <Td>Sem {semester.number}</Td>
-                  <Td>{semester.academic_year}</Td>
-                  <Td>{semester.is_active ? <Badge tone="green">Active</Badge> : <Badge>Inactive</Badge>}</Td>
-                  <Td className="whitespace-nowrap text-xs">
-                    {!semester.is_active ? (
-                      <button className="text-brand-600 hover:underline" onClick={() => void activate(semester.id)}>
-                        Activate
-                      </button>
-                    ) : null}
-                    <button
-                      className="ml-3 text-brand-600 hover:underline"
-                      onClick={() => setEditing({ kind: 'semester', row: semester })}
-                    >
-                      Edit
-                    </button>
-                    <button
-                      className="ml-3 text-rose-600 hover:underline"
-                      onClick={() => void remove('semester', semester.id, `Sem ${semester.number}`)}
-                    >
-                      Delete
-                    </button>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-
-        <Card>
-          <CardHeader title="Programmes" action={<Button size="sm" variant="secondary" onClick={() => setModal('programme')}>Add</Button>} />
-          <Table>
-            <thead>
-              <tr>
-                <Th>Code</Th>
-                <Th>Name</Th>
-                <Th>Years</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {data.programmes.map((programme) => (
-                <tr key={programme.id}>
-                  <Td className="font-medium text-slate-800">{programme.code}</Td>
-                  <Td className="text-xs">{programme.name}</Td>
-                  <Td>{programme.duration_years}</Td>
-                  {actions('programme', programme.id, programme.code, programme)}
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-
-        <Card>
-          <CardHeader title="Batches" action={<Button size="sm" variant="secondary" onClick={() => setModal('batch')}>Add</Button>} />
-          <Table>
-            <thead>
-              <tr>
-                <Th>Batch</Th>
-                <Th>Years</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {data.batches.map((batch) => (
-                <tr key={batch.id}>
-                  <Td className="font-medium text-slate-800">{batch.name}</Td>
-                  <Td className="text-xs">
-                    {batch.start_year}–{batch.end_year}
-                  </Td>
-                  {actions('batch', batch.id, batch.name, batch)}
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-
-        <Card>
-          <CardHeader title="Sections" action={<Button size="sm" variant="secondary" onClick={() => setModal('section')}>Add</Button>} />
-          <Table>
-            <thead>
-              <tr>
-                <Th>Section</Th>
-                <Th>Programme</Th>
-                <Th>Batch</Th>
-                <Th>Semester</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {data.sections.map((section) => (
-                <tr key={section.id}>
-                  <Td className="font-medium text-slate-800">{section.name}</Td>
-                  <Td className="text-xs">{section.programme_code}</Td>
-                  <Td className="text-xs">{section.batch_name}</Td>
-                  <Td className="text-xs">Sem {section.semester_number}</Td>
-                  {actions('section', section.id, section.name, section)}
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
-
-        <Card>
-          <CardHeader title="Courses" action={<Button size="sm" variant="secondary" onClick={() => setModal('course')}>Add</Button>} />
-          <Table>
-            <thead>
-              <tr>
-                <Th>Code</Th>
-                <Th>Title</Th>
-                <Th>Dept</Th>
-                <Th>Sem</Th>
-                <Th>Credits</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {data.courses.map((course) => (
-                <tr key={course.id}>
-                  <Td className="font-medium text-slate-800">{course.code}</Td>
-                  <Td className="text-xs">{course.title}</Td>
-                  <Td className="text-xs">{course.department_code}</Td>
-                  <Td>{course.semester_number}</Td>
-                  <Td>{course.credits}</Td>
-                  {actions('course', course.id, course.code, course)}
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        </Card>
+      <div className="mt-4 space-y-2">
+        {problem ? <Alert>{problem}</Alert> : null}
+        {message ? <Alert tone="green">{message}</Alert> : null}
+      </div>
+      <div className="my-5 flex flex-wrap items-center justify-between gap-3">
+        <Segmented
+          id="academic-view"
+          label="Show"
+          value={view}
+          onChange={setView}
+          options={[
+            { id: 'structure', label: 'Departments and classes' },
+            { id: 'courses', label: 'Courses', count: data.courses.length },
+          ]}
+        />
+        <Button onClick={() => add(view === 'structure' ? 'department' : 'course')}>
+          <Plus size={17} aria-hidden />
+          {view === 'structure' ? 'Department' : 'Course'}
+        </Button>
       </div>
 
-      {modal ? (
-        <CreateModal
-          kind={modal}
-          catalog={data}
-          onClose={() => setModal(null)}
-          onCreate={(payload) => void create(modal, payload)}
-        />
-      ) : null}
+      {view === 'structure' ? (
+        <Reveal key="structure" className="grid items-start gap-5 xl:grid-cols-2">
+          {data.departments.map((dept) => (
+            <RevealItem key={dept.id} className="sheet p-5">
+              <div className="flex items-center gap-3">
+                <IconChip icon={GraduationCap} tone="blue" />
+                <div className="min-w-0 flex-1">
+                  <h2 className="truncate font-semibold leading-tight">{dept.name}</h2>
+                  <p className="text-xs text-muted">{dept.code}</p>
+                </div>
+                {tools('department', dept, dept.name)}
+              </div>
+              {data.programmes
+                .filter((programme) => programme.department_id === dept.id)
+                .map((programme) => (
+                  <div key={programme.id} className="mt-4 rounded-2xl bg-slate-50 p-4">
+                    <div className="flex items-center gap-2">
+                      <p className="min-w-0 flex-1 text-sm font-medium leading-snug">
+                        {programme.name}
+                        <span className="block text-xs font-normal text-muted">
+                          {programme.code}, {programme.duration_years} years
+                        </span>
+                      </p>
+                      {tools('programme', programme, programme.code)}
+                    </div>
+                    {data.batches
+                      .filter((batch) => batch.programme_id === programme.id)
+                      .map((batch) => (
+                        <div key={batch.id} className="mt-3 border-t border-ink/8 pt-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <p className="text-sm">
+                              Batch {batch.name}
+                            </p>
+                            {tools('batch', batch, `batch ${batch.name}`)}
+                          </div>
+                          <ul className="flex flex-wrap gap-2">
+                            {data.sections
+                              .filter((section) => section.batch_id === batch.id)
+                              .map((section) => (
+                                <li key={section.id} className="flex items-center rounded-xl bg-sheet pl-3 shadow-lift">
+                                  <span className="text-sm">
+                                    <span className="font-semibold">{section.name}</span>
+                                    <span className="ml-1.5 text-xs text-muted">sem {section.semester_number}</span>
+                                  </span>
+                                  {tools('section', section, `section ${section.name}`)}
+                                </li>
+                              ))}
+                            <li>
+                              <AddButton label="Section" onClick={() => add('section', { programme_id: programme.id, batch_id: batch.id, semester_id: data.activeSemester?.id })} />
+                            </li>
+                          </ul>
+                        </div>
+                      ))}
+                    <div className="mt-3">
+                      <AddButton label="Batch" onClick={() => add('batch', { programme_id: programme.id })} />
+                    </div>
+                  </div>
+                ))}
+              <div className="mt-4">
+                <AddButton label="Programme" onClick={() => add('programme', { department_id: dept.id })} />
+              </div>
+            </RevealItem>
+          ))}
+        </Reveal>
+      ) : (
+        <CourseList courses={data.courses} tools={(course) => tools('course', course, course.code)} />
+      )}
 
-      {editing ? (
-        <EditModal
-          kind={editing.kind}
-          row={editing.row}
+      {form ? (
+        <RecordModal
+          key={`${form.kind}-${String(form.row.id ?? 'new')}`}
+          target={form}
           catalog={data}
-          onClose={() => setEditing(null)}
-          onSave={(payload) => update(editing.kind, Number(editing.row.id), payload)}
+          onClose={() => setForm(null)}
+          onSave={(payload) => (form.row.id ? update(form.kind, Number(form.row.id), payload) : create(form.kind, payload))}
         />
       ) : null}
     </div>
   );
 }
 
-function EditModal({
-  kind,
-  row,
-  catalog,
-  onClose,
-  onSave,
-}: {
-  kind: Kind;
-  row: Row;
-  catalog: Catalog;
-  onClose: () => void;
-  onSave: (payload: Record<string, unknown>) => Promise<void>;
-}) {
+function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="flex min-h-10 items-center gap-1.5 rounded-xl border border-dashed border-edge/70 px-3 text-sm text-muted transition hover:border-action hover:text-action">
+      <Plus size={15} aria-hidden />
+      {label}
+    </button>
+  );
+}
+
+function CourseList({ courses, tools }: { courses: Catalog['courses']; tools: (course: Catalog['courses'][number]) => JSX.Element }) {
+  const [query, setQuery] = useState('');
+  const shown = courses.filter((course) => `${course.code} ${course.title} ${course.department_code}`.toLowerCase().includes(query.toLowerCase()));
+  const semesters = [...new Set(shown.map((course) => course.semester_number))].sort((a, b) => b - a);
+  return (
+    <div>
+      <SearchField aria-label="Search courses" placeholder="Code, title or department" value={query} onChange={(event) => setQuery(event.target.value)} className="sm:w-80" />
+      {shown.length === 0 ? <div className="sheet mt-5"><EmptyState title="No course matches" /></div> : null}
+      {semesters.map((semester) => (
+        <section key={semester} className="mt-6">
+          <h2 className="mb-3 text-lg font-semibold">Semester {semester}</h2>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {shown
+              .filter((course) => course.semester_number === semester)
+              .map((course) => (
+                <div key={course.id} className="sheet flex items-center gap-3 py-3 pl-5 pr-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium leading-snug">{course.title}</p>
+                    <p className="text-xs text-muted">
+                      {course.code}, {course.department_code}, {course.credits} credits
+                    </p>
+                  </div>
+                  {tools(course)}
+                </div>
+              ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+function RecordModal({ target, catalog, onClose, onSave }: { target: FormTarget; catalog: Catalog; onClose: () => void; onSave: (payload: Row) => Promise<void> }) {
+  const { kind, row } = target;
+  const editing = Boolean(row.id);
+  const fields = FIELDS[kind].filter((field) => !editing || !field.createOnly);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const optionsFor = (list?: Kind): Array<{ id: number; label: string }> => {
-    if (list === 'department') return catalog.departments.map((d) => ({ id: d.id, label: d.code }));
-    if (list === 'programme') return catalog.programmes.map((p) => ({ id: p.id, label: p.code }));
-    if (list === 'batch') return catalog.batches.map((b) => ({ id: b.id, label: b.name }));
-    if (list === 'semester') return catalog.semesters.map((s) => ({ id: s.id, label: `Sem ${s.number} (${s.academic_year})` }));
-    return [];
+  const options: Partial<Record<Kind, Array<{ id: number; label: string }>>> = {
+    department: catalog.departments.map((d) => ({ id: d.id, label: d.name })),
+    programme: catalog.programmes.map((p) => ({ id: p.id, label: p.name })),
+    batch: catalog.batches.map((b) => ({ id: b.id, label: b.name })),
+    semester: catalog.semesters.map((s) => ({ id: s.id, label: `Semester ${s.number}, ${s.academic_year}` })),
   };
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
-    const payload: Record<string, unknown> = {};
-    EDIT_FIELDS[kind].forEach((field) => {
-      const raw = form.get(field.name);
-      const numeric = field.type === 'number' || field.list !== undefined;
-      payload[field.name] = numeric ? Number(raw) : String(raw ?? '');
-    });
+    const payload = Object.fromEntries(
+      fields.map((field) => {
+        const raw = String(form.get(field.name) ?? '');
+        return [field.name, field.type === 'number' || field.list ? Number(raw) : raw];
+      }),
+    );
     setBusy(true);
     setError(null);
     try {
       await onSave(payload);
     } catch (err) {
       setError((err as Error).message);
-    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal open onClose={onClose} title={`Edit ${TITLES[kind].toLowerCase()}`}>
-      <form onSubmit={submit} className="space-y-3">
+    <Modal open onClose={onClose} title={editing ? `Edit ${TITLES[kind].toLowerCase()}` : `New ${TITLES[kind].toLowerCase()}`}>
+      <form onSubmit={submit} className="space-y-4">
         {error ? <Alert>{error}</Alert> : null}
-        {EDIT_FIELDS[kind].map((field) => (
-          <Field key={field.name} label={field.label}>
-            {field.list ? (
-              <Select name={field.name} defaultValue={String(row[field.name] ?? '')} required>
-                <option value="">Select</option>
-                {optionsFor(field.list).map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
-            ) : (
-              <Input
-                name={field.name}
-                type={field.type ?? 'text'}
-                min={field.min}
-                max={field.max}
-                defaultValue={String(row[field.name] ?? '')}
-                required
-              />
-            )}
-          </Field>
-        ))}
-        <p className="text-xs text-slate-500">
-          Records that are used by enrolments, marks, examinations or the timetable cannot be deleted. Keep them instead.
-        </p>
+        {fields.map((field) => {
+          const value = String(row[field.name] ?? field.start ?? '');
+          return (
+            <Field key={field.name} label={field.optional ? `${field.label} (optional)` : field.label}>
+              {field.list ? (
+                <Select name={field.name} defaultValue={value} required>
+                  <option value="">Choose</option>
+                  {options[field.list]!.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.label}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <Input name={field.name} type={field.type ?? 'text'} min={field.min} max={field.max} defaultValue={value} required={!field.optional} />
+              )}
+            </Field>
+          );
+        })}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" loading={busy}>
-            Save changes
+            {editing ? 'Save changes' : `Add ${TITLES[kind].toLowerCase()}`}
           </Button>
-        </div>
-      </form>
-    </Modal>
-  );
-}
-
-function CreateModal({
-  kind,
-  catalog,
-  onClose,
-  onCreate,
-}: {
-  kind: Kind;
-  catalog: Catalog;
-  onClose: () => void;
-  onCreate: (payload: Record<string, unknown>) => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const payload: Record<string, unknown> = {};
-    form.forEach((value, key) => {
-      payload[key] = key.endsWith('_id') || ['number', 'credits', 'duration_years', 'start_year', 'end_year', 'semester_number'].includes(key)
-        ? Number(value)
-        : value;
-    });
-    setBusy(true);
-    setError(null);
-    try {
-      await onCreate(payload);
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal open onClose={onClose} title={`Add ${kind}`}>
-      <form onSubmit={submit} className="space-y-3">
-        {error ? <Alert>{error}</Alert> : null}
-
-        {kind === 'department' ? (
-          <>
-            <Field label="Code"><Input name="code" required maxLength={10} placeholder="CSE" /></Field>
-            <Field label="Name"><Input name="name" required placeholder="Computer Science & Engineering" /></Field>
-          </>
-        ) : null}
-
-        {kind === 'programme' ? (
-          <>
-            <Field label="Code"><Input name="code" required placeholder="BTCS" /></Field>
-            <Field label="Name"><Input name="name" required /></Field>
-            <Field label="Department">
-              <Select name="department_id" required defaultValue="">
-                <option value="">Select</option>
-                {catalog.departments.map((dept) => (
-                  <option key={dept.id} value={dept.id}>{dept.code}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Duration (years)"><Input name="duration_years" type="number" min={1} max={6} defaultValue={4} /></Field>
-          </>
-        ) : null}
-
-        {kind === 'batch' ? (
-          <>
-            <Field label="Batch name"><Input name="name" required placeholder="2025-2029" /></Field>
-            <Field label="Programme">
-              <Select name="programme_id" required defaultValue="">
-                <option value="">Select</option>
-                {catalog.programmes.map((programme) => (
-                  <option key={programme.id} value={programme.id}>{programme.code}</option>
-                ))}
-              </Select>
-            </Field>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Start year"><Input name="start_year" type="number" min={2000} max={2100} required /></Field>
-              <Field label="End year"><Input name="end_year" type="number" min={2000} max={2100} required /></Field>
-            </div>
-          </>
-        ) : null}
-
-        {kind === 'semester' ? (
-          <>
-            <Field label="Semester number"><Input name="number" type="number" min={1} max={12} required /></Field>
-            <Field label="Academic year"><Input name="academic_year" required placeholder="2026-27" /></Field>
-          </>
-        ) : null}
-
-        {kind === 'section' ? (
-          <>
-            <Field label="Section name"><Input name="name" required placeholder="C" /></Field>
-            <Field label="Programme">
-              <Select name="programme_id" required defaultValue="">
-                <option value="">Select</option>
-                {catalog.programmes.map((programme) => (
-                  <option key={programme.id} value={programme.id}>{programme.code}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Batch">
-              <Select name="batch_id" required defaultValue="">
-                <option value="">Select</option>
-                {catalog.batches.map((batch) => (
-                  <option key={batch.id} value={batch.id}>{batch.name}</option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Semester">
-              <Select name="semester_id" required defaultValue="">
-                <option value="">Select</option>
-                {catalog.semesters.map((semester) => (
-                  <option key={semester.id} value={semester.id}>Sem {semester.number} ({semester.academic_year})</option>
-                ))}
-              </Select>
-            </Field>
-          </>
-        ) : null}
-
-        {kind === 'course' ? (
-          <>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Course code"><Input name="code" required placeholder="CS705" /></Field>
-              <Field label="Credits"><Input name="credits" type="number" min={1} max={10} defaultValue={3} /></Field>
-            </div>
-            <Field label="Title"><Input name="title" required /></Field>
-            <Field label="Description"><Input name="description" /></Field>
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Department">
-                <Select name="department_id" required defaultValue="">
-                  <option value="">Select</option>
-                  {catalog.departments.map((dept) => (
-                    <option key={dept.id} value={dept.id}>{dept.code}</option>
-                  ))}
-                </Select>
-              </Field>
-              <Field label="Semester number"><Input name="semester_number" type="number" min={1} max={8} defaultValue={7} /></Field>
-            </div>
-          </>
-        ) : null}
-
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={busy}>Create</Button>
         </div>
       </form>
     </Modal>

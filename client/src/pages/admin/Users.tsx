@@ -1,23 +1,11 @@
+import { UserPlus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { Avatar } from '../../components/Avatar';
+import { confirmAction } from '../../lib/confirm';
+import { Segmented } from '../../components/motion';
+import { SearchField } from '../../components/parts';
+import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, cn, useAsync } from '../../components/ui';
 import { api } from '../../lib/api';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  Field,
-  Input,
-  LoadingBlock,
-  Modal,
-  PageHeader,
-  Select,
-  Table,
-  Td,
-  Th,
-  useAsync,
-} from '../../components/ui';
 
 interface UserRow {
   id: number;
@@ -26,6 +14,7 @@ interface UserRow {
   institutional_id: string;
   role: string;
   status: string;
+  phone: string | null;
   department_id: number | null;
   department_name: string | null;
 }
@@ -36,6 +25,15 @@ interface Catalog {
   batches: Array<{ id: number; name: string }>;
   semesters: Array<{ id: number; number: number }>;
   sections: Array<{ id: number; name: string }>;
+}
+
+const ROLE_NAME: Record<string, string> = { admin: 'Admin', hod: 'HOD', teacher: 'Teacher', student: 'Student' };
+
+/** A random first password, easy to read out: no 0/O or 1/l. */
+function newPassword(): string {
+  const letters = 'abcdefghjkmnpqrstuvwxyz23456789';
+  const picks = crypto.getRandomValues(new Uint32Array(12));
+  return [...picks].map((n) => letters[n % letters.length]).join('').replace(/(.{4})(?=.)/g, '$1-');
 }
 
 const ROLE_TONE: Record<string, 'green' | 'blue' | 'purple' | 'slate'> = {
@@ -50,107 +48,113 @@ export default function UsersAdminPage() {
   const [query, setQuery] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [editUser, setEditUser] = useState<UserRow | null>(null);
-  const [message, setMessage] = useState<string | null>(null);
+  const [message, setMessage] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const { data, loading, error, reload } = useAsync(
     () => api.get<{ users: UserRow[] }>(`/users?${role ? `role=${role}&` : ''}${query ? `q=${encodeURIComponent(query)}` : ''}`),
     [role, query],
   );
 
   async function toggleStatus(user: UserRow) {
+    const turnOff = user.status === 'active';
+    if (turnOff && !(await confirmAction({ title: `Turn off access for ${user.full_name}?`, body: 'They are signed out and cannot sign in again until you turn it back on. Their records stay.', action: 'Turn off', danger: true }))) return;
     try {
       await api.patch(`/users/${user.id}`, { status: user.status === 'active' ? 'inactive' : 'active' });
-      setMessage(`${user.full_name} is now ${user.status === 'active' ? 'inactive' : 'active'}.`);
+      setMessage({ tone: 'green', text: turnOff ? `${user.full_name} can no longer sign in.` : `${user.full_name} can sign in again.` });
       reload();
     } catch (err) {
-      setMessage((err as Error).message);
+      setMessage({ tone: 'red', text: (err as Error).message });
     }
   }
 
   return (
     <div>
-      <PageHeader
-        title="Users and roles"
-        description="Create accounts, change roles and deactivate access. Every change is audited."
-        actions={<Button onClick={() => setCreateOpen(true)}>Add user</Button>}
-      />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold">Users and roles</h1>
+          <p className="mt-0.5 text-muted">Accounts, roles and access. Every change is logged.</p>
+        </div>
+        <Button onClick={() => setCreateOpen(true)}>
+          <UserPlus size={18} aria-hidden />
+          Add person
+        </Button>
+      </div>
 
-      {message ? <Alert tone="blue">{message}</Alert> : null}
-
-      <Card>
-        <CardHeader
-          title={`${data?.users.length ?? 0} accounts`}
-          action={
-            <div className="flex flex-wrap gap-2">
-              <Input
-                placeholder="Search name, email, roll"
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                className="w-52"
-                aria-label="Search users"
-              />
-              <Select value={role} onChange={(e) => setRole(e.target.value)} aria-label="Filter by role">
-                <option value="">All roles</option>
-                <option value="student">Student</option>
-                <option value="teacher">Teacher</option>
-                <option value="hod">HOD</option>
-                <option value="admin">Administrator</option>
-              </Select>
-            </div>
-          }
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-3">
+        <Segmented
+          id="role-filter"
+          label="Role"
+          value={role}
+          onChange={setRole}
+          options={[
+            { id: '', label: 'Everyone' },
+            { id: 'student', label: 'Students' },
+            { id: 'teacher', label: 'Teachers' },
+            { id: 'hod', label: 'HODs' },
+            { id: 'admin', label: 'Administrators' },
+          ]}
         />
-        {loading ? <LoadingBlock /> : null}
+        <SearchField aria-label="Search people" placeholder="Name, email or roll number" value={query} onChange={(event) => setQuery(event.target.value)} className="w-full sm:w-72" />
+      </div>
+      <div className="mt-4 space-y-2">
+        {message ? <Alert tone={message.tone}>{message.text}</Alert> : null}
         {error ? <Alert>{error}</Alert> : null}
-        {data && data.users.length === 0 ? <EmptyState title="No users match" /> : null}
-        {data && data.users.length > 0 ? (
-          <Table>
-            <thead>
-              <tr>
-                <Th>User</Th>
-                <Th>Role</Th>
-                <Th>Department</Th>
-                <Th>Status</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {data.users.map((user) => (
-                <tr key={user.id}>
-                  <Td>
-                    <p className="font-medium text-slate-800">{user.full_name}</p>
-                    <p className="text-xs text-slate-500">
-                      {user.email} · {user.institutional_id}
-                    </p>
-                  </Td>
-                  <Td>
-                    <Badge tone={ROLE_TONE[user.role] ?? 'slate'}>{user.role}</Badge>
-                  </Td>
-                  <Td className="text-xs">{user.department_name ?? '—'}</Td>
-                  <Td>
-                    <Badge tone={user.status === 'active' ? 'green' : 'red'}>{user.status}</Badge>
-                  </Td>
-                  <Td>
-                    <div className="flex gap-1">
-                      <Button size="sm" variant="secondary" onClick={() => setEditUser(user)}>
-                        Edit
-                      </Button>
-                      <Button size="sm" variant="ghost" className="text-rose-600" onClick={() => void toggleStatus(user)}>
-                        {user.status === 'active' ? 'Deactivate' : 'Activate'}
-                      </Button>
-                    </div>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : null}
-      </Card>
+      </div>
+      {loading && !data ? <LoadingBlock /> : null}
+      {data ? (
+        <p className="mb-2 mt-4 px-1 text-sm text-muted" aria-live="polite">
+          {data.users.length} {data.users.length === 1 ? 'person' : 'people'}
+        </p>
+      ) : null}
+      {data?.users.length === 0 ? (
+        <div className="sheet">
+          <EmptyState title="Nobody matches" description="Check the spelling or choose another role." />
+        </div>
+      ) : null}
+
+      <ul className={cn('grid gap-3 transition-opacity md:grid-cols-2 xl:grid-cols-3', loading && 'opacity-60')}>
+        {(data?.users ?? []).map((user) => {
+          const off = user.status !== 'active';
+          return (
+            <li key={user.id} className="sheet flex flex-col p-4">
+              <div className="flex items-start gap-3">
+                <Avatar name={user.full_name} className={cn('h-11 w-11', off && 'grayscale')} />
+                <div className="min-w-0 flex-1">
+                  <p className="truncate font-medium leading-tight">{user.full_name}</p>
+                  <p className="truncate text-xs text-muted" title={user.email}>
+                    {user.email}
+                  </p>
+                </div>
+                <Badge tone={ROLE_TONE[user.role] ?? 'slate'}>{ROLE_NAME[user.role] ?? user.role}</Badge>
+              </div>
+              <p className="mt-3 truncate text-xs text-muted">
+                {user.institutional_id}
+                {user.department_name ? `, ${user.department_name}` : ''}
+              </p>
+              <div className="mt-auto flex items-center justify-between gap-2 pt-3">
+                <span className={cn('flex items-center gap-2 text-xs font-medium', off ? 'text-danger' : 'text-green-ink')}>
+                  <span className={cn('h-2 w-2 rounded-full', off ? 'bg-danger' : 'bg-green-solid')} aria-hidden />
+                  {off ? 'Access off' : 'Active'}
+                </span>
+                <span className="flex gap-1">
+                  <Button size="sm" variant="ghost" onClick={() => void toggleStatus(user)}>
+                    {off ? 'Turn on' : 'Turn off'}
+                  </Button>
+                  <Button size="sm" variant="secondary" onClick={() => setEditUser(user)}>
+                    Edit
+                  </Button>
+                </span>
+              </div>
+            </li>
+          );
+        })}
+      </ul>
 
       {createOpen ? (
         <CreateUserModal
           onClose={() => setCreateOpen(false)}
           onCreated={() => {
             setCreateOpen(false);
-            setMessage('User created.');
+            setMessage({ tone: 'green', text: 'Account created. Give them the password you set.' });
             reload();
           }}
         />
@@ -162,7 +166,7 @@ export default function UsersAdminPage() {
           onClose={() => setEditUser(null)}
           onSaved={() => {
             setEditUser(null);
-            setMessage('User updated.');
+            setMessage({ tone: 'green', text: 'Changes saved.' });
             reload();
           }}
         />
@@ -174,6 +178,7 @@ export default function UsersAdminPage() {
 function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
   const catalog = useAsync(() => api.get<Catalog>('/catalog'), []);
   const [role, setRole] = useState('student');
+  const [password] = useState(newPassword);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -204,7 +209,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
   }
 
   return (
-    <Modal open onClose={onClose} title="Add user" width="max-w-xl">
+    <Modal open onClose={onClose} title="Add a person" width="max-w-xl">
       <form onSubmit={submit} className="space-y-3">
         {error ? <Alert>{error}</Alert> : null}
         <div className="grid gap-3 sm:grid-cols-2">
@@ -219,8 +224,8 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
           <Input name="email" type="email" required />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Initial password">
-            <Input name="password" type="text" minLength={8} defaultValue="Passw0rd!" required />
+          <Field label="First password" hint="Copy it now. It is not shown again.">
+            <Input name="password" type="text" minLength={8} defaultValue={password} required autoComplete="off" />
           </Field>
           <Field label="Role">
             <Select value={role} onChange={(e) => setRole(e.target.value)}>
@@ -290,7 +295,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
             Cancel
           </Button>
           <Button type="submit" loading={busy}>
-            Create user
+            Create account
           </Button>
         </div>
       </form>
@@ -300,6 +305,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
 
 function EditUserModal({ user, onClose, onSaved }: { user: UserRow; onClose: () => void; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [fresh, setFresh] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -323,12 +329,13 @@ function EditUserModal({ user, onClose, onSaved }: { user: UserRow; onClose: () 
   }
 
   async function resetPassword() {
-    if (!window.confirm(`Reset the password for ${user.full_name} to Passw0rd! ?`)) return;
+    const password = newPassword();
+    if (!(await confirmAction({ title: `Reset the password for ${user.full_name}?`, body: 'They are signed out everywhere and need the new password you will see next.', action: 'Reset password', danger: true }))) return;
     setBusy(true);
     try {
-      await api.post(`/users/${user.id}/reset-password`, { password: 'Passw0rd!' });
+      await api.post(`/users/${user.id}/reset-password`, { password });
       setError(null);
-      window.alert('Password reset to Passw0rd!');
+      setFresh(password);
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -337,9 +344,15 @@ function EditUserModal({ user, onClose, onSaved }: { user: UserRow; onClose: () 
   }
 
   return (
-    <Modal open onClose={onClose} title={`Edit — ${user.full_name}`}>
-      <form onSubmit={submit} className="space-y-3">
+    <Modal open onClose={onClose} title={user.full_name}>
+      <form onSubmit={submit} className="space-y-4">
         {error ? <Alert>{error}</Alert> : null}
+        {fresh ? (
+          <div className="rounded-xl bg-green-soft p-4 text-green-ink" role="status">
+            <p className="text-sm">New password. Copy it now, it is not shown again.</p>
+            <p className="mt-1 select-all text-2xl font-semibold tracking-wide">{fresh}</p>
+          </div>
+        ) : null}
         <Field label="Full name">
           <Input name="full_name" defaultValue={user.full_name} required />
         </Field>
@@ -360,7 +373,7 @@ function EditUserModal({ user, onClose, onSaved }: { user: UserRow; onClose: () 
           </Field>
         </div>
         <Field label="Phone">
-          <Input name="phone" placeholder="Optional" />
+          <Input name="phone" type="tel" defaultValue={user.phone ?? ''} />
         </Field>
         <div className="flex flex-wrap justify-between gap-2 pt-2">
           <Button type="button" variant="ghost" className="text-rose-600" onClick={() => void resetPassword()} loading={busy}>

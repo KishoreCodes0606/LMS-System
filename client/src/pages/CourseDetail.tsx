@@ -1,26 +1,19 @@
+import { BookOpenText, Download, Eye, FileText, PencilRuler, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { Avatar } from '../components/Avatar';
+import { AreaTrend, Gauge, Meter } from '../components/charts';
+import { ClassHistory } from '../components/ClassHistory';
+import { confirmAction } from '../lib/confirm';
+import { Reveal, RevealItem, Segmented } from '../components/motion';
+import { BackLink, DraftQuestions, DropZone, IconButton, SearchField, type DraftQuestion } from '../components/parts';
+import { RegisterStrip } from '../components/RegisterStrip';
+import { IconChip } from '../components/Tile';
+import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
+import { attendancePlan, attendanceTrend, attended } from '../lib/attendance';
 import { useAuth } from '../lib/auth';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  EmptyState,
-  Field,
-  Input,
-  LoadingBlock,
-  Modal,
-  PageHeader,
-  Select,
-  Table,
-  Tabs,
-  Td,
-  Th,
-  useAsync,
-} from '../components/ui';
-import { formatDate, formatDateTime, percentTone } from '../lib/format';
+import { formatDate, formatDateTime } from '../lib/format';
 
 interface CourseDetail {
   course: {
@@ -72,130 +65,80 @@ interface RosterStudent {
   percent: number | null;
 }
 
-interface Session {
-  id: number;
-  session_date: string;
-  start_time: string;
-  topic: string | null;
-  status: string;
-  section_name: string;
-  marked: number;
-}
-
-type Tab = 'overview' | 'materials' | 'students' | 'attendance' | 'quizzes';
+type Tab = 'materials' | 'attendance' | 'students' | 'drafts';
 
 export default function CourseDetailPage() {
   const { id } = useParams();
   const courseId = Number(id);
   const { user } = useAuth();
-  const [tab, setTab] = useState<Tab>('overview');
+  const [tab, setTab] = useState<Tab>('materials');
   const detail = useAsync(() => api.get<CourseDetail>(`/courses/${courseId}`), [courseId]);
-  const canManage = detail.data?.canManage ?? false;
-  const isStaff = user?.role === 'teacher' || user?.role === 'hod' || user?.role === 'admin';
+  const isStaff = user?.role !== 'student';
 
-  if (detail.loading) return <LoadingBlock />;
-  if (detail.error) return <Card className="p-5 text-sm text-rose-600">{detail.error}</Card>;
+  if (detail.loading) return <LoadingBlock label="Opening the course" />;
+  if (detail.error) return <Alert>{detail.error}</Alert>;
   if (!detail.data) return null;
-  const { course, teachers } = detail.data;
-
-  const tabs: Array<{ id: Tab; label: string }> = [
-    { id: 'overview', label: 'Overview' },
-    { id: 'materials', label: 'Study materials' },
-    ...(isStaff ? [{ id: 'students' as Tab, label: 'Students' }] : []),
-    { id: 'attendance', label: 'Attendance' },
-    ...(isStaff ? [{ id: 'quizzes' as Tab, label: 'AI quiz drafts' }] : []),
-  ];
+  const { course, teachers, canManage } = detail.data;
+  // One person may teach several sections.
+  const team = [...new Map(teachers.map((row) => [row.id, { ...row, sections: teachers.filter((t) => t.id === row.id).map((t) => t.section_name) }])).values()];
 
   return (
     <div>
-      <PageHeader
-        back={
-          <Link to="/courses" className="mb-3 inline-block text-xs font-medium text-brand-600 hover:underline">
-            ← All courses
-          </Link>
-        }
-        title={
-          <span className="flex flex-wrap items-center gap-3">
-            {course.code}
-            <span className="text-lg font-normal text-slate-500">{course.title}</span>
-          </span>
-        }
-        description={`${course.department_name} · Semester ${course.semester_number} · ${course.credits} credits`}
-        actions={
-          canManage ? (
-            <Button variant="secondary" onClick={() => setTab('materials')}>
-              Upload material
-            </Button>
-          ) : null
-        }
-      />
+      <BackLink to="/courses">All courses</BackLink>
+      <div className="deep aurora rounded-3xl p-6 shadow-float sm:p-8">
+        <span aria-hidden className="absolute -bottom-12 right-2 -z-1 select-none text-[13rem] font-bold leading-none tracking-tighter text-white/7">
+          {course.code.replace(/\D/g, '')}
+        </span>
+        <p className="text-sm text-[#c9d2f4]">
+          {course.code}, semester {course.semester_number}, {course.credits} credits
+        </p>
+        <h1 className="mt-2 max-w-3xl text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl">{course.title}</h1>
+        {course.description ? <p className="mt-3 max-w-2xl text-[#c9d2f4]">{course.description}</p> : null}
+        <ul className="mt-7 flex flex-wrap gap-3">
+          {team.map((teacher) => (
+            <li key={teacher.id} className="glass flex items-center gap-3 py-2 pl-2 pr-4">
+              <Avatar name={teacher.full_name} className="h-9 w-9" />
+              <span className="text-sm leading-tight">
+                <span className="block font-medium">{teacher.full_name}</span>
+                <a href={`mailto:${teacher.email}`} className="text-xs text-[#b4c0ec] underline-offset-2 hover:text-white hover:underline">
+                  {isStaff ? `Section ${teacher.sections.join(' and ')}` : teacher.email}
+                </a>
+              </span>
+            </li>
+          ))}
+          {team.length === 0 ? <li className="text-sm text-[#c9d2f4]">No teacher is assigned yet.</li> : null}
+        </ul>
+      </div>
 
-      <Card className="overflow-hidden">
-        <Tabs tabs={tabs} active={tab} onChange={setTab} />
-        <div className="p-5">
-          {tab === 'overview' ? (
-            <div className="grid gap-6 lg:grid-cols-[1.4fr_1fr]">
-              <div>
-                <h3 className="text-sm font-semibold text-slate-800">About this course</h3>
-                <p className="mt-2 text-sm leading-relaxed text-slate-600">
-                  {course.description || 'No description was added for this course.'}
-                </p>
-                <div className="mt-6 grid gap-3 sm:grid-cols-3">
-                  <Link
-                    to="/timetable"
-                    className="rounded-lg border border-slate-200 px-4 py-3 text-sm hover:border-brand-300 hover:bg-brand-50/40"
-                  >
-                    <p className="font-medium text-slate-800">Weekly timetable</p>
-                    <p className="text-xs text-slate-500">Class slots and rooms</p>
-                  </Link>
-                  <Link
-                    to="/assignments"
-                    className="rounded-lg border border-slate-200 px-4 py-3 text-sm hover:border-brand-300 hover:bg-brand-50/40"
-                  >
-                    <p className="font-medium text-slate-800">Assignments</p>
-                    <p className="text-xs text-slate-500">Tasks and submissions</p>
-                  </Link>
-                  <Link
-                    to={isStaff ? '/quizzes' : '/tutor'}
-                    className="rounded-lg border border-slate-200 px-4 py-3 text-sm hover:border-brand-300 hover:bg-brand-50/40"
-                  >
-                    <p className="font-medium text-slate-800">{isStaff ? 'AI studio' : 'AI tutor'}</p>
-                    <p className="text-xs text-slate-500">{isStaff ? 'Draft quizzes from notes' : 'Ask about the notes'}</p>
-                  </Link>
-                </div>
-              </div>
-              <div>
-                <h3 className="text-sm font-semibold text-slate-800">Teaching team</h3>
-                <ul className="mt-2 divide-y divide-slate-100 rounded-lg border border-slate-200">
-                  {teachers.map((teacher) => (
-                    <li key={`${teacher.id}-${teacher.section_id}`} className="flex items-center justify-between gap-2 px-3 py-2.5">
-                      <div>
-                        <p className="text-sm font-medium text-slate-800">{teacher.full_name}</p>
-                        <p className="text-xs text-slate-500">{teacher.email}</p>
-                      </div>
-                      <Badge tone="blue">Sec {teacher.section_name}</Badge>
-                    </li>
-                  ))}
-                  {teachers.length === 0 ? <li className="px-3 py-3 text-sm text-slate-500">No faculty assigned.</li> : null}
-                </ul>
-              </div>
-            </div>
-          ) : null}
-          {tab === 'materials' ? <MaterialsTab courseId={courseId} canManage={canManage} /> : null}
-          {tab === 'students' && isStaff ? <StudentsTab courseId={courseId} /> : null}
-          {tab === 'attendance' ? <AttendanceTab courseId={courseId} canManage={canManage} /> : null}
-          {tab === 'quizzes' && isStaff ? <QuizzesTab courseId={courseId} /> : null}
-        </div>
-      </Card>
+      <div className="my-5 flex flex-wrap items-center justify-between gap-3">
+        <Segmented<Tab>
+          id="course-tab"
+          label="Course sections"
+          value={tab}
+          onChange={setTab}
+          options={[
+            { id: 'materials', label: 'Materials' },
+            { id: 'attendance', label: 'Attendance' },
+            ...(isStaff ? ([{ id: 'students', label: 'Students' }, { id: 'drafts', label: 'Question drafts' }] as Array<{ id: Tab; label: string }>) : []),
+          ]}
+        />
+        <Link to="/tutor" className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium text-violet-ink transition hover:bg-violet-soft">
+          <Sparkles size={16} aria-hidden />
+          Ask the tutor
+        </Link>
+      </div>
+
+      {tab === 'materials' ? <MaterialsTab courseId={courseId} canManage={canManage} /> : null}
+      {tab === 'attendance' ? isStaff ? <ClassHistory courseId={courseId} role={user?.role} /> : <MyAttendance courseId={courseId} /> : null}
+      {tab === 'students' ? <StudentsTab courseId={courseId} /> : null}
+      {tab === 'drafts' ? <DraftsTab courseId={courseId} /> : null}
     </div>
   );
 }
 
 function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: boolean }) {
-  const { data, loading, error, reload } = useAsync(
-    () => api.get<{ resources: Resource[] }>(`/resources?course_id=${courseId}`),
-    [courseId],
-  );
+  const { data, loading, error, reload } = useAsync(() => api.get<{ resources: Resource[] }>(`/resources?course_id=${courseId}`), [courseId]);
+  const [adding, setAdding] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -214,7 +157,8 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
     try {
       await api.post('/resources', formData);
       form.reset();
-      setMessage('Material uploaded. Indexing for the AI tutor starts in the background.');
+      setAdding(false);
+      setMessage('Material added. It is being prepared for the tutor.');
       reload();
     } catch (err) {
       setFormError((err as Error).message);
@@ -237,7 +181,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
     setFormError(null);
     try {
       const data = await api.post<{ summary: string; provider: string }>('/ai/summarize', { resource_id: resourceId });
-      setAiOutput({ title: `Summary — ${title}`, body: data.summary + `\n\n(Provider: ${data.provider}. AI output is advisory.)` });
+      setAiOutput({ title: `Summary of ${title}`, body: data.summary  });
     } catch (err) {
       setFormError((err as Error).message);
     } finally {
@@ -249,8 +193,8 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
     setAiBusy(resourceId);
     setFormError(null);
     try {
-      await api.post('/ai/quiz', { resource_id: resourceId, count: 5, title: `Draft quiz — ${title}` });
-      setMessage('Draft quiz created. Review and approve it in the AI studio.');
+      await api.post('/ai/quiz', { resource_id: resourceId, count: 5, title: `Questions on ${title}` });
+      setMessage('Questions drafted. Check them under Question drafts.');
     } catch (err) {
       setFormError((err as Error).message);
     } finally {
@@ -271,7 +215,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
   }
 
   async function remove(resourceId: number) {
-    if (!window.confirm('Delete this material? It is removed from the AI index too.')) return;
+    if (!(await confirmAction({ title: 'Delete this material?', body: 'Students lose access and the tutor stops using it. This cannot be undone.', action: 'Delete', danger: true }))) return;
     try {
       await api.del(`/resources/${resourceId}`);
       reload();
@@ -281,255 +225,177 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
   }
 
   return (
-    <div className="space-y-5">
-      {formError ? <Alert>{formError}</Alert> : null}
+    <div className="space-y-4">
+      {formError && !adding ? <Alert>{formError}</Alert> : null}
       {message ? <Alert tone="green">{message}</Alert> : null}
-
       {canManage ? (
-        <form onSubmit={upload} className="rounded-lg border border-dashed border-slate-300 bg-slate-50/60 p-4">
-          <p className="text-sm font-semibold text-slate-800">Upload approved study material</p>
-          <p className="mt-0.5 text-xs text-slate-500">
-            PDF, TXT, MD or CSV up to 10 MB. Text is extracted, chunked and indexed for grounded answers.
-          </p>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <Field label="Title">
-              <Input name="title" required minLength={2} placeholder="Unit 4 — Recurrent networks" />
-            </Field>
-            <Field label="Visible to">
-              <Select name="audience" defaultValue="students">
-                <option value="students">Students</option>
-                <option value="faculty">Faculty only</option>
-                <option value="all">Everyone</option>
-              </Select>
-            </Field>
-          </div>
-          <div className="mt-3 grid gap-3 sm:grid-cols-2">
-            <Field label="File">
-              <input
-                ref={fileRef}
-                type="file"
-                name="file"
-                accept=".pdf,.txt,.md,.csv"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm"
-              />
-            </Field>
-            <Field label="Description (optional)">
-              <Input name="description" placeholder="Notes used in week 8" />
-            </Field>
-          </div>
-          <input type="hidden" name="course_id" value={courseId} />
-          <div className="mt-3">
-            <Button type="submit" loading={uploading}>
-              Upload and index
-            </Button>
-          </div>
-        </form>
+        <Button onClick={() => setAdding(true)}>
+          <Upload size={17} aria-hidden />
+          Add material
+        </Button>
       ) : null}
-
-      {loading ? <LoadingBlock /> : null}
+      {loading && !data ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
-      {data && data.resources.length === 0 ? (
-        <EmptyState
-          title="No study material yet"
-          description={canManage ? 'Upload the approved unit notes so students and the tutor can use them.' : 'Your teacher has not uploaded material for this course yet.'}
-        />
+      {data?.resources.length === 0 ? (
+        <div className="sheet">
+          <EmptyState title="No study material yet" description={canManage ? 'Add your unit notes. The tutor can then answer from them.' : 'Your teacher has not added notes for this course yet.'} />
+        </div>
       ) : null}
 
-      <div className="space-y-3">
+      <Reveal className="grid gap-4 lg:grid-cols-2">
         {(data?.resources ?? []).map((resource) => (
-          <div key={resource.id} className="rounded-lg border border-slate-200 p-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="text-sm font-semibold text-slate-800">{resource.title}</p>
-                  <Badge tone={resource.status === 'indexed' ? 'green' : resource.status === 'failed' ? 'red' : 'amber'}>
-                    {resource.status === 'indexed' ? 'AI indexed' : resource.status === 'failed' ? 'Index failed' : 'Indexing'}
-                  </Badge>
-                  <Badge tone={resource.audience === 'students' ? 'blue' : 'purple'}>{resource.audience}</Badge>
-                </div>
-                <p className="mt-1 text-xs text-slate-500">
-                  {resource.file_name} · {(resource.size_bytes / 1024).toFixed(0)} KB · v{resource.version} · uploaded by{' '}
-                  {resource.uploader} on {formatDate(resource.created_at)}
+          <RevealItem key={resource.id} className="sheet flex flex-col p-5">
+            <div className="flex items-start gap-4">
+              <IconChip icon={FileText} tone={resource.status === 'failed' ? 'orange' : 'blue'} className="h-12 w-12" />
+              <div className="min-w-0 flex-1">
+                <h2 className="font-semibold leading-snug">{resource.title}</h2>
+                <p className="mt-0.5 truncate text-xs text-muted">
+                  {resource.file_name}, {Math.max(1, Math.round(resource.size_bytes / 1024))} KB, {formatDate(resource.created_at)}
                 </p>
-                {resource.index_message ? (
-                  <p className={`mt-1 text-xs ${resource.status === 'failed' ? 'text-rose-600' : 'text-slate-400'}`}>
-                    {resource.index_message}
-                  </p>
-                ) : null}
-              </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="secondary" onClick={() => void openText(resource.id, resource.title)}>
-                  View text
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => void api.download(`/resources/${resource.id}/download`, resource.file_name)}
-                >
-                  Download
-                </Button>
-                <Button size="sm" variant="secondary" loading={aiBusy === resource.id} onClick={() => void summarize(resource.id, resource.title)}>
-                  Summarise
-                </Button>
-                {canManage ? (
-                  <>
-                    <Button size="sm" variant="secondary" loading={aiBusy === resource.id} onClick={() => void draftQuiz(resource.id, resource.title)}>
-                      Draft quiz
-                    </Button>
-                    <Button size="sm" variant="ghost" onClick={() => void reindex(resource.id)}>
-                      Reindex
-                    </Button>
-                    <Button size="sm" variant="ghost" className="text-rose-600" onClick={() => void remove(resource.id)}>
-                      Delete
-                    </Button>
-                  </>
-                ) : null}
+                <p className="mt-2 flex flex-wrap gap-1.5">
+                  {resource.status === 'indexed' ? <Badge tone="purple">Tutor can read it</Badge> : null}
+                  {resource.status === 'pending' ? <Badge tone="amber">Preparing for the tutor</Badge> : null}
+                  {resource.status === 'failed' ? <Badge tone="red">Tutor cannot read it</Badge> : null}
+                  {canManage && resource.audience !== 'students' ? <Badge>{resource.audience === 'faculty' ? 'Faculty only' : 'Everyone'}</Badge> : null}
+                </p>
+                {resource.status === 'failed' && resource.index_message ? <p className="mt-2 text-xs text-danger">{resource.index_message}</p> : null}
               </div>
             </div>
-          </div>
+            <div className="mt-auto flex flex-wrap items-center gap-1 pt-5">
+              <Button size="sm" variant="secondary" onClick={() => void openText(resource.id, resource.title)}>
+                <Eye size={16} aria-hidden />
+                Read
+              </Button>
+              <Button size="sm" variant="secondary" loading={aiBusy === resource.id} onClick={() => void summarize(resource.id, resource.title)}>
+                <Sparkles size={16} className="text-violet-solid" aria-hidden />
+                Summary
+              </Button>
+              <span className="ml-auto flex">
+                <IconButton label={`Download ${resource.title}`} icon={Download} onClick={() => void api.download(`/resources/${resource.id}/download`, resource.file_name)} />
+                {canManage ? (
+                  <>
+                    <IconButton label="Draft questions from this" icon={PencilRuler} disabled={aiBusy === resource.id} onClick={() => void draftQuiz(resource.id, resource.title)} />
+                    <IconButton label="Prepare for the tutor again" icon={RefreshCw} disabled={aiBusy === resource.id} onClick={() => void reindex(resource.id)} />
+                    <IconButton label={`Delete ${resource.title}`} icon={Trash2} danger onClick={() => void remove(resource.id)} />
+                  </>
+                ) : null}
+              </span>
+            </div>
+          </RevealItem>
         ))}
-      </div>
+      </Reveal>
 
-      <Modal open={Boolean(preview)} onClose={() => setPreview(null)} title={preview?.title ?? 'Material'} width="max-w-3xl">
-        <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-700">{preview?.text}</pre>
+      {adding ? (
+        <Modal open onClose={() => setAdding(false)} title="Add study material">
+          <form onSubmit={upload} className="space-y-4">
+            {formError ? <Alert>{formError}</Alert> : null}
+            <DropZone name="file" accept=".pdf,.txt,.md,.csv" hint="PDF, TXT, MD or CSV, up to 10 MB" inputRef={fileRef} />
+            <Field label="Title">
+              <Input name="title" required minLength={2} />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Who can see it">
+                <Select name="audience" defaultValue="students">
+                  <option value="students">Students</option>
+                  <option value="faculty">Faculty only</option>
+                  <option value="all">Everyone</option>
+                </Select>
+              </Field>
+              <Field label="Description (optional)">
+                <Input name="description" />
+              </Field>
+            </div>
+            <input type="hidden" name="course_id" value={courseId} />
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setAdding(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={uploading}>
+                Add material
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+      <Modal open={Boolean(preview)} onClose={() => setPreview(null)} title={preview?.title ?? ''} width="max-w-3xl">
+        <p className="whitespace-pre-wrap font-serif leading-[1.75]">{preview?.text}</p>
       </Modal>
-      <Modal open={Boolean(aiOutput)} onClose={() => setAiOutput(null)} title={aiOutput?.title ?? 'AI output'} width="max-w-2xl">
-        <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-slate-700">{aiOutput?.body}</pre>
+      <Modal open={Boolean(aiOutput)} onClose={() => setAiOutput(null)} title={aiOutput?.title ?? ''} width="max-w-2xl">
+        <div className="ai-draft p-5">
+          <p className="mb-3 text-xs font-medium text-violet-ink">Made from this material, not a record</p>
+          <p className="whitespace-pre-wrap leading-[1.75]">{aiOutput?.body}</p>
+        </div>
       </Modal>
     </div>
   );
 }
 
 function StudentsTab({ courseId }: { courseId: number }) {
-  const { data, loading, error } = useAsync(
-    () => api.get<{ students: RosterStudent[] }>(`/courses/${courseId}/roster`),
-    [courseId],
-  );
+  const { data, loading, error } = useAsync(() => api.get<{ students: RosterStudent[] }>(`/courses/${courseId}/roster`), [courseId]);
+  const [query, setQuery] = useState('');
   if (loading) return <LoadingBlock />;
   if (error) return <Alert>{error}</Alert>;
-  if (!data?.students.length) return <EmptyState title="No enrolled students" />;
+  const students = [...(data?.students ?? [])]
+    .filter((row) => `${row.full_name} ${row.institutional_id}`.toLowerCase().includes(query.toLowerCase()))
+    .sort((a, b) => (a.percent ?? 101) - (b.percent ?? 101));
   return (
     <div>
-      <p className="mb-3 text-xs text-slate-500">
-        {data.students.length} students · attendance is measured on the classes marked for each student
-      </p>
-      <Table>
-        <thead>
-          <tr>
-            <Th>Student</Th>
-            <Th>Roll number</Th>
-            <Th>Section</Th>
-            <Th>Attended</Th>
-            <Th>Attendance</Th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.students.map((student) => (
-            <tr key={student.id}>
-              <Td className="font-medium text-slate-800">{student.full_name}</Td>
-              <Td className="text-xs">{student.institutional_id}</Td>
-              <Td className="text-xs">{student.section_name}</Td>
-              <Td className="text-xs">
-                {student.attended} / {student.marked}
-              </Td>
-              <Td>
-                <span className={`font-semibold ${percentTone(student.percent)}`}>
-                  {student.percent === null ? '—' : `${student.percent}%`}
-                </span>
-              </Td>
-            </tr>
-          ))}
-        </tbody>
-      </Table>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <SearchField aria-label="Search students" placeholder="Name or roll number" value={query} onChange={(event) => setQuery(event.target.value)} className="w-full sm:w-72" />
+        <p className="text-sm text-muted">Lowest attendance first</p>
+      </div>
+      {students.length === 0 ? <div className="sheet"><EmptyState title={query ? 'No student matches' : 'No students are enrolled'} /></div> : null}
+      <Reveal className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {students.map((student) => {
+          const low = student.percent !== null && student.percent < 75;
+          return (
+            <RevealItem key={`${student.id}-${student.section_name}`} className="sheet flex items-center gap-4 p-4">
+              <Avatar name={student.full_name} className="h-11 w-11" />
+              <div className="min-w-0 flex-1">
+                <p className="flex items-baseline justify-between gap-2">
+                  <span className="truncate font-medium">{student.full_name}</span>
+                  <span className={cn('font-semibold tabular-nums', low && 'text-danger')}>{student.percent === null ? 'New' : `${Math.round(student.percent)}%`}</span>
+                </p>
+                <Meter percent={student.percent ?? 0} target={75} tone={low ? 'orange' : 'green'} className="my-1.5 h-1.5" />
+                <p className="text-xs text-muted">
+                  Roll {student.institutional_id.slice(-3)}, section {student.section_name}, {student.attended} of {student.marked}
+                </p>
+              </div>
+            </RevealItem>
+          );
+        })}
+      </Reveal>
     </div>
   );
 }
 
-function AttendanceTab({ courseId, canManage }: { courseId: number; canManage: boolean }) {
-  const sessions = useAsync(
-    () => (canManage ? api.get<{ sessions: Session[] }>(`/sessions?course_id=${courseId}`) : Promise.resolve(null)),
-    [courseId, canManage],
+function MyAttendance({ courseId }: { courseId: number }) {
+  const { data, loading, error } = useAsync(
+    () => api.get<{ attendance: Array<{ course_id: number; marks: Array<{ date: string; status: string }> }>; attendance_required: number }>('/dashboard'),
+    [],
   );
-  const mine = useAsync(
-    () => (canManage ? Promise.resolve(null) : api.get<{ courses: Array<{ id: number; percent: number }> }>('/attendance/me')),
-    [canManage],
-  );
-
-  if (canManage) {
-    if (sessions.loading) return <LoadingBlock />;
-    if (sessions.error) return <Alert>{sessions.error}</Alert>;
-    const list = sessions.data?.sessions ?? [];
-    return (
-      <div>
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <p className="text-sm text-slate-600">Record attendance for each class session.</p>
-          <Link
-            to={`/attendance?course=${courseId}`}
-            className="rounded-lg bg-brand-600 px-3 py-2 text-sm font-medium text-white hover:bg-brand-700"
-          >
-            Open attendance register
-          </Link>
-        </div>
-        {list.length === 0 ? (
-          <EmptyState title="No sessions yet" description="Create a session in the attendance register." />
-        ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Date</Th>
-                <Th>Time</Th>
-                <Th>Section</Th>
-                <Th>Topic</Th>
-                <Th>Marked</Th>
-                <Th>Status</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {list.map((session) => (
-                <tr key={session.id}>
-                  <Td className="whitespace-nowrap">{formatDate(session.session_date)}</Td>
-                  <Td className="text-xs">{session.start_time}</Td>
-                  <Td className="text-xs">{session.section_name}</Td>
-                  <Td className="text-xs">{session.topic || '—'}</Td>
-                  <Td className="text-xs">{session.marked}</Td>
-                  <Td>
-                    <Badge tone={session.status === 'completed' ? 'green' : session.status === 'cancelled' ? 'red' : 'amber'}>
-                      {session.status}
-                    </Badge>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </div>
-    );
-  }
-
-  if (mine.loading) return <LoadingBlock />;
-  if (mine.error) return <Alert>{mine.error}</Alert>;
-  const course = mine.data?.courses.find((item) => item.id === courseId);
+  if (loading) return <LoadingBlock />;
+  if (error || !data) return <Alert>{error}</Alert>;
+  const marks = data.attendance.find((row) => row.course_id === courseId)?.marks ?? [];
+  if (!marks.length) return <div className="sheet"><EmptyState title="No classes marked yet" description="Your attendance appears here after the first class is marked." /></div>;
+  const present = attended(marks);
+  const required = data.attendance_required;
   return (
-    <div className="space-y-4">
-      <div className="rounded-lg border border-slate-200 bg-slate-50 p-4">
-        <p className="text-xs uppercase tracking-wide text-slate-500">Your attendance in this course</p>
-        <p className={`mt-1 text-3xl font-semibold ${percentTone(course?.percent ?? null)}`}>
-          {course?.percent === undefined || course?.percent === null ? '—' : `${course.percent}%`}
-        </p>
-        <p className="mt-1 text-xs text-slate-500">Late arrivals count as attended. Excused absences are recorded separately.</p>
+    <div className="sheet grid items-center gap-8 p-6 md:grid-cols-[auto_1fr]">
+      <Gauge percent={Math.round((present / marks.length) * 100)} target={required} size={180}>
+        {present} of {marks.length}
+      </Gauge>
+      <div className="min-w-0 space-y-5">
+        <p className="text-2xl font-semibold leading-tight tracking-tight">{attendancePlan(present, marks.length, required)}</p>
+        <RegisterStrip marks={marks} />
+        {marks.length > 1 ? <AreaTrend name="Running attendance" points={attendanceTrend(marks)} target={required} tone="green" height={110} /> : null}
       </div>
-      <Link to="/attendance" className="inline-flex text-sm font-medium text-brand-600 hover:underline">
-        View full attendance history →
-      </Link>
     </div>
   );
 }
 
-function QuizzesTab({ courseId }: { courseId: number }) {
-  const { data, loading, error, reload } = useAsync(
-    () => api.get<{ quizzes: Quiz[] }>(`/ai/quizzes?course_id=${courseId}`),
-    [courseId],
-  );
+function DraftsTab({ courseId }: { courseId: number }) {
+  const { data, loading, error, reload } = useAsync(() => api.get<{ quizzes: Quiz[] }>(`/ai/quizzes?course_id=${courseId}`), [courseId]);
   const [open, setOpen] = useState<Quiz | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -549,65 +415,45 @@ function QuizzesTab({ courseId }: { courseId: number }) {
   if (error) return <Alert>{error}</Alert>;
   if (!data?.quizzes.length) {
     return (
-      <EmptyState
-        title="No quiz drafts"
-        description="Generate a draft quiz from an indexed study material. Every draft needs teacher approval."
-      />
+      <div className="sheet">
+        <EmptyState title="No question drafts" description="Open Materials and choose “Draft questions from this” on any note." />
+      </div>
     );
   }
-
-  const questions = open ? (JSON.parse(open.questions_json) as Array<{ question: string; options: string[]; answer: string; explanation: string }>) : [];
-
   return (
-    <div className="space-y-3">
-      {data.quizzes.map((quiz) => (
-        <div key={quiz.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 p-3">
-          <div>
-            <p className="text-sm font-medium text-slate-800">{quiz.title}</p>
-            <p className="text-xs text-slate-500">
-              {quiz.created_by_name} · {formatDateTime(quiz.created_at)} · {JSON.parse(quiz.questions_json).length} questions
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Badge tone={quiz.status === 'approved' ? 'green' : quiz.status === 'rejected' ? 'red' : 'purple'}>{quiz.status}</Badge>
-            <Button size="sm" variant="secondary" onClick={() => setOpen(quiz)}>
-              Review
-            </Button>
-          </div>
-        </div>
-      ))}
-
-      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title ?? 'Quiz draft'} width="max-w-2xl">
-        <ol className="space-y-4">
-          {questions.map((question, index) => (
-            <li key={index} className="rounded-lg border border-slate-200 p-3">
-              <p className="text-sm font-medium text-slate-800">
-                {index + 1}. {question.question}
-              </p>
-              <ul className="mt-2 grid gap-1 text-sm text-slate-600">
-                {question.options.map((option) => (
-                  <li key={option} className={option === question.answer ? 'font-medium text-emerald-700' : ''}>
-                    {option === question.answer ? '✓ ' : '· '}
-                    {option}
-                  </li>
-                ))}
-              </ul>
-              <p className="mt-1 text-xs text-slate-500">{question.explanation}</p>
-            </li>
-          ))}
-        </ol>
-        <p className="mt-4 rounded-md bg-amber-50 px-3 py-2 text-xs text-amber-800">
-          AI-generated questions can be wrong. Check correctness and curriculum fit before you approve.
-        </p>
-        <div className="mt-4 flex gap-2">
-          <Button onClick={() => void review('approved')} loading={busy}>
-            Approve for class
-          </Button>
+    <>
+      <Reveal className="grid gap-4 md:grid-cols-2">
+        {data.quizzes.map((quiz) => (
+          <RevealItem key={quiz.id}>
+            <button type="button" onClick={() => setOpen(quiz)} className="ai-draft lift flex w-full items-center gap-4 p-5 text-left">
+              <BookOpenText size={20} strokeWidth={1.75} className="shrink-0 text-violet-solid" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium leading-snug">{quiz.title}</span>
+                <span className="text-xs text-muted">
+                  {JSON.parse(quiz.questions_json).length} questions, {formatDateTime(quiz.created_at)}
+                </span>
+              </span>
+              <DraftStatus status={quiz.status} />
+            </button>
+          </RevealItem>
+        ))}
+      </Reveal>
+      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title ?? ''} width="max-w-2xl">
+        <p className="mb-4 text-sm text-muted">Check that each answer is right and fits the syllabus before you approve.</p>
+        <DraftQuestions questions={open ? (JSON.parse(open.questions_json) as DraftQuestion[]) : []} />
+        <div className="mt-5 flex justify-end gap-2">
           <Button variant="secondary" onClick={() => void review('rejected')} loading={busy}>
             Reject
           </Button>
+          <Button onClick={() => void review('approved')} loading={busy}>
+            Approve
+          </Button>
         </div>
       </Modal>
-    </div>
+    </>
   );
+}
+
+function DraftStatus({ status }: { status: Quiz['status'] }) {
+  return <Badge tone={status === 'approved' ? 'green' : status === 'rejected' ? 'red' : 'purple'}>{{ approved: 'Approved', rejected: 'Rejected', draft: 'To check' }[status]}</Badge>;
 }

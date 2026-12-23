@@ -62,6 +62,52 @@ export async function canManageCourse(user: SessionUser, courseId: number): Prom
   return (await teacherScope(user.id)).courseIds.includes(courseId);
 }
 
+/**
+ * A teacher manages a class, which is one course in one section. A record with no
+ * section belongs to the whole course.
+ */
+export async function canManageClass(
+  user: SessionUser,
+  courseId: number,
+  sectionId: number | null,
+): Promise<boolean> {
+  if (user.role !== 'teacher' || sectionId === null) return canManageCourse(user, courseId);
+  return (await teacherSectionsForCourse(user.id, courseId)).includes(Number(sectionId));
+}
+
+/** Audiences of study material that a role may read. */
+export function visibleAudiences(role: SessionUser['role']): string[] {
+  return role === 'student' ? ['students', 'all'] : ['students', 'faculty', 'all'];
+}
+
+/** A student reads material of the whole course or of their own section. */
+export async function canReadResource(
+  user: SessionUser,
+  resource: { course_id: number; section_id: number | null; audience: string },
+): Promise<boolean> {
+  if (!(await canAccessCourse(user, Number(resource.course_id)))) return false;
+  if (!visibleAudiences(user.role).includes(resource.audience)) return false;
+  if (user.role !== 'student' || resource.section_id === null) return true;
+  return isEnrolled(user.id, Number(resource.course_id), Number(resource.section_id));
+}
+
+/** The same rule as `canReadResource` as a SQL filter on `alias`, for lists. */
+export function readableResourceFilter(user: SessionUser, alias: string): { sql: string; params: unknown[] } {
+  const audiences = visibleAudiences(user.role);
+  const filter = {
+    sql: `${alias}.audience IN (${audiences.map(() => '?').join(',')})`,
+    params: [...audiences] as unknown[],
+  };
+  if (user.role === 'student') {
+    filter.sql += ` AND (${alias}.section_id IS NULL OR EXISTS (
+      SELECT 1 FROM enrollments en
+       WHERE en.student_id = ? AND en.course_id = ${alias}.course_id
+         AND en.section_id = ${alias}.section_id AND en.status = 'active'))`;
+    filter.params.push(user.id);
+  }
+  return filter;
+}
+
 /** Section ids a teacher is assigned to for one course. */
 export async function teacherSectionsForCourse(teacherId: number, courseId: number): Promise<number[]> {
   const rows = await db.all<{ section_id: number }>(

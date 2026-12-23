@@ -21,7 +21,8 @@ export function useMyPhoto(version = 0): string | null {
         return blob;
       })
       .then((blob) => {
-        if (!blob || cancelled) return;
+        if (cancelled) return;
+        if (!blob) return setUrl(null);
         objectUrl = URL.createObjectURL(blob);
         setUrl(objectUrl);
       })

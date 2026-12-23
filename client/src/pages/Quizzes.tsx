@@ -1,22 +1,9 @@
+import { Sparkles } from 'lucide-react';
 import { useState } from 'react';
+import { Reveal, RevealItem } from '../components/motion';
+import { DeepPanel, DraftQuestions, type DraftQuestion } from '../components/parts';
+import { Alert, Badge, Button, LoadingBlock, Modal, Select, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  Field,
-  LoadingBlock,
-  Modal,
-  PageHeader,
-  Select,
-  Table,
-  Td,
-  Th,
-  useAsync,
-} from '../components/ui';
 import { formatDateTime } from '../lib/format';
 
 interface Quiz {
@@ -43,13 +30,6 @@ interface Resource {
   status: string;
 }
 
-interface Question {
-  question: string;
-  options: string[];
-  answer: string;
-  explanation: string;
-}
-
 export default function QuizzesPage() {
   const { data, loading, error, reload } = useAsync(() => api.get<{ quizzes: Quiz[] }>('/ai/quizzes'), []);
   const courses = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
@@ -57,7 +37,7 @@ export default function QuizzesPage() {
   const [courseId, setCourseId] = useState<number | ''>('');
   const [resourceId, setResourceId] = useState<number | ''>('');
   const [busy, setBusy] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [insight, setInsight] = useState<{ course: string; text: string; provider: string } | null>(null);
 
   const resources = useAsync(
@@ -71,10 +51,10 @@ export default function QuizzesPage() {
     setNotice(null);
     try {
       await api.post('/ai/quiz', { resource_id: resourceId, count: 5 });
-      setNotice('Draft quiz created. Review its questions below before class use.');
+      setNotice({ tone: 'green', text: 'Five questions are drafted. Check them below.' });
       reload();
     } catch (err) {
-      setNotice((err as Error).message);
+      setNotice({ tone: 'red', text: (err as Error).message });
     } finally {
       setBusy(false);
     }
@@ -89,7 +69,7 @@ export default function QuizzesPage() {
       const course = (courses.data?.courses ?? []).find((item) => item.id === courseId);
       setInsight({ course: course?.code ?? 'Course', text: result.insights, provider: result.provider });
     } catch (err) {
-      setNotice((err as Error).message);
+      setNotice({ tone: 'red', text: (err as Error).message });
     } finally {
       setBusy(false);
     }
@@ -107,141 +87,109 @@ export default function QuizzesPage() {
     }
   }
 
-  const questions: Question[] = open ? (JSON.parse(open.questions_json) as Question[]) : [];
+  const drafts = data?.quizzes ?? [];
+  const waiting = drafts.filter((row) => row.status === 'draft');
+  const done = drafts.filter((row) => row.status !== 'draft');
+  const materials = (resources.data?.resources ?? []).filter((row) => row.status === 'indexed');
 
   return (
     <div>
-      <PageHeader
-        title="AI studio"
-        description="Draft quizzes and learning insights. Nothing generated here becomes official until a teacher approves it."
-      />
-
-      {notice ? <Alert tone={notice.includes('created') ? 'green' : 'red'}>{notice}</Alert> : null}
-
-      <div className="mt-4 grid gap-6 xl:grid-cols-[1fr_1.4fr]">
-        <Card>
-          <CardHeader title="Generate from approved material" subtitle="Pick a course, then a resource that is AI-indexed." />
-          <div className="space-y-3 p-5">
-            <Field label="Course">
-              <Select
-                value={courseId}
-                onChange={(e) => {
-                  setCourseId(Number(e.target.value) || '');
-                  setResourceId('');
-                }}
-              >
-                <option value="">Select course</option>
-                {(courses.data?.courses ?? []).map((course) => (
-                  <option key={course.id} value={course.id}>
-                    {course.code} — {course.title}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Study material">
-              <Select value={resourceId} onChange={(e) => setResourceId(Number(e.target.value) || '')} disabled={!courseId}>
-                <option value="">Select material</option>
-                {(resources.data?.resources ?? []).map((resource) => (
-                  <option key={resource.id} value={resource.id}>
-                    {resource.title} {resource.status === 'indexed' ? '' : `(${resource.status})`}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <div className="flex flex-wrap gap-2">
-              <Button onClick={() => void generate()} loading={busy} disabled={!resourceId}>
-                Draft 5 questions
-              </Button>
-              <Button variant="secondary" onClick={() => void runInsights()} loading={busy} disabled={!courseId}>
-                Learning insights
-              </Button>
-            </div>
-            <p className="text-xs text-slate-500">
-              Questions are generated only from the selected resource. A draft is saved with your name and stays unpublished until
-              review.
-            </p>
-          </div>
-          {insight ? (
-            <div className="border-t border-slate-100 p-5">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Insights — {insight.course}</p>
-              <p className="mt-1 whitespace-pre-wrap text-sm text-slate-700">{insight.text}</p>
-              <p className="mt-2 text-[11px] text-slate-400">Provider: {insight.provider} · descriptive, not a grade</p>
-            </div>
-          ) : null}
-        </Card>
-
-        <Card>
-          <CardHeader title="Quiz drafts" subtitle="Review, approve or reject generated questions." />
-          {loading ? <LoadingBlock /> : null}
-          {error ? <Alert>{error}</Alert> : null}
-          {(data?.quizzes.length ?? 0) === 0 && !loading ? (
-            <EmptyState title="No drafts yet" description="Generate a quiz from a study material to start." />
-          ) : (
-            <Table>
-              <thead>
-                <tr>
-                  <Th>Title</Th>
-                  <Th>Course</Th>
-                  <Th>Status</Th>
-                  <Th>Created</Th>
-                  <Th />
-                </tr>
-              </thead>
-              <tbody>
-                {(data?.quizzes ?? []).map((quiz) => (
-                  <tr key={quiz.id}>
-                    <Td className="font-medium text-slate-800">{quiz.title}</Td>
-                    <Td className="text-xs">{quiz.code}</Td>
-                    <Td>
-                      <Badge tone={quiz.status === 'approved' ? 'green' : quiz.status === 'rejected' ? 'red' : 'purple'}>
-                        {quiz.status}
-                      </Badge>
-                    </Td>
-                    <Td className="whitespace-nowrap text-xs">{formatDateTime(quiz.created_at)}</Td>
-                    <Td>
-                      <Button size="sm" variant="secondary" onClick={() => setOpen(quiz)}>
-                        Review
-                      </Button>
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
-          )}
-        </Card>
-      </div>
-
-      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title ?? 'Quiz draft'} width="max-w-2xl">
-        <p className="mb-3 text-xs text-slate-500">
-          Created by {open?.created_by_name} · {questions.length} questions. Check each answer before approving.
-        </p>
-        <ol className="space-y-4">
-          {questions.map((question, index) => (
-            <li key={index} className="rounded-lg border border-slate-200 p-3">
-              <p className="text-sm font-medium text-slate-800">
-                {index + 1}. {question.question}
-              </p>
-              <ul className="mt-2 grid gap-1 text-sm text-slate-600">
-                {question.options.map((option) => (
-                  <li key={option} className={option === question.answer ? 'font-medium text-emerald-700' : ''}>
-                    {option === question.answer ? '✓ ' : '· '}
-                    {option}
-                  </li>
-                ))}
-              </ul>
-              {question.explanation ? <p className="mt-1 text-xs text-slate-500">{question.explanation}</p> : null}
-            </li>
-          ))}
-        </ol>
-        <div className="mt-4 flex gap-2">
-          <Button onClick={() => void review('approved')} loading={busy}>
-            Approve
+      <DeepPanel className="aurora">
+        <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Question drafts</h1>
+        <p className="mt-2 max-w-2xl text-[#c9d2f4]">Questions are written only from the material you choose. Nothing reaches students until you approve it.</p>
+        <div className="mt-6 grid items-end gap-3 md:grid-cols-[1fr_1.4fr_auto_auto]">
+          <label className="text-xs text-[#b4c0ec]">
+            <span className="mb-1.5 block">Course</span>
+            <Select
+              className="text-ink"
+              value={courseId}
+              onChange={(event) => {
+                setCourseId(Number(event.target.value) || '');
+                setResourceId('');
+                setInsight(null);
+              }}
+            >
+              <option value="">Choose a course</option>
+              {(courses.data?.courses ?? []).map((course) => (
+                <option key={course.id} value={course.id}>
+                  {course.title}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <label className="text-xs text-[#b4c0ec]">
+            <span className="mb-1.5 block">Material</span>
+            <Select className="text-ink" value={resourceId} onChange={(event) => setResourceId(Number(event.target.value) || '')} disabled={!courseId}>
+              <option value="">{courseId && resources.data && !materials.length ? 'No readable material in this course' : 'Choose a material'}</option>
+              {materials.map((resource) => (
+                <option key={resource.id} value={resource.id}>
+                  {resource.title}
+                </option>
+              ))}
+            </Select>
+          </label>
+          <Button onClick={() => void generate()} loading={busy} disabled={!resourceId} className="disabled:bg-white/10! disabled:text-[#b4c0ec]!">
+            <Sparkles size={17} aria-hidden />
+            Draft 5 questions
           </Button>
+          <Button variant="secondary" onClick={() => void runInsights()} disabled={!courseId || busy}>
+            Course summary
+          </Button>
+        </div>
+      </DeepPanel>
+
+      {notice ? <div className="mt-4"><Alert tone={notice.tone}>{notice.text}</Alert></div> : null}
+      {insight ? (
+        <section className="ai-draft mt-5 p-5">
+          <p className="mb-2 text-xs font-medium text-violet-ink">Course summary for {insight.course}, not a record</p>
+          <p className="whitespace-pre-wrap leading-[1.75]">{insight.text}</p>
+        </section>
+      ) : null}
+      {loading && !data ? <LoadingBlock /> : null}
+      {error ? <Alert>{error}</Alert> : null}
+
+      <DraftList title="To check" empty="No drafts are waiting for you." rows={waiting} onOpen={setOpen} />
+      {done.length ? <DraftList title="Checked" empty="" rows={done} onOpen={setOpen} /> : null}
+
+      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title ?? ''} width="max-w-2xl">
+        <p className="mb-4 text-sm text-muted">Check that each answer is right and fits the syllabus before you approve.</p>
+        <DraftQuestions questions={open ? (JSON.parse(open.questions_json) as DraftQuestion[]) : []} />
+        <div className="mt-5 flex justify-end gap-2">
           <Button variant="secondary" onClick={() => void review('rejected')} loading={busy}>
             Reject
+          </Button>
+          <Button onClick={() => void review('approved')} loading={busy}>
+            Approve
           </Button>
         </div>
       </Modal>
     </div>
+  );
+}
+
+function DraftList({ title, empty, rows, onOpen }: { title: string; empty: string; rows: Quiz[]; onOpen: (quiz: Quiz) => void }) {
+  return (
+    <section className="mt-7" aria-label={title}>
+      <h2 className="mb-3 text-lg font-semibold">
+        {title} <span className="ml-1 text-sm font-normal tabular-nums text-muted">{rows.length}</span>
+      </h2>
+      {rows.length === 0 ? <p className="text-muted">{empty}</p> : null}
+      <Reveal className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {rows.map((quiz) => (
+          <RevealItem key={quiz.id}>
+            <button type="button" onClick={() => onOpen(quiz)} className={cn('lift flex h-full w-full flex-col p-5 text-left', quiz.status === 'approved' ? 'sheet' : 'ai-draft')}>
+              <span className="flex w-full justify-between gap-3 text-xs text-muted">
+                {quiz.code}
+                <Badge tone={quiz.status === 'approved' ? 'green' : quiz.status === 'rejected' ? 'red' : 'purple'}>{{ approved: 'Approved', rejected: 'Rejected', draft: 'To check' }[quiz.status]}</Badge>
+              </span>
+              <span className="mt-2 font-medium leading-snug">{quiz.title}</span>
+              <span className="mt-auto pt-5 text-xs text-muted">
+                {(JSON.parse(quiz.questions_json) as DraftQuestion[]).length} questions, {formatDateTime(quiz.created_at)}
+              </span>
+            </button>
+          </RevealItem>
+        ))}
+      </Reveal>
+    </section>
   );
 }

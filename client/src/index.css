@@ -1,17 +1,102 @@
 @import "tailwindcss";
+@import "@fontsource-variable/geist/index.css";
+@import "@fontsource-variable/anek-devanagari/standard.css";
+@import "@fontsource-variable/anek-bangla/standard.css";
+@import "@fontsource-variable/noto-serif/index.css";
+@import "@fontsource-variable/noto-serif-devanagari/index.css";
+@import "@fontsource-variable/noto-serif-bengali/index.css";
+
+/*
+ * A clean white and cool grey base. Colour lives in the elements, and each colour has
+ * one job everywhere: see lib/tones.ts.
+ */
+:root {
+  --desk: #eef1f8;
+  --sheet: #ffffff;
+  --ink: #131b33;
+  --muted: #55607a;
+  --rule: #e4e8f2;
+  --edge: #8290ab;
+  --action: #2550e0;
+  --danger: #d92d4b;
+  --success: #0b6b46;
+  --warning: #9a4a00;
+}
+
+@theme inline {
+  --color-desk: var(--desk);
+  --color-sheet: var(--sheet);
+  --color-ink: var(--ink);
+  --color-muted: var(--muted);
+  --color-rule: var(--rule);
+  --color-edge: var(--edge);
+  --color-action: var(--action);
+  --color-danger: var(--danger);
+  --color-success: var(--success);
+  --color-warning: var(--warning);
+}
 
 @theme {
-  --color-brand-50: #eef4ff;
-  --color-brand-100: #dbe7ff;
-  --color-brand-200: #bfd4ff;
-  --color-brand-300: #93b4ff;
-  --color-brand-400: #608bff;
-  --color-brand-500: #3b66f6;
-  --color-brand-600: #2449e3;
-  --color-brand-700: #1d3ac0;
-  --color-brand-800: #1d339b;
-  --color-brand-900: #1d2f7a;
-  --font-sans: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --font-sans: "Geist Variable", "Anek Devanagari Variable", "Anek Bangla Variable", "Segoe UI", system-ui, sans-serif;
+  --font-serif: "Noto Serif Variable", "Noto Serif Devanagari Variable", "Noto Serif Bengali Variable", Georgia, serif;
+
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.15rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.4rem;
+
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-2xl: 20px;
+
+  /* Layered shadows: a contact edge, then a wide soft drop tinted with the ink colour. */
+  --shadow-lift: 0 1px 1px rgb(19 27 51 / 0.04), 0 2px 4px rgb(19 27 51 / 0.04), 0 12px 28px -14px rgb(19 27 51 / 0.18);
+  --shadow-float: 0 2px 4px rgb(19 27 51 / 0.06), 0 24px 48px -16px rgb(19 27 51 / 0.32);
+
+  --color-blue-solid: #2550e0;
+  --color-blue-soft: #e5ecff;
+  --color-blue-ink: #1b3bb0;
+  --color-orange-solid: #e4570f;
+  --color-orange-soft: #ffe9dd;
+  --color-orange-ink: #9c360b;
+  --color-green-solid: #0b8457;
+  --color-green-soft: #d8f5e7;
+  --color-green-ink: #0a6241;
+  --color-violet-solid: #7a4df0;
+  --color-violet-soft: #ede7ff;
+  --color-violet-ink: #5527c4;
+  --color-pink-solid: #d6336c;
+  --color-pink-soft: #ffe3ee;
+  --color-pink-ink: #a31a51;
+  --color-amber-solid: #f5a80b;
+  --color-amber-soft: #fff0c7;
+  --color-amber-ink: #744b00;
+  --color-sky-solid: #0b86ab;
+  --color-sky-soft: #d9f3fb;
+  --color-sky-ink: #075f7a;
+
+  /* Older pages use slate and brand; these aliases keep them on the same palette. */
+  --color-slate-50: #f7f9fd;
+  --color-slate-100: #edf1f9;
+  --color-slate-200: #e2e8f3;
+  --color-slate-300: #b3bdd1;
+  --color-slate-400: #5f6b86;
+  --color-slate-500: #55607a;
+  --color-slate-600: #434e69;
+  --color-slate-700: #323c57;
+  --color-slate-800: #212a44;
+  --color-slate-900: #131b33;
+  --color-brand-50: #eff3ff;
+  --color-brand-100: #e5ecff;
+  --color-brand-200: #c5d3ff;
+  --color-brand-300: #96adfa;
+  --color-brand-400: #6483f2;
+  --color-brand-500: #3f66ec;
+  --color-brand-600: #2550e0;
+  --color-brand-700: #1b3bb0;
+  --color-brand-800: #17318f;
+  --color-brand-900: #142a75;
 }
 
 html {
@@ -20,14 +105,28 @@ html {
 
 body {
   margin: 0;
-  background-color: #f5f7fb;
-  color: #16203a;
+  background: var(--desk);
+  color: var(--ink);
   font-family: var(--font-sans);
-  -webkit-font-smoothing: antialiased;
+  font-size: 1rem;
+  line-height: 1.5;
+  letter-spacing: -0.006em;
+}
+
+h1,
+h2,
+h3 {
+  letter-spacing: -0.022em;
+}
+
+/* Devanagari and Bengali need more room above and below the line. */
+:lang(hi),
+:lang(bn) {
+  line-height: 1.7;
 }
 
 *:focus-visible {
-  outline: 2px solid var(--color-brand-500);
+  outline: 2px solid var(--action);
   outline-offset: 2px;
 }
 
@@ -37,6 +136,120 @@ body {
 
 .sidebar-scroll {
   scrollbar-width: thin;
+  scrollbar-color: rgb(255 255 255 / 0.2) transparent;
+}
+
+@layer components {
+  .sheet {
+    min-width: 0;
+    background: var(--sheet);
+    border: 1px solid rgb(19 27 51 / 0.07);
+    border-radius: var(--radius-2xl);
+    box-shadow: var(--shadow-lift);
+    /* clip, not hidden: sticky bars inside a card still follow the page. */
+    overflow: clip;
+  }
+
+  /* A soft glow of the card's own colour in one corner, so white cards are not flat. */
+  .glow {
+    background:
+      radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--glow) 13%, transparent), transparent 62%),
+      var(--sheet);
+  }
+
+  .lift {
+    transition:
+      transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1),
+      box-shadow 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+
+  .lift:hover {
+    transform: translateY(-3px);
+    box-shadow: var(--shadow-float);
+  }
+
+  /* The deep surface: navigation, the lead tile and the sign-in panel. */
+  .deep {
+    min-width: 0;
+    position: relative;
+    isolation: isolate;
+    overflow: hidden;
+    color: #fff;
+    background: linear-gradient(150deg, #0d1330 0%, #141c4a 55%, #1b2a78 100%);
+  }
+
+  .deep::before,
+  .deep::after {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    border-radius: 50%;
+  }
+
+  .deep::before {
+    inset: -14rem -12rem auto auto;
+    width: 38rem;
+    height: 38rem;
+    background: radial-gradient(closest-side, rgb(72 120 255 / 0.62), transparent);
+  }
+
+  .deep::after {
+    inset: auto auto -18rem 8%;
+    width: 34rem;
+    height: 34rem;
+    background: radial-gradient(closest-side, rgb(134 84 255 / 0.5), transparent);
+  }
+
+  /* Only the lead tile moves, and only by transform, which costs no repaint. */
+  .aurora::before,
+  .aurora::after {
+    will-change: transform;
+    animation: drift 16s ease-in-out infinite alternate;
+  }
+
+  .aurora::after {
+    animation-direction: alternate-reverse;
+    animation-duration: 22s;
+  }
+
+  .glass {
+    background: rgb(255 255 255 / 0.09);
+    border: 1px solid rgb(255 255 255 / 0.14);
+    border-radius: 14px;
+  }
+
+  .palette [cmdk-input] {
+    outline: none !important;
+  }
+
+  .palette [cmdk-group-heading] {
+    padding: 0.75rem 0.75rem 0.25rem;
+    font-size: var(--text-xs);
+    color: var(--muted);
+  }
+
+  /* AI output is never styled like a record: dashed violet edge, always with a label. */
+  .ai-draft {
+    background: #f9f7ff;
+    border: 1.5px dashed #a78cf5;
+    border-radius: var(--radius-2xl);
+  }
+}
+
+@keyframes drift {
+  to {
+    transform: translate3d(-3.5rem, 2.5rem, 0) scale(1.15);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
 
 /* The result sheet uses the browser print dialog to save a PDF. */

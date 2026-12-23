@@ -1,13 +1,19 @@
+import { X, type LucideIcon } from 'lucide-react';
+import { Dialog, Heading, Modal as AriaModal, ModalOverlay } from 'react-aria-components';
 import {
   useEffect,
-  useId,
   useState,
   type ButtonHTMLAttributes,
+  type CSSProperties,
   type InputHTMLAttributes,
+  type KeyboardEvent,
   type ReactNode,
   type SelectHTMLAttributes,
   type TextareaHTMLAttributes,
 } from 'react';
+
+import { SOFT, TONE_HEX, type Tone } from '../lib/tones';
+import { CountUp } from './motion';
 
 export function cn(...values: Array<string | false | null | undefined>): string {
   return values.filter(Boolean).join(' ');
@@ -15,7 +21,7 @@ export function cn(...values: Array<string | false | null | undefined>): string 
 
 export function Card({ children, className }: { children: ReactNode; className?: string }) {
   return (
-    <div className={cn('min-w-0 rounded-xl border border-slate-200 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.05)]', className)}>
+    <div className={cn('min-w-0 sheet', className)}>
       {children}
     </div>
   );
@@ -47,23 +53,24 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
   loading?: boolean;
 };
 
-export function Button({ variant = 'primary', size = 'md', loading, className, children, ...props }: ButtonProps) {
+export function Button({ variant = 'primary', size = 'md', loading, disabled, className, children, ...props }: ButtonProps) {
   const styles = {
-    primary: 'bg-brand-600 text-white hover:bg-brand-700 disabled:bg-brand-300',
-    secondary: 'border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 disabled:text-slate-400',
+    primary:
+      'bg-linear-to-b from-[#3f66ec] to-[#2147cf] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25),0_1px_2px_rgb(19_27_51/0.2),0_8px_18px_-8px_rgb(37_80_224/0.6)] hover:brightness-110 disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none',
+    secondary: 'border border-slate-300 bg-sheet text-slate-800 shadow-[0_1px_2px_rgb(19_27_51/0.06)] hover:border-edge hover:bg-slate-50 disabled:text-slate-400',
     ghost: 'text-slate-600 hover:bg-slate-100',
-    danger: 'bg-rose-600 text-white hover:bg-rose-700',
+    danger: 'bg-danger text-white hover:bg-[#b01f3a]',
   }[variant];
   return (
     <button
       className={cn(
-        'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition disabled:cursor-not-allowed',
-        size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm',
+        'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:active:scale-100',
+        size === 'sm' ? 'min-h-9 px-3 py-1 text-xs' : 'min-h-11 px-4 py-2 text-sm',
         styles,
         className,
       )}
-      disabled={loading || props.disabled}
       {...props}
+      disabled={loading || disabled}
     >
       {loading ? <Spinner /> : null}
       {children}
@@ -89,11 +96,11 @@ export function Badge({
 }) {
   const tones = {
     slate: 'bg-slate-100 text-slate-700',
-    green: 'bg-emerald-50 text-emerald-700',
-    amber: 'bg-amber-50 text-amber-700',
-    red: 'bg-rose-50 text-rose-700',
-    blue: 'bg-brand-50 text-brand-700',
-    purple: 'bg-violet-50 text-violet-700',
+    green: SOFT.green,
+    amber: SOFT.amber,
+    red: 'bg-[#ffe1e6] text-[#a3142f]',
+    blue: SOFT.blue,
+    purple: SOFT.violet,
   }[tone];
   return <span className={cn('inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium', tones)}>{children}</span>;
 }
@@ -102,24 +109,24 @@ export function Stat({
   label,
   value,
   hint,
-  icon,
+  icon: Icon,
+  tone = 'blue',
 }: {
   label: string;
   value: ReactNode;
   hint?: ReactNode;
-  icon?: ReactNode;
+  icon?: LucideIcon;
+  tone?: Tone;
 }) {
   return (
-    <Card className="p-5">
+    <div className="sheet glow min-w-0 p-5" style={{ '--glow': TONE_HEX[tone] } as CSSProperties}>
       <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-          <p className="mt-2 text-2xl font-semibold text-slate-900">{value}</p>
-          {hint ? <p className="mt-1 text-xs text-slate-500">{hint}</p> : null}
-        </div>
-        {icon ? <div className="rounded-lg bg-brand-50 p-2 text-brand-600">{icon}</div> : null}
+        <p className="text-sm text-muted">{label}</p>
+        {Icon ? <Icon size={20} strokeWidth={1.75} color={TONE_HEX[tone]} aria-hidden className="shrink-0" /> : null}
       </div>
-    </Card>
+      <p className="mt-2 text-3xl font-semibold tabular-nums tracking-tight">{typeof value === 'number' ? <CountUp value={value} /> : value}</p>
+      {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
+    </div>
   );
 }
 
@@ -136,15 +143,15 @@ export function Field({
 }) {
   return (
     <label className="block" htmlFor={htmlFor}>
-      <span className="mb-1 block text-xs font-medium uppercase tracking-wide text-slate-500">{label}</span>
+      <span className="mb-1 block text-xs font-medium text-slate-600">{label}</span>
       {children}
-      {hint ? <span className="mt-1 block text-xs text-slate-400">{hint}</span> : null}
+      {hint ? <span className="mt-1 block text-xs text-slate-500">{hint}</span> : null}
     </label>
   );
 }
 
 const inputClass =
-  'w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm outline-none placeholder:text-slate-400 focus:border-brand-500 focus:ring-2 focus:ring-brand-100';
+  'min-h-11 w-full rounded-lg border border-edge/70 bg-sheet px-3 py-2 text-sm text-slate-900 shadow-[inset_0_1px_2px_rgb(19_27_51/0.05)] transition placeholder:text-slate-500 hover:border-edge';
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn(inputClass, props.className)} />;
@@ -170,13 +177,13 @@ export function EmptyState({ title, description, action }: { title: string; desc
 
 export function Alert({ tone = 'red', children }: { tone?: 'red' | 'green' | 'amber' | 'blue'; children: ReactNode }) {
   const tones = {
-    red: 'border-rose-200 bg-rose-50 text-rose-700',
-    green: 'border-emerald-200 bg-emerald-50 text-emerald-700',
-    amber: 'border-amber-200 bg-amber-50 text-amber-800',
-    blue: 'border-brand-200 bg-brand-50 text-brand-700',
+    red: 'border-[#ffc2cc] bg-[#fff0f2] text-[#a3142f]',
+    green: 'border-[#a6e3c6] bg-green-soft text-green-ink',
+    amber: 'border-[#f5d480] bg-amber-soft text-amber-ink',
+    blue: 'border-brand-200 bg-blue-soft text-blue-ink',
   }[tone];
   return (
-    <div role="status" className={cn('rounded-lg border px-3 py-2 text-sm', tones)}>
+    <div role={tone === 'red' ? 'alert' : 'status'} className={cn('rounded-xl border px-4 py-2.5 text-sm', tones)}>
       {children}
     </div>
   );
@@ -185,7 +192,7 @@ export function Alert({ tone = 'red', children }: { tone?: 'red' | 'green' | 'am
 export function Table({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <div className="overflow-x-auto">
-      <table className={cn('w-full min-w-[560px] border-collapse text-left text-sm', className)}>{children}</table>
+      <table className={cn('w-full min-w-[560px] border-collapse text-left text-sm [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-slate-50', className)}>{children}</table>
     </div>
   );
 }
@@ -194,7 +201,7 @@ export function Th({ children, className }: { children?: ReactNode; className?: 
   return (
     <th
       className={cn(
-        'border-b border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs font-semibold uppercase tracking-wide text-slate-500',
+        'border-b border-rule px-5 py-3 text-xs font-medium text-muted',
         className,
       )}
     >
@@ -204,7 +211,7 @@ export function Th({ children, className }: { children?: ReactNode; className?: 
 }
 
 export function Td({ children, className }: { children?: ReactNode; className?: string }) {
-  return <td className={cn('border-b border-slate-100 px-4 py-3 align-middle text-slate-700', className)}>{children}</td>;
+  return <td className={cn('border-b border-rule/70 px-5 py-3.5 align-middle text-slate-700 [tr:last-child>&]:border-0', className)}>{children}</td>;
 }
 
 export function Modal({
@@ -220,36 +227,33 @@ export function Modal({
   children: ReactNode;
   width?: string;
 }) {
-  const titleId = useId();
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose();
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
-
-  if (!open) return null;
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-slate-900/40 p-4 sm:items-center">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        className={cn('w-full rounded-xl border border-slate-200 bg-white shadow-xl', width)}
-      >
-        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3">
-          <h3 id={titleId} className="text-sm font-semibold text-slate-900">
-            {title}
-          </h3>
-          <button onClick={onClose} aria-label="Close dialog" className="rounded p-1 text-slate-400 hover:bg-slate-100">
-            ✕
-          </button>
-        </div>
-        <div className="max-h-[75vh] overflow-y-auto px-5 py-4">{children}</div>
-      </div>
-    </div>
+    <ModalOverlay
+      isOpen={open}
+      onOpenChange={(isOpen) => {
+        if (!isOpen) onClose();
+      }}
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#0d1330]/50 p-4 backdrop-blur-sm sm:items-center"
+    >
+      <AriaModal className={cn('w-full rounded-2xl border border-rule bg-sheet shadow-float', width)}>
+        <Dialog className="outline-none">
+          <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-3">
+            <Heading slot="title" className="text-base font-semibold text-ink">
+              {title}
+            </Heading>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close dialog"
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-lg text-muted hover:bg-slate-100"
+            >
+              <X size={20} strokeWidth={1.75} aria-hidden />
+            </button>
+          </div>
+          <div className="max-h-[75vh] overflow-y-auto px-5 py-4">{children}</div>
+        </Dialog>
+      </AriaModal>
+    </ModalOverlay>
   );
 }
 
@@ -262,6 +266,15 @@ export function Tabs<T extends string>({
   active: T;
   onChange: (id: T) => void;
 }) {
+  function onKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const index = (tabs.findIndex((tab) => tab.id === active) + step + tabs.length) % tabs.length;
+    onChange(tabs[index].id);
+    (event.currentTarget.parentElement?.children[index] as HTMLElement | undefined)?.focus();
+  }
+
   return (
     <div className="flex gap-1 overflow-x-auto border-b border-slate-200" role="tablist">
       {tabs.map((tab) => (
@@ -269,11 +282,13 @@ export function Tabs<T extends string>({
           key={tab.id}
           role="tab"
           aria-selected={active === tab.id}
+          tabIndex={active === tab.id ? 0 : -1}
+          onKeyDown={onKeyDown}
           onClick={() => onChange(tab.id)}
           className={cn(
             'whitespace-nowrap border-b-2 px-4 py-2.5 text-sm font-medium transition',
             active === tab.id
-              ? 'border-brand-600 text-brand-700'
+              ? 'border-action text-action'
               : 'border-transparent text-slate-500 hover:border-slate-300 hover:text-slate-700',
           )}
         >
@@ -303,7 +318,7 @@ export function PageHeader({
       {back}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
+          <h1 className="text-3xl font-semibold text-ink">{title}</h1>
           {description ? <p className="mt-1 max-w-2xl text-sm text-slate-500">{description}</p> : null}
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}

@@ -378,6 +378,9 @@ async function run(): Promise<void> {
     [courseIds['CS703']]: teacherSwarup,
     [courseIds['CS704']]: teacherRita,
   };
+  // Both sections share teachers, so section B runs one slot later in its own rooms.
+  const slotFor = (sectionId: number, index: number) => slots[index + (sectionId === sectionB ? 1 : 0)];
+  const floorFor = (sectionId: number) => (sectionId === sectionB ? 300 : 200);
   for (const sectionId of [sectionA, sectionB]) {
     for (const [index, courseId] of enrolledCourses.entries()) {
       await id(
@@ -387,9 +390,9 @@ async function run(): Promise<void> {
         teachersByCourse[courseId],
         currentSemester,
         index === 3 ? 5 : index + 1,
-        slots[index][0],
-        slots[index][1],
-        `CSE-${201 + index}`,
+        slotFor(sectionId, index)[0],
+        slotFor(sectionId, index)[1],
+        `CSE-${floorFor(sectionId) + 1 + index}`,
       );
     }
   }
@@ -403,9 +406,9 @@ async function run(): Promise<void> {
       teacherBarun,
       currentSemester,
       1,
-      '11:15',
-      '12:15',
-      'CSE-202',
+      slotFor(sectionId, 2)[0],
+      slotFor(sectionId, 2)[1],
+      `CSE-${floorFor(sectionId) + 2}`,
     );
   }
 
@@ -422,7 +425,7 @@ async function run(): Promise<void> {
           sectionId,
           teacherId,
           daysAgo(week * 7 - courseIndex),
-          slots[courseIndex][0],
+          slotFor(sectionId, courseIndex)[0],
           `Week ${7 - week}: lecture and problem solving`,
           'completed',
         );
@@ -602,6 +605,48 @@ async function run(): Promise<void> {
     false,
   );
 
+  // ---- A class to mark today and an open quiz ------------------------------
+  for (const sectionId of [sectionA, sectionB]) {
+    await id(
+      'INSERT INTO class_sessions (course_id, section_id, teacher_id, session_date, start_time, topic) VALUES (?, ?, ?, ?, ?, ?)',
+      courseIds['CS701'],
+      sectionId,
+      teacherBarun,
+      daysAgo(0),
+      slotFor(sectionId, 0)[0],
+      'Retrieval-augmented generation',
+    );
+    const questions = [
+      ['mcq', 'What does each token produce in self-attention?', [['a', 'Query, key and value vectors'], ['b', 'One label'], ['c', 'A decision tree']], ['a']],
+      ['true_false', 'Positional encodings tell the model the order of tokens.', [], ['true']],
+      ['multiple_select', 'Which of these are decoder-only or encoder-only models?', [['a', 'GPT'], ['b', 'BERT'], ['c', 'k-means']], ['a', 'b']],
+    ] as const;
+    const quizId = await id(
+      `INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, instructions, start_at, end_at,
+         duration_minutes, total_marks, result_visibility, is_published)
+       VALUES (?, ?, ?, ?, ?, ?, now(), now() + interval '5 days', 15, ?, 'immediate', TRUE)`,
+      courseIds['CS701'],
+      sectionId,
+      currentSemester,
+      teacherBarun,
+      'Unit 3 check: attention',
+      'Three short questions on the Unit 3 notes.',
+      questions.length * 2,
+    );
+    for (const [position, [type, prompt, options, correct]] of questions.entries()) {
+      await id(
+        `INSERT INTO quiz_questions (quiz_id, type, prompt, options, correct_answers, marks, position)
+         VALUES (?, ?, ?, ?::jsonb, ?::jsonb, 2, ?)`,
+        quizId,
+        type,
+        prompt,
+        JSON.stringify(options.map(([key, text]) => ({ key, text }))),
+        JSON.stringify(correct),
+        position,
+      );
+    }
+  }
+
   // ---- Exams --------------------------------------------------------------
   for (const sectionId of [sectionA, sectionB]) {
     for (const [index, courseId] of enrolledCourses.entries()) {
@@ -614,7 +659,7 @@ async function run(): Promise<void> {
         daysAhead(14 + index * 2),
         index % 2 === 0 ? '10:00' : '14:00',
         120,
-        `Exam Hall ${index + 1}`,
+        `Exam Hall ${index + 1}${sectionId === sectionB ? 'B' : 'A'}`,
         teachersByCourse[courseId],
       );
     }

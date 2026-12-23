@@ -1,7 +1,13 @@
+import { ClipboardCheck, Download, FileText, Trophy } from 'lucide-react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Reveal, RevealItem } from '../components/motion';
+import { IconButton, SearchField } from '../components/parts';
+import { IconChip, glow } from '../components/Tile';
+import { Alert, Button, LoadingBlock, useAsync } from '../components/ui';
 import { api } from '../lib/api';
-import { Alert, Button, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Table, Td, Th, useAsync } from '../components/ui';
 import { formatDate } from '../lib/format';
+import { TONE_HEX } from '../lib/tones';
 
 interface Resource {
   id: number;
@@ -73,133 +79,86 @@ export default function DocumentsPage() {
     URL.revokeObjectURL(url);
   }
 
+  const [query, setQuery] = useState('');
+  const files = (resources.data?.resources ?? []).filter((row) => `${row.title} ${row.code} ${row.file_name}`.toLowerCase().includes(query.toLowerCase()));
+
   return (
     <div>
-      <PageHeader
-        title="My documents"
-        description="Your own materials, feedback, attendance report and result sheet. Files from other students are never shown."
-      />
+      <h1 className="text-3xl font-semibold">Documents</h1>
+      <p className="mt-0.5 text-muted">Your official papers and every note shared with you.</p>
 
-      <div className="mb-4 grid gap-3 sm:grid-cols-3">
-        <Card className="p-4">
-          <p className="text-sm font-semibold text-slate-900">Result sheet</p>
-          <p className="mt-1 text-xs text-slate-500">Open your published marks, then print or save as PDF from the browser.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Link to="/results">
-              <Button size="sm" variant="secondary">Open result sheet</Button>
-            </Link>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void api.download('/results/me/pdf', 'result-sheet.pdf')}
-            >
-              Download PDF
-            </Button>
+      <Reveal className="mt-5 grid gap-5 md:grid-cols-2">
+        <RevealItem className="sheet glow flex flex-wrap items-center gap-5 p-6" style={glow('amber')}>
+          <Trophy size={26} strokeWidth={1.5} color={TONE_HEX.amber} aria-hidden />
+          <div className="min-w-40 flex-1">
+            <h2 className="text-lg font-semibold">Result sheet</h2>
+            <p className="text-sm text-muted">Your published marks.</p>
           </div>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm font-semibold text-slate-900">Attendance report</p>
-          <p className="mt-1 text-xs text-slate-500">Download your own marked sessions as a CSV file.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" variant="secondary" onClick={downloadAttendance} disabled={!attendance.data}>
-              Download CSV
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void api.download('/attendance/me/pdf', 'attendance-report.pdf')}
-            >
-              Download PDF
-            </Button>
+          <Button variant="secondary" onClick={() => void api.download('/results/me/pdf', 'result-sheet.pdf')}>
+            <Download size={17} aria-hidden />
+            PDF
+          </Button>
+        </RevealItem>
+        <RevealItem className="sheet glow flex flex-wrap items-center gap-5 p-6" style={glow('green')}>
+          <ClipboardCheck size={26} strokeWidth={1.5} color={TONE_HEX.green} aria-hidden />
+          <div className="min-w-40 flex-1">
+            <h2 className="text-lg font-semibold">Attendance report</h2>
+            <p className="text-sm text-muted">Every class marked for you.</p>
           </div>
-        </Card>
-        <Card className="p-4">
-          <p className="text-sm font-semibold text-slate-900">Academic notices</p>
-          <p className="mt-1 text-xs text-slate-500">Institution, department and course announcements.</p>
-          <Link to="/announcements">
-            <Button size="sm" className="mt-3" variant="secondary">Open notices</Button>
-          </Link>
-        </Card>
+          <span className="flex gap-2">
+            <Button variant="secondary" onClick={() => void api.download('/attendance/me/pdf', 'attendance-report.pdf')}>
+              <Download size={17} aria-hidden />
+              PDF
+            </Button>
+            <Button variant="secondary" onClick={downloadAttendance} disabled={!attendance.data}>
+              CSV
+            </Button>
+          </span>
+        </RevealItem>
+      </Reveal>
+
+      <div className="mb-3 mt-8 flex flex-wrap items-center justify-between gap-3">
+        <h2 className="text-lg font-semibold">Course notes</h2>
+        <SearchField aria-label="Search notes" placeholder="Title or course" value={query} onChange={(event) => setQuery(event.target.value)} className="w-full sm:w-72" />
       </div>
+      {resources.loading ? <LoadingBlock /> : null}
+      {resources.error ? <Alert>{resources.error}</Alert> : null}
+      {resources.data && files.length === 0 ? <p className="text-muted">{query ? 'No note matches your search.' : 'Your teachers have not shared notes yet.'}</p> : null}
+      <Reveal key={resources.data ? 'files' : 'waiting'} className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {files.map((resource) => (
+          <RevealItem key={resource.id} className="sheet flex items-center gap-4 p-4">
+            <IconChip icon={FileText} tone="blue" className="h-11 w-11" />
+            <div className="min-w-0 flex-1">
+              <p className="truncate font-medium" title={resource.title}>
+                {resource.title}
+              </p>
+              <p className="truncate text-xs text-muted">
+                {resource.code}, {sizeOf(resource.size_bytes)}, {formatDate(resource.created_at)}
+              </p>
+            </div>
+            <IconButton label={`Download ${resource.title}`} icon={Download} onClick={() => void api.download(`/resources/${resource.id}/download`, resource.file_name)} />
+          </RevealItem>
+        ))}
+      </Reveal>
 
-      <Card className="mb-4">
-        <CardHeader title="Course materials" subtitle="Only resources for your enrolled courses" />
-        {resources.loading ? <LoadingBlock /> : null}
-        {resources.error ? <Alert>{resources.error}</Alert> : null}
-        {(resources.data?.resources ?? []).length === 0 && !resources.loading ? (
-          <EmptyState title="No materials" description="Your teachers have not uploaded files yet." />
-        ) : null}
-        {(resources.data?.resources ?? []).length > 0 ? (
-          <Table className="min-w-[640px]">
-            <thead>
-              <tr>
-                <Th>Title</Th>
-                <Th>Course</Th>
-                <Th>Size</Th>
-                <Th>Uploaded</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {(resources.data?.resources ?? []).map((resource) => (
-                <tr key={resource.id}>
-                  <Td>
-                    <p className="font-medium text-slate-800">{resource.title}</p>
-                    <p className="text-xs text-slate-500">{resource.file_name}</p>
-                  </Td>
-                  <Td className="text-xs">{resource.code}</Td>
-                  <Td className="text-xs">{sizeOf(resource.size_bytes)}</Td>
-                  <Td className="text-xs">{formatDate(resource.created_at)}</Td>
-                  <Td>
-                    <button
-                      className="text-xs font-medium text-brand-600 hover:underline"
-                      onClick={() => void api.download(`/resources/${resource.id}/download`, resource.file_name)}
-                    >
-                      Download
-                    </button>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : null}
-      </Card>
-
-      <Card>
-        <CardHeader title="Assignment feedback" subtitle="Teacher-reviewed submissions only" />
-        {assignments.loading ? <LoadingBlock /> : null}
-        {assignments.error ? <Alert>{assignments.error}</Alert> : null}
-        {reviewed.length === 0 && !assignments.loading ? (
-          <EmptyState title="No reviewed work" description="Feedback appears after your teacher marks a submission." />
-        ) : null}
-        {reviewed.length > 0 ? (
-          <Table className="min-w-[640px]">
-            <thead>
-              <tr>
-                <Th>Assignment</Th>
-                <Th>Course</Th>
-                <Th>Marks</Th>
-                <Th>Feedback</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {reviewed.map((row) => (
-                <tr key={row.id}>
-                  <Td>
-                    <Link to={`/assignments/${row.id}`} className="font-medium text-slate-800 hover:text-brand-700">
-                      {row.title}
-                    </Link>
-                    <p className="text-xs text-slate-500">Due {formatDate(row.due_at)}</p>
-                  </Td>
-                  <Td className="text-xs">{row.code}</Td>
-                  <Td className="text-xs">{row.marks ?? '—'} / {row.max_marks}</Td>
-                  <Td className="max-w-sm text-xs text-slate-500">{row.feedback || '—'}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        ) : null}
-      </Card>
+      <h2 className="mb-3 mt-8 text-lg font-semibold">Feedback on your work</h2>
+      {assignments.error ? <Alert>{assignments.error}</Alert> : null}
+      {assignments.data && reviewed.length === 0 ? <p className="text-muted">Feedback appears here after your teacher marks your work.</p> : null}
+      <div className="grid gap-4 md:grid-cols-2">
+        {reviewed.map((row) => (
+          <Link key={row.id} to={`/assignments/${row.id}`} className="sheet lift block p-5">
+            <p className="flex items-baseline justify-between gap-3">
+              <span className="font-medium leading-snug">{row.title}</span>
+              <span className="shrink-0 font-semibold tabular-nums">
+                {row.marks}
+                <span className="text-sm font-normal text-muted"> / {row.max_marks}</span>
+              </span>
+            </p>
+            <p className="mt-2 text-sm text-slate-700">{row.feedback || 'No written feedback.'}</p>
+            <p className="mt-3 text-xs text-muted">{row.code}</p>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }

@@ -2,7 +2,8 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { asyncHandler } from '../http.js';
 import { authenticate } from '../middleware/auth.js';
-import { scopeFor } from '../services/access.js';
+import { readableResourceFilter, scopeFor } from '../services/access.js';
+import { loadSettings } from '../services/settings.js';
 
 export const dashboardRouter = Router();
 dashboardRouter.use(authenticate);
@@ -18,6 +19,72 @@ async function attendanceRate(studentId: number): Promise<number | null> {
   const eligible = row?.eligible ?? 0;
   if (!eligible) return null;
   return Math.round(((row?.attended ?? 0) / eligible) * 1000) / 10;
+}
+
+interface OpenWork {
+  kind: 'assignment' | 'quiz';
+  id: number;
+  title: string;
+  course_code: string;
+  due_at: string;
+  marks: number;
+  in_progress: boolean;
+}
+
+/**
+ * Work the student can still do, in the order to do it: a running quiz, then the
+ * nearest deadline, then assignments that are already late.
+ */
+function openWork(studentId: number): Promise<OpenWork[]> {
+  return db.all<OpenWork>(
+    `SELECT * FROM (
+       SELECT 'assignment' AS kind, a.id, a.title, c.code AS course_code, a.due_at,
+              a.max_marks AS marks, FALSE AS in_progress
+         FROM assignments a
+         JOIN enrollments e ON e.course_id = a.course_id AND e.section_id = a.section_id
+                           AND e.student_id = ? AND e.status = 'active'
+         JOIN courses c ON c.id = a.course_id
+        WHERE a.due_at > now() - interval '14 days'
+          AND NOT EXISTS (SELECT 1 FROM submissions s WHERE s.assignment_id = a.id AND s.student_id = e.student_id)
+       UNION ALL
+       SELECT 'quiz', q.id, q.title, c.code, COALESCE(run.expires_at, q.end_at), q.total_marks, run.id IS NOT NULL
+         FROM quizzes q
+         JOIN enrollments e ON e.course_id = q.course_id AND e.section_id = q.section_id
+                           AND e.student_id = ? AND e.status = 'active'
+         JOIN courses c ON c.id = q.course_id
+         LEFT JOIN quiz_attempts run ON run.quiz_id = q.id AND run.student_id = e.student_id
+                                    AND run.status = 'in_progress' AND run.expires_at > now()
+        WHERE q.is_published AND q.start_at <= now() AND q.end_at > now()
+          AND (run.id IS NOT NULL OR NOT EXISTS (
+                SELECT 1 FROM quiz_attempts done WHERE done.quiz_id = q.id AND done.student_id = e.student_id))
+     ) work
+     ORDER BY in_progress DESC, due_at < now(), due_at LIMIT 8`,
+    [studentId, studentId],
+  );
+}
+
+/** Every marked class per course, oldest first, so an absence shows when it happened. */
+async function attendanceStrips(studentId: number) {
+  const rows = await db.all<{ course_id: number; code: string; title: string; date: string | null; status: string | null }>(
+    `SELECT c.id AS course_id, c.code, c.title, m.session_date AS date, m.status
+       FROM enrollments e
+       JOIN courses c ON c.id = e.course_id
+       LEFT JOIN LATERAL (
+         SELECT cs.session_date, cs.start_time, a.status
+           FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
+          WHERE a.student_id = e.student_id AND cs.course_id = e.course_id AND cs.status = 'completed'
+       ) m ON TRUE
+      WHERE e.student_id = ? AND e.status = 'active'
+      ORDER BY c.code, m.session_date, m.start_time`,
+    [studentId],
+  );
+  const courses = new Map<number, { course_id: number; code: string; title: string; marks: Array<{ date: string; status: string }> }>();
+  for (const { date, status, ...course } of rows) {
+    const entry = courses.get(course.course_id) ?? { ...course, marks: [] };
+    if (date && status) entry.marks.push({ date, status });
+    courses.set(course.course_id, entry);
+  }
+  return [...courses.values()];
 }
 
 function localDate(date: Date): string {
@@ -50,7 +117,7 @@ dashboardRouter.get(
         `SELECT e.*, c.code, c.title AS course_title FROM exams e
            JOIN courses c ON c.id = e.course_id
            JOIN enrollments en ON en.course_id = e.course_id AND en.section_id = e.section_id
-          WHERE en.student_id = ? AND e.exam_date >= ?
+          WHERE en.student_id = ? AND en.status = 'active' AND e.is_published AND e.exam_date >= ?
           ORDER BY e.exam_date, e.start_time LIMIT 5`,
         [user.id, today],
       );
@@ -65,11 +132,12 @@ dashboardRouter.get(
           ORDER BY a.due_at DESC LIMIT 8`,
         [user.id],
       );
+      const readable = readableResourceFilter(user, 'r');
       const resourceCount = await db.one<{ n: number }>(
         `SELECT COUNT(*) AS n FROM resources r
-           JOIN enrollments e ON e.course_id = r.course_id
-          WHERE e.student_id = ? AND e.status = 'active' AND r.audience IN ('students','all')`,
-        [user.id],
+          WHERE r.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ? AND status = 'active')
+            AND ${readable.sql}`,
+        [user.id, ...readable.params],
       );
       const todayClasses =
         dayOfWeek === 0
@@ -101,7 +169,9 @@ dashboardRouter.get(
       );
       const upcomingQuizzes = await db.all(
         `SELECT q.id, q.title, q.end_at, q.duration_minutes, q.total_marks,
-                c.code, a.status AS attempt_status, a.score
+                c.code, a.status AS attempt_status,
+                CASE WHEN a.status <> 'in_progress' AND (q.results_released OR q.result_visibility = 'immediate')
+                     THEN a.score END AS score
            FROM quizzes q
            JOIN enrollments e ON e.course_id = q.course_id AND e.section_id = q.section_id
                              AND e.student_id = ? AND e.status = 'active'
@@ -158,6 +228,9 @@ dashboardRouter.get(
           ? { number: currentSemester.number, academic_year: currentSemester.academic_year }
           : null,
         today_classes: todayClasses,
+        open_work: await openWork(user.id),
+        attendance: await attendanceStrips(user.id),
+        attendance_required: (await loadSettings()).attendance_warning_percent,
       });
       return;
     }
@@ -183,8 +256,8 @@ dashboardRouter.get(
         [user.id, new Date().getDay() === 0 ? 7 : new Date().getDay()],
       );
       const sessionsNeedingMarks = await db.all(
-        `SELECT cs.id, cs.session_date, cs.topic, c.code
-           FROM class_sessions cs JOIN courses c ON c.id = cs.course_id
+        `SELECT cs.id, cs.course_id, cs.section_id, cs.session_date, cs.topic, c.code, s.name AS section_name
+           FROM class_sessions cs JOIN courses c ON c.id = cs.course_id JOIN sections s ON s.id = cs.section_id
           WHERE cs.teacher_id = ? AND cs.status = 'scheduled' AND cs.session_date <= ?
           ORDER BY cs.session_date DESC LIMIT 5`,
         [user.id, today],

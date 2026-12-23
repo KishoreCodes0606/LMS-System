@@ -576,11 +576,21 @@ catalogRouter.get(
     } else {
       const ids = scope.courseIds.length ? scope.courseIds : [-1];
       const placeholders = ids.map(() => '?').join(',');
+      // Students and teachers belong to a class: one course in one section.
+      const { role, id: userId } = req.user!;
+      const ownClass =
+        role === 'student'
+          ? `AND EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id = ? AND e.course_id = t.course_id
+                            AND e.section_id = t.section_id AND e.status = 'active')`
+          : role === 'teacher'
+            ? `AND EXISTS (SELECT 1 FROM faculty_courses fc WHERE fc.teacher_id = ? AND fc.course_id = t.course_id
+                            AND fc.section_id = t.section_id)`
+            : '';
       rows = await db.all(
-        `${base} WHERE t.course_id IN (${placeholders})
+        `${base} WHERE t.course_id IN (${placeholders}) ${ownClass}
            AND (?::int IS NULL OR t.section_id = ?::int)
          ORDER BY t.day_of_week, t.start_time`,
-        [...ids, sectionId, sectionId],
+        [...ids, ...(ownClass ? [userId] : []), sectionId, sectionId],
       );
     }
     res.json({ timetable: rows });

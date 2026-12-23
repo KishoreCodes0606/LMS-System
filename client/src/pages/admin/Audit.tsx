@@ -1,21 +1,11 @@
+import { Check, KeyRound, LogIn, Pencil, Plus, Power, Search, Send, Trash2, type LucideIcon } from 'lucide-react';
 import { useState } from 'react';
+import { Reveal, RevealItem } from '../../components/motion';
+import { SearchField } from '../../components/parts';
+import { IconChip } from '../../components/Tile';
+import { Alert, Button, EmptyState, LoadingBlock, Select, useAsync } from '../../components/ui';
 import { api } from '../../lib/api';
-import {
-  Alert,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  Input,
-  LoadingBlock,
-  PageHeader,
-  Select,
-  Table,
-  Td,
-  Th,
-  useAsync,
-} from '../../components/ui';
-import { formatDateTime } from '../../lib/format';
+import type { Tone } from '../../lib/tones';
 
 interface Log {
   id: number;
@@ -44,6 +34,65 @@ const TARGETS = [
   'grade',
 ];
 
+const LOOK: Record<string, { icon: LucideIcon; tone: Tone }> = {
+  create: { icon: Plus, tone: 'green' },
+  update: { icon: Pencil, tone: 'blue' },
+  delete: { icon: Trash2, tone: 'orange' },
+  publish: { icon: Send, tone: 'violet' },
+  unpublish: { icon: Send, tone: 'amber' },
+  activate: { icon: Power, tone: 'green' },
+  login: { icon: LogIn, tone: 'sky' },
+  submit: { icon: Send, tone: 'orange' },
+  start: { icon: Power, tone: 'violet' },
+  open: { icon: Power, tone: 'green' },
+  close: { icon: Power, tone: 'amber' },
+  check_in: { icon: Check, tone: 'green' },
+  grade: { icon: Check, tone: 'amber' },
+  evaluate: { icon: Check, tone: 'amber' },
+  review: { icon: Check, tone: 'violet' },
+  reset_password: { icon: KeyRound, tone: 'amber' },
+};
+
+/** What a person did, as a verb. An action that is not listed is shown as it is stored. */
+const VERB: Record<string, string> = {
+  create: 'created',
+  update: 'updated',
+  delete: 'deleted',
+  publish: 'published',
+  unpublish: 'unpublished',
+  activate: 'activated',
+  grade: 'marked',
+  evaluate: 'marked',
+  start: 'started',
+  submit: 'submitted',
+  open: 'opened',
+  close: 'closed',
+  check_in: 'checked in to',
+  reset_password: 'reset the password of',
+  export: 'downloaded',
+  review: 'reviewed',
+  attendance_save: 'saved attendance for',
+  password_change: 'changed the password of',
+  enroll: 'enrolled a student in',
+  unenroll: 'removed a student from',
+  seed: 'loaded demo data into',
+};
+
+function headline(log: Log): string {
+  const actor = log.actor ?? 'System';
+  if (log.action === 'login') return `${actor} signed in`;
+  const record = log.target_type.replace(/_/g, ' ');
+  return `${actor} ${VERB[log.action] ?? log.action.replace(/_/g, ' ')} ${record}${log.target_id ? ` ${log.target_id}` : ''}`;
+}
+
+/** A list of changed columns reads as "Changed full name, phone". */
+function detail(log: Log): string {
+  if (!log.summary || log.action === 'login') return '';
+  return /^[a-z_]+(,[a-z_]+)*$/.test(log.summary) ? `Changed ${log.summary.replace(/,/g, ', ').replace(/_/g, ' ')}` : log.summary;
+}
+
+const sentence = (value: string) => (value.charAt(0).toUpperCase() + value.slice(1)).replace(/_/g, ' ');
+
 export default function AuditPage() {
   const [action, setAction] = useState('');
   const [target, setTarget] = useState('');
@@ -60,93 +109,103 @@ export default function AuditPage() {
 
   const filtered = submitted.action || submitted.target || submitted.query;
 
+  const days = [...new Set((data?.logs ?? []).map((log) => new Date(log.created_at).toDateString()))];
+
   return (
     <div>
-      <PageHeader
-        title="Audit log"
-        description="Sensitive actions: role changes, attendance edits, grade changes, publication, settings and account changes."
-      />
-      {loading ? <LoadingBlock /> : null}
-      {error ? <Alert>{error}</Alert> : null}
-      <Card>
-        <CardHeader
-          title={filtered ? 'Filtered events' : 'Latest 200 events'}
-          subtitle="Search by administrator, summary text or record id."
-        />
-        <form
-          className="grid gap-3 border-b border-slate-100 px-5 py-4 sm:grid-cols-2 lg:grid-cols-[160px_180px_1fr_auto]"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setSubmitted({ action, target, query });
+      <h1 className="text-3xl font-semibold">Audit log</h1>
+      <p className="mt-0.5 text-muted">Who changed what, and when. Entries cannot be edited.</p>
+      <form
+        className="sheet mt-5 flex flex-wrap items-center gap-3 p-4"
+        onSubmit={(event) => {
+          event.preventDefault();
+          setSubmitted({ action, target, query });
+        }}
+      >
+        <SearchField aria-label="Search the log" placeholder="Person, record or number" value={query} onChange={(event) => setQuery(event.target.value)} className="min-w-52 flex-1" />
+        <Select
+          value={action}
+          onChange={(event) => {
+            setAction(event.target.value);
+            setSubmitted({ action: event.target.value, target, query });
           }}
+          aria-label="Action"
+          className="w-auto!"
         >
-          <Select value={action} onChange={(event) => setAction(event.target.value)} aria-label="Filter by action">
-            <option value="">All actions</option>
-            {ACTIONS.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </Select>
-          <Select value={target} onChange={(event) => setTarget(event.target.value)} aria-label="Filter by record type">
-            <option value="">All record types</option>
-            {TARGETS.map((value) => (
-              <option key={value} value={value}>
-                {value}
-              </option>
-            ))}
-          </Select>
-          <Input
-            placeholder="Search actor, summary or record id"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            aria-label="Search audit log"
-          />
-          <div className="flex gap-2">
-            <Button type="submit">Apply</Button>
-            <Button
-              type="button"
-              variant="secondary"
-              onClick={() => {
-                setAction('');
-                setTarget('');
-                setQuery('');
-                setSubmitted({ action: '', target: '', query: '' });
-              }}
-            >
-              Clear
-            </Button>
-          </div>
-        </form>
-        {(data?.logs.length ?? 0) === 0 && !loading ? <EmptyState title="No matching audit events" /> : null}
-        {data && data.logs.length > 0 ? (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Time</Th>
-                <Th>Actor</Th>
-                <Th>Action</Th>
-                <Th>Target</Th>
-                <Th>Summary</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {data.logs.map((log) => (
-                <tr key={log.id}>
-                  <Td className="whitespace-nowrap text-xs">{formatDateTime(log.created_at)}</Td>
-                  <Td className="text-xs">{log.actor ?? 'System'}</Td>
-                  <Td className="text-xs font-medium text-slate-800">{log.action}</Td>
-                  <Td className="text-xs">
-                    {log.target_type}
-                    {log.target_id ? ` #${log.target_id}` : ''}
-                  </Td>
-                  <Td className="text-xs text-slate-500">{log.summary || '—'}</Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
+          <option value="">All actions</option>
+          {ACTIONS.map((value) => (
+            <option key={value} value={value}>
+              {sentence(value)}
+            </option>
+          ))}
+        </Select>
+        <Select
+          value={target}
+          onChange={(event) => {
+            setTarget(event.target.value);
+            setSubmitted({ action, target: event.target.value, query });
+          }}
+          aria-label="Record type"
+          className="w-auto!"
+        >
+          <option value="">All records</option>
+          {TARGETS.map((value) => (
+            <option key={value} value={value}>
+              {sentence(value)}
+            </option>
+          ))}
+        </Select>
+        <Button type="submit">Search</Button>
+        {filtered ? (
+          <Button
+            type="button"
+            variant="ghost"
+            onClick={() => {
+              setAction('');
+              setTarget('');
+              setQuery('');
+              setSubmitted({ action: '', target: '', query: '' });
+            }}
+          >
+            Clear
+          </Button>
         ) : null}
-      </Card>
+      </form>
+      {loading && !data ? <LoadingBlock /> : null}
+      {error ? <div className="mt-4"><Alert>{error}</Alert></div> : null}
+      {data?.logs.length === 0 ? (
+        <div className="sheet mt-5">
+          <EmptyState title="Nothing matches" description="Try a different person, action or record." />
+        </div>
+      ) : null}
+
+      <Reveal key={JSON.stringify(submitted) + (data ? 'ready' : '')} className="mt-6 space-y-7">
+        {days.map((day) => (
+          <RevealItem key={day}>
+            <h2 className="mb-2 px-1 text-sm text-muted">{new Date(day).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</h2>
+            <ol className="sheet divide-y divide-rule/70">
+              {data!.logs
+                .filter((log) => new Date(log.created_at).toDateString() === day)
+                .map((log) => {
+                  const look = LOOK[log.action] ?? { icon: Search, tone: 'sky' as Tone };
+                  return (
+                    <li key={log.id} className="flex items-start gap-4 px-5 py-3.5">
+                      <IconChip icon={look.icon} tone={look.tone} className="h-9 w-9" />
+                      <div className="min-w-0 flex-1">
+                        <p className="break-words text-sm font-medium leading-snug">{headline(log)}</p>
+                        {detail(log) ? <p className="break-words text-xs text-muted">{detail(log)}</p> : null}
+                      </div>
+                      <time dateTime={log.created_at} className="shrink-0 text-xs tabular-nums text-muted">
+                        {new Date(log.created_at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}
+                      </time>
+                    </li>
+                  );
+                })}
+            </ol>
+          </RevealItem>
+        ))}
+      </Reveal>
+      {data?.logs.length === 200 ? <p className="mt-5 text-center text-sm text-muted">Showing the latest 200. Search to find older entries.</p> : null}
     </div>
   );
 }

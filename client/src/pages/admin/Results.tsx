@@ -1,23 +1,12 @@
+import { FileClock } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
+import { Avatar } from '../../components/Avatar';
+import { Gauge, Meter } from '../../components/charts';
+import { Reveal, RevealItem } from '../../components/motion';
+import { SearchField } from '../../components/parts';
+import { Alert, Button, EmptyState, LoadingBlock, Select, cn, useAsync } from '../../components/ui';
 import { api } from '../../lib/api';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  Input,
-  LoadingBlock,
-  PageHeader,
-  Select,
-  Stat,
-  Table,
-  Td,
-  Th,
-  useAsync,
-} from '../../components/ui';
 import { formatDate } from '../../lib/format';
 
 interface StudentRow {
@@ -76,202 +65,127 @@ export default function AdminResultsPage() {
     [studentId, semesterId],
   );
 
-  const selected = (students.data?.users ?? []).find((row) => row.id === studentId);
+  const data = sheet.data;
+  const semester = data?.selected_semester;
 
   return (
     <div>
-      <PageHeader
-        title="Results"
-        description="Look up a student result sheet. Marks are entered and published from the Examinations page."
-        actions={
-          <Link to="/exams">
-            <Button variant="secondary">Examination marks</Button>
-          </Link>
-        }
-      />
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold">Results</h1>
+          <p className="mt-0.5 text-muted">Published marks, one student at a time.</p>
+        </div>
+        <Link to="/exams">
+          <Button variant="secondary">Enter exam marks</Button>
+        </Link>
+      </div>
 
-      <div className="grid gap-6 xl:grid-cols-[320px_1fr]">
-        <Card>
-          <CardHeader title="Find a student" subtitle="Search by name, email or roll number." />
-          <div className="space-y-3 p-4">
-            <Input
-              placeholder="Search students"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              aria-label="Search students"
-            />
-            {students.loading ? <LoadingBlock /> : null}
-            {students.error ? <Alert>{students.error}</Alert> : null}
-            {(students.data?.users ?? []).length === 0 && !students.loading ? (
-              <EmptyState title="No students match" />
-            ) : (
-              <ul className="max-h-[420px] divide-y divide-slate-100 overflow-y-auto">
-                {(students.data?.users ?? []).map((student) => (
-                  <li key={student.id}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setStudentId(student.id);
-                        setSemesterId('');
-                      }}
-                      className={`w-full px-1 py-2 text-left text-sm hover:bg-slate-50 ${
-                        student.id === studentId ? 'font-medium text-brand-700' : 'text-slate-700'
-                      }`}
-                    >
-                      <span className="block">{student.full_name}</span>
-                      <span className="block text-xs text-slate-500">
-                        {student.institutional_id} · {student.department_name ?? '—'}
-                      </span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </Card>
+      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[19rem_1fr]">
+        <section className="sheet p-3 xl:sticky xl:top-20" aria-label="Students">
+          <SearchField aria-label="Search students" placeholder="Name or roll number" value={query} onChange={(event) => setQuery(event.target.value)} />
+          {students.error ? <Alert>{students.error}</Alert> : null}
+          {students.data?.users.length === 0 ? <p className="p-4 text-center text-sm text-muted">No student matches.</p> : null}
+          <ul className="mt-2 max-h-64 overflow-y-auto xl:max-h-[62vh]">
+            {(students.data?.users ?? []).map((student) => (
+              <li key={student.id}>
+                <button
+                  type="button"
+                  aria-pressed={student.id === studentId}
+                  onClick={() => {
+                    setStudentId(student.id);
+                    setSemesterId('');
+                  }}
+                  className={cn('flex w-full items-center gap-3 rounded-xl p-2.5 text-left transition', student.id === studentId ? 'bg-blue-soft text-blue-ink' : 'hover:bg-slate-50')}
+                >
+                  <Avatar name={student.full_name} className="h-9 w-9" />
+                  <span className="min-w-0">
+                    <span className="block truncate text-sm font-medium">{student.full_name}</span>
+                    <span className="block truncate text-xs text-muted">{student.institutional_id}</span>
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
 
-        <div className="space-y-4">
+        <div className={cn('min-w-0 transition-opacity', sheet.loading && data && 'opacity-60')}>
           {!studentId ? (
-            <Card>
-              <EmptyState
-                title="Select a student"
-                description="The published result sheet appears here. Unpublished examination marks stay hidden."
-              />
-            </Card>
+            <div className="sheet">
+              <EmptyState title="Choose a student" description="Their published result sheet opens here." />
+            </div>
           ) : null}
-          {sheet.loading ? <LoadingBlock /> : null}
+          {sheet.loading && !data ? <LoadingBlock /> : null}
           {sheet.error ? <Alert>{sheet.error}</Alert> : null}
-
-          {sheet.data?.selected_semester ? (
-            <>
-              <Card className="p-5">
-                <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
-                    <p className="text-lg font-semibold text-slate-900">{sheet.data.student.full_name}</p>
-                    <p className="text-sm text-slate-600">
-                      {sheet.data.student.institutional_id} · {sheet.data.student.email}
-                    </p>
-                    <p className="mt-1 text-xs text-slate-500">
-                      {sheet.data.student.department_name ?? '—'} · {sheet.data.student.programme_name ?? '—'}
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <Select
-                      value={semesterId || sheet.data.selected_semester.id}
-                      onChange={(event) => setSemesterId(Number(event.target.value) || '')}
-                      aria-label="Select semester"
-                    >
-                      {sheet.data.semesters.map((semester) => (
-                        <option key={semester.id} value={semester.id}>
-                          Semester {semester.number} · {semester.academic_year}
-                        </option>
-                      ))}
-                    </Select>
-                  </div>
-                </div>
-              </Card>
-
-              <div className="grid gap-4 sm:grid-cols-3">
-                <Stat
-                  label="Recorded total"
-                  value={
-                    sheet.data.summary?.total_max_marks
-                      ? `${sheet.data.summary.total_marks} / ${sheet.data.summary.total_max_marks}`
-                      : '—'
-                  }
-                />
-                <Stat
-                  label="Percentage"
-                  value={sheet.data.summary?.percentage === null || !sheet.data.summary ? '—' : `${sheet.data.summary.percentage}%`}
-                />
-                <Stat
-                  label="Unpublished exams"
-                  value={sheet.data.pending_exams}
-                  hint="Hidden from the student until published"
-                />
-              </div>
-
-              <Card>
-                <CardHeader title="Course-wise marks" />
-                {sheet.data.courses.length === 0 ? (
-                  <EmptyState title="No courses in this semester" />
-                ) : (
-                  <Table className="min-w-[720px]">
-                    <thead>
-                      <tr>
-                        <Th>Course</Th>
-                        <Th>Assignments</Th>
-                        <Th>Examinations</Th>
-                        <Th>Total</Th>
-                        <Th>Percentage</Th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {sheet.data.courses.map((course) => (
-                        <tr key={course.course_id}>
-                          <Td>
-                            <p className="font-medium text-slate-800">{course.code}</p>
-                            <p className="text-xs text-slate-500">
-                              {course.title} · Section {course.section_name}
-                            </p>
-                          </Td>
-                          <Td className="text-xs">
-                            {course.assignments.max_marks
-                              ? `${course.assignments.marks} / ${course.assignments.max_marks}`
-                              : '—'}
-                            <p className="text-slate-500">
-                              {course.assignments.submitted} of {course.assignments.count} submitted
-                            </p>
-                          </Td>
-                          <Td className="text-xs">
-                            {course.exams.length === 0 ? (
-                              <span className="text-slate-400">Not published</span>
-                            ) : (
-                              <ul className="space-y-0.5">
-                                {course.exams.map((exam) => (
-                                  <li key={exam.exam_id}>
-                                    <span className="capitalize">{exam.exam_type.replace('_', ' ')}</span>:{' '}
-                                    <span className="font-medium text-slate-700">
-                                      {exam.marks} / {exam.max_marks}
-                                    </span>{' '}
-                                    <span className="text-slate-400">({formatDate(exam.exam_date)})</span>
-                                  </li>
-                                ))}
-                              </ul>
-                            )}
-                          </Td>
-                          <Td className="whitespace-nowrap text-sm font-medium">
-                            {course.has_marks ? `${course.total_marks} / ${course.total_max_marks}` : '—'}
-                          </Td>
-                          <Td>
-                            {course.percentage === null ? (
-                              <span className="text-slate-400">—</span>
-                            ) : (
-                              <Badge
-                                tone={
-                                  course.percentage >= 75 ? 'green' : course.percentage >= 50 ? 'amber' : 'red'
-                                }
-                              >
-                                {course.percentage}%
-                              </Badge>
-                            )}
-                          </Td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </Table>
-                )}
-              </Card>
-            </>
+          {data && !semester ? (
+            <div className="sheet">
+              <EmptyState title={`No results for ${data.student.full_name}`} description="They are not enrolled in a semester yet." />
+            </div>
           ) : null}
 
-          {selected && sheet.data && !sheet.data.selected_semester ? (
-            <Card>
-              <EmptyState
-                title={`No result records for ${selected.full_name}`}
-                description="The student has no enrolments with a semester yet."
-              />
-            </Card>
+          {data && semester ? (
+            <Reveal key={`${studentId}-${semester.id}`} className="space-y-5">
+              <RevealItem className="deep aurora flex flex-wrap items-center gap-7 rounded-3xl p-6 shadow-float sm:p-7">
+                <div className="rounded-3xl bg-white p-3 text-ink">
+                  <Gauge percent={Math.round(data.summary?.percentage ?? 0)} tone="amber" size={150}>
+                    {data.summary?.total_max_marks ? `${data.summary.total_marks} of ${data.summary.total_max_marks}` : 'No marks'}
+                  </Gauge>
+                </div>
+                <div className="min-w-52 flex-1">
+                  <h2 className="text-3xl font-semibold leading-tight tracking-tight">{data.student.full_name}</h2>
+                  <p className="mt-1 text-[#c9d2f4]">
+                    {[data.student.institutional_id, data.student.programme_name, data.student.department_name].filter(Boolean).join(', ')}
+                  </p>
+                  {data.pending_exams ? (
+                    <p className="mt-3 flex items-center gap-2 text-sm text-[#ffcf5c]">
+                      <FileClock size={16} aria-hidden />
+                      {data.pending_exams} {data.pending_exams === 1 ? 'exam is' : 'exams are'} not published yet
+                    </p>
+                  ) : null}
+                  <Select value={semesterId || semester.id} onChange={(event) => setSemesterId(Number(event.target.value) || '')} aria-label="Semester" className="mt-4 text-ink sm:w-60">
+                    {data.semesters.map((row) => (
+                      <option key={row.id} value={row.id}>
+                        Semester {row.number}, {row.academic_year}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              </RevealItem>
+              <div className="grid gap-4 md:grid-cols-2">
+                {data.courses.map((course) => (
+                  <RevealItem key={course.course_id} className="sheet p-5">
+                    <p className="flex items-start justify-between gap-3">
+                      <span>
+                        <span className="block font-medium leading-snug">{course.title}</span>
+                        <span className="text-xs text-muted">
+                          {course.code}, section {course.section_name}
+                        </span>
+                      </span>
+                      <span className="text-xl font-semibold tabular-nums">{course.percentage === null ? '–' : `${course.percentage}%`}</span>
+                    </p>
+                    <Meter percent={course.percentage ?? 0} tone="amber" className="mt-3" />
+                    <dl className="mt-4 space-y-2 text-sm">
+                      <div className="flex justify-between gap-3">
+                        <dt className="text-muted">
+                          Assignments ({course.assignments.submitted} of {course.assignments.count} handed in)
+                        </dt>
+                        <dd className="shrink-0 font-medium tabular-nums">{course.assignments.max_marks ? `${course.assignments.marks} / ${course.assignments.max_marks}` : 'Not marked'}</dd>
+                      </div>
+                      {course.exams.map((exam) => (
+                        <div key={exam.exam_id} className="flex justify-between gap-3">
+                          <dt className="text-muted first-letter:uppercase">
+                            {exam.exam_type.replace('_', ' ')}, {formatDate(exam.exam_date)}
+                          </dt>
+                          <dd className="shrink-0 font-medium tabular-nums">
+                            {exam.marks ?? '–'} / {exam.max_marks}
+                          </dd>
+                        </div>
+                      ))}
+                      {course.exams.length === 0 ? <p className="text-muted">No published exams</p> : null}
+                    </dl>
+                  </RevealItem>
+                ))}
+              </div>
+            </Reveal>
           ) : null}
         </div>
       </div>

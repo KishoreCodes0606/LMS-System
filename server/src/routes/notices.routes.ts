@@ -4,7 +4,7 @@ import { db, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canAccessCourse, canManageCourse, scopeFor } from '../services/access.js';
+import { canAccessCourse, canManageClass, scopeFor } from '../services/access.js';
 import {
   courseStudentIds,
   courseTeacherIds,
@@ -222,8 +222,13 @@ noticesRouter.get(
   '/exams',
   asyncHandler(async (req, res) => {
     const scope = await scopeFor(req.user!);
-    // Students never see an unpublished routine entry.
-    const hidden = req.user!.role === 'student' ? 'AND e.is_published = TRUE' : '';
+    const isStudent = req.user!.role === 'student';
+    // A student sees the published routine of their own section only.
+    const hidden = isStudent
+      ? `AND e.is_published = TRUE AND EXISTS (
+           SELECT 1 FROM enrollments en WHERE en.student_id = ? AND en.course_id = e.course_id
+              AND en.section_id = e.section_id AND en.status = 'active')`
+      : '';
     const base = `SELECT e.*, c.code, c.title AS course_title, s.name AS section_name
                     FROM exams e JOIN courses c ON c.id = e.course_id JOIN sections s ON s.id = e.section_id`;
     if (scope.all) {
@@ -237,7 +242,7 @@ noticesRouter.get(
       exams: await db.all(
         `${base} WHERE e.course_id IN (${ids.map(() => '?').join(',')}) ${hidden}
           ORDER BY e.exam_date, e.start_time`,
-        ids,
+        isStudent ? [...ids, req.user!.id] : ids,
       ),
     });
   }),
@@ -262,7 +267,7 @@ noticesRouter.post(
       }),
       req.body,
     );
-    if (!(await canAccessCourse(req.user!, body.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'Not your class');
     const semester = await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [
       body.section_id,
     ]);
@@ -346,11 +351,11 @@ noticesRouter.put(
     const exam = await db.one<Record<string, unknown>>('SELECT * FROM exams WHERE id = ?', [id]);
     if (!exam) throw new HttpError(404, 'Exam not found');
     const previousCourse = Number(exam.course_id);
-    if (!(await canManageCourse(req.user!, previousCourse))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, previousCourse, Number(exam.section_id)))) throw new HttpError(403, 'Not your course');
 
     const courseId = body.course_id ?? previousCourse;
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
     const sectionId = body.section_id ?? Number(exam.section_id);
+    if (!(await canManageClass(req.user!, courseId, sectionId))) throw new HttpError(403, 'Not your class');
     const section = await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [
       sectionId,
     ]);
@@ -425,7 +430,7 @@ noticesRouter.get(
       results_published: boolean;
     }>('SELECT * FROM exams WHERE id = ?', [id]);
     if (!exam) throw new HttpError(404, 'Exam not found');
-    if (!(await canManageCourse(req.user!, exam.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, exam.course_id, exam.section_id))) throw new HttpError(403, 'Not your course');
     const roster = await db.all(
       `SELECT u.id AS student_id, u.full_name, u.institutional_id, er.marks, er.graded_at
          FROM enrollments e
@@ -463,7 +468,7 @@ noticesRouter.put(
       [id],
     );
     if (!exam) throw new HttpError(404, 'Exam not found');
-    if (!(await canManageCourse(req.user!, exam.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, exam.course_id, exam.section_id))) throw new HttpError(403, 'Not your course');
 
     const roster = await db.all<{ student_id: number }>(
       `SELECT student_id FROM enrollments
@@ -516,9 +521,9 @@ noticesRouter.delete(
   requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
-    const row = await db.one<{ course_id: number }>('SELECT course_id FROM exams WHERE id = ?', [id]);
+    const row = await db.one<{ course_id: number; section_id: number }>('SELECT course_id, section_id FROM exams WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Exam not found');
-    if (!(await canAccessCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, row.course_id, row.section_id))) throw new HttpError(403, 'Not your class');
     await db.exec('DELETE FROM exams WHERE id = ?', [id]);
     res.json({ ok: true });
   }),

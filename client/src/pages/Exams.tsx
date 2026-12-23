@@ -1,26 +1,24 @@
+import { Clock, MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { confirmAction } from '../lib/confirm';
+import { Reveal, RevealItem, Segmented } from '../components/motion';
+import { DateChip, glow } from '../components/Tile';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import {
   Alert,
   Badge,
   Button,
-  Card,
-  CardHeader,
   EmptyState,
   Field,
   Input,
   LoadingBlock,
   Modal,
-  PageHeader,
   Select,
-  Table,
-  Td,
   Textarea,
-  Th,
+  cn,
   useAsync,
 } from '../components/ui';
-import { formatDate } from '../lib/format';
 
 interface Exam {
   id: number;
@@ -40,6 +38,12 @@ interface Exam {
   section_name: string;
 }
 
+function daysUntil(date: string): string {
+  const now = new Date();
+  const days = Math.round((new Date(`${date}T00:00`).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);
+  return days === 0 ? 'today' : days === 1 ? 'tomorrow' : `in ${days} days`;
+}
+
 export default function ExamsPage() {
   const { user } = useAuth();
   const { data, loading, error, reload } = useAsync(() => api.get<{ exams: Exam[] }>('/exams'), []);
@@ -48,7 +52,7 @@ export default function ExamsPage() {
   const [marksExam, setMarksExam] = useState<Exam | null>(null);
   const canPublish = user?.role === 'teacher' || user?.role === 'hod' || user?.role === 'admin';
   const canEnterMarks = user?.role === 'teacher' || user?.role === 'admin';
-  const [scope, setScope] = useState<'all' | 'upcoming' | 'past'>('all');
+  const [scope, setScope] = useState<'all' | 'upcoming' | 'past'>('upcoming');
   const [typeFilter, setTypeFilter] = useState('');
   const today = new Date().toISOString().slice(0, 10);
   const exams = (data?.exams ?? []).filter((exam) => {
@@ -58,119 +62,120 @@ export default function ExamsPage() {
     return true;
   });
 
+  const [problem, setProblem] = useState<string | null>(null);
+
   async function remove(id: number) {
-    if (!window.confirm('Remove this examination schedule?')) return;
+    setProblem(null);
+    if (!(await confirmAction({ title: 'Remove this exam?', body: 'It disappears from every student calendar.', action: 'Remove', danger: true }))) return;
     try {
       await api.del(`/exams/${id}`);
       reload();
     } catch (err) {
-      window.alert((err as Error).message);
+      setProblem((err as Error).message);
     }
   }
 
+  const next = exams.find((exam) => exam.exam_date >= today);
+  const months = [...new Set(exams.map((exam) => exam.exam_date.slice(0, 7)))];
+
   return (
     <div>
-      <PageHeader
-        title="Examinations"
-        description="Published examination schedule for your courses and sections."
-        actions={
-          <>
-            <Select value={scope} onChange={(event) => setScope(event.target.value as 'all' | 'upcoming' | 'past')} aria-label="Filter by date">
-              <option value="all">All dates</option>
-              <option value="upcoming">Upcoming</option>
-              <option value="past">Past</option>
-            </Select>
-            <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Filter by type">
-              <option value="">All types</option>
-              <option value="internal">Internal</option>
-              <option value="midterm">Midterm</option>
-              <option value="end_semester">End semester</option>
-              <option value="practical">Practical</option>
-            </Select>
-            {canPublish ? <Button onClick={() => setOpen(true)}>Publish schedule</Button> : null}
-          </>
-        }
-      />
+      {problem ? <Alert>{problem}</Alert> : null}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold">Examinations</h1>
+          <p className="mt-0.5 text-muted">{next ? `Next is ${next.course_title}, ${daysUntil(next.exam_date)}.` : 'Nothing is coming up.'}</p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Segmented
+            id="exam-pill"
+            label="Dates"
+            value={scope}
+            onChange={setScope}
+            options={[
+              { id: 'upcoming', label: 'Upcoming' },
+              { id: 'past', label: 'Past' },
+              { id: 'all', label: 'All' },
+            ]}
+          />
+          <Select value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)} aria-label="Type" className="w-auto!">
+            <option value="">All types</option>
+            <option value="internal">Internal</option>
+            <option value="midterm">Midterm</option>
+            <option value="end_semester">End semester</option>
+            <option value="practical">Practical</option>
+          </Select>
+          {canPublish ? (
+            <Button onClick={() => setOpen(true)}>
+              <Plus size={18} aria-hidden />
+              Add exam
+            </Button>
+          ) : null}
+        </div>
+      </div>
       {loading ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
-      <Card>
-        <CardHeader title="Schedule" subtitle={`${exams.length} examination${exams.length === 1 ? '' : 's'}`} />
-        {exams.length === 0 ? (
-          <EmptyState title="No examinations scheduled" description={canPublish ? 'Publish an internal, midterm or end-semester exam date.' : 'Your teachers have not published exam dates yet.'} />
-        ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Date</Th>
-                <Th>Course</Th>
-                <Th>Type</Th>
-                <Th>Time</Th>
-                <Th>Room</Th>
-                <Th>Section</Th>
-                {canPublish ? <Th>Marks</Th> : null}
-                {canPublish ? <Th /> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {exams.map((exam) => (
-                <tr key={exam.id}>
-                  <Td className="whitespace-nowrap font-medium text-slate-800">{formatDate(exam.exam_date)}</Td>
-                  <Td>
-                    <p className="text-sm">{exam.code}</p>
-                    <p className="text-xs text-slate-500">{exam.course_title}</p>
-                  </Td>
-                  <Td>
-                    <div className="flex flex-wrap items-center gap-1">
-                      <Badge tone={exam.exam_type === 'end_semester' ? 'purple' : 'blue'}>
-                        {exam.exam_type.replace('_', ' ')}
-                      </Badge>
-                      {exam.is_published === false ? <Badge tone="amber">Draft</Badge> : null}
-                    </div>
-                  </Td>
-                  <Td className="text-xs">
-                    {exam.start_time} · {exam.duration_minutes} min
-                  </Td>
-                  <Td className="text-xs">{exam.room || 'TBA'}</Td>
-                  <Td className="text-xs">{exam.section_name}</Td>
-                  {canPublish ? (
-                    <Td className="whitespace-nowrap text-xs">
-                      {exam.results_published ? (
-                        <Badge tone="green">Published</Badge>
-                      ) : (
-                        <span className="text-slate-500">Out of {exam.max_marks}</span>
-                      )}
-                      {canEnterMarks ? (
-                        <button
-                          className="ml-2 text-brand-600 hover:underline"
-                          onClick={() => setMarksExam(exam)}
-                        >
-                          Enter marks
-                        </button>
+      {data && exams.length === 0 ? (
+        <div className="sheet mt-5">
+          <EmptyState title="No examinations here" description={scope === 'all' ? 'Dates appear once they are published.' : 'Try another date range or type.'} />
+        </div>
+      ) : null}
+
+      {months.map((month) => (
+        <section key={`${scope}-${typeFilter}-${month}`} className="mt-7">
+          <h2 className="mb-3 text-sm font-medium text-muted">{new Date(`${month}-01T00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' })}</h2>
+          <Reveal className="relative space-y-3 before:absolute before:bottom-8 before:left-[1.45rem] before:top-8 before:w-px before:bg-ink/12">
+            {exams
+              .filter((exam) => exam.exam_date.startsWith(month))
+              .map((exam) => {
+                const done = exam.exam_date < today;
+                return (
+                  <RevealItem key={exam.id} className="relative flex items-center gap-4">
+                    <span className={cn('z-1 rounded-xl bg-desk', done && 'opacity-70')}>
+                      <DateChip date={`${exam.exam_date}T00:00`} tone={exam === next ? 'pink' : 'sky'} />
+                    </span>
+                    <div className={cn('sheet flex min-w-0 flex-1 flex-wrap items-center gap-x-6 gap-y-3 p-4 sm:px-5', exam === next && 'glow')} style={exam === next ? glow('pink') : undefined}>
+                      <div className="min-w-48 flex-1">
+                        <p className="font-medium leading-snug">{exam.course_title}</p>
+                        <p className="text-xs text-muted">
+                          {exam.code}, {exam.exam_type.replace('_', ' ')}
+                          {canPublish ? `, section ${exam.section_name}` : ''}
+                        </p>
+                      </div>
+                      <p className="flex items-center gap-1.5 text-sm tabular-nums">
+                        <Clock size={15} className="text-muted" aria-hidden />
+                        {exam.start_time}, {exam.duration_minutes} min
+                      </p>
+                      <p className="flex items-center gap-1.5 text-sm">
+                        <MapPin size={15} className="text-muted" aria-hidden />
+                        {exam.room || 'Room to follow'}
+                      </p>
+                      {exam === next ? <span className="text-sm font-semibold text-pink-ink">{daysUntil(exam.exam_date)}</span> : null}
+                      {canPublish ? (
+                        <div className="flex items-center gap-1">
+                          {exam.is_published === false ? <Badge tone="amber">Draft</Badge> : null}
+                          {exam.results_published ? <Badge tone="green">Results out</Badge> : null}
+                          {canEnterMarks ? (
+                            <Button size="sm" variant="secondary" onClick={() => setMarksExam(exam)}>
+                              Marks
+                            </Button>
+                          ) : null}
+                          <button type="button" aria-label={`Edit ${exam.code} exam`} onClick={() => setEditExam(exam)} className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-slate-100 hover:text-ink">
+                            <Pencil size={16} aria-hidden />
+                          </button>
+                          <button type="button" aria-label={`Remove ${exam.code} exam`} onClick={() => void remove(exam.id)} className="grid h-9 w-9 place-items-center rounded-lg text-muted hover:bg-slate-100 hover:text-danger">
+                            <Trash2 size={16} aria-hidden />
+                          </button>
+                        </div>
                       ) : null}
-                    </Td>
-                  ) : null}
-                  {canPublish ? (
-                    <Td className="whitespace-nowrap">
-                      <button
-                        className="text-xs text-brand-600 hover:underline"
-                        onClick={() => setEditExam(exam)}
-                      >
-                        Edit
-                      </button>
-                      <button
-                        className="ml-3 text-xs text-rose-600 hover:underline"
-                        onClick={() => void remove(exam.id)}
-                      >
-                        Remove
-                      </button>
-                    </Td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
+                      {exam.instructions ? <p className="w-full text-xs text-muted">{exam.instructions}</p> : null}
+                    </div>
+                  </RevealItem>
+                );
+              })}
+          </Reveal>
+        </section>
+      ))}
 
       {open || editExam ? (
         <ExamModal

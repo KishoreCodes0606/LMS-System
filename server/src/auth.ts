@@ -19,22 +19,22 @@ export function hashPassword(plain: string): string {
   return bcrypt.hashSync(plain, 10);
 }
 
-export function verifyPassword(plain: string, hash: string): boolean {
-  return bcrypt.compareSync(plain, hash);
+export function verifyPassword(plain: string, hash: string): Promise<boolean> {
+  return bcrypt.compare(plain, hash);
 }
 
-export function signToken(user: { id: number; email: string; role: string }): string {
-  return jwt.sign({ sub: String(user.id), email: user.email, role: user.role }, config.jwtSecret, {
+export function signToken(user: { id: number; email: string; role: string; token_version: number }): string {
+  return jwt.sign({ sub: String(user.id), email: user.email, role: user.role, tv: user.token_version }, config.jwtSecret, {
     expiresIn: config.tokenTtlSeconds,
   });
 }
 
-export function verifyToken(token: string): { userId: number } | null {
+export function verifyToken(token: string): { userId: number; tokenVersion: number } | null {
   try {
     const payload = jwt.verify(token, config.jwtSecret) as jwt.JwtPayload;
     const userId = Number(payload.sub);
     if (!Number.isFinite(userId)) return null;
-    return { userId };
+    return { userId, tokenVersion: Number(payload.tv ?? 0) };
   } catch {
     return null;
   }

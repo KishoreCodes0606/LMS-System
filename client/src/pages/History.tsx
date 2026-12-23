@@ -1,5 +1,9 @@
+import { BookOpen, GraduationCap, Percent } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Meter } from '../components/charts';
+import { Reveal, RevealItem } from '../components/motion';
+import { Alert, EmptyState, LoadingBlock, Stat, useAsync } from '../components/ui';
 import { api } from '../lib/api';
-import { Alert, Badge, Card, CardHeader, EmptyState, LoadingBlock, PageHeader, Table, Td, Th, useAsync } from '../components/ui';
 
 interface HistoryRow {
   code: string;
@@ -8,77 +12,68 @@ interface HistoryRow {
   semester: number;
   academic_year: string;
   status: string;
-  average_marks: number | null;
+  marks_percent: number | null;
   sessions: number;
 }
 
 export default function HistoryPage() {
   const { data, loading, error } = useAsync(() => api.get<{ history: HistoryRow[] }>('/reports/my-history'), []);
+  if (loading) return <LoadingBlock label="Opening your record" />;
+  if (error) return <Alert>{error}</Alert>;
   const rows = data?.history ?? [];
-  const credits = rows.reduce((sum, row) => sum + row.credits, 0);
-  const withMarks = rows.filter((row) => row.average_marks !== null);
-  const average =
-    withMarks.length > 0 ? withMarks.reduce((sum, row) => sum + Number(row.average_marks), 0) / withMarks.length : null;
+  const marked = rows.filter((row) => row.marks_percent !== null);
+  const average = marked.length ? marked.reduce((sum, row) => sum + Number(row.marks_percent), 0) / marked.length : null;
+  const semesters = [...new Set(rows.map((row) => row.semester))].sort((a, b) => b - a);
 
   return (
     <div>
-      <PageHeader title="Academic history" description="Your enrolled courses, credits and reviewed marks by semester." />
-      {loading ? <LoadingBlock /> : null}
-      {error ? <Alert>{error}</Alert> : null}
-
-      <div className="mb-6 grid gap-4 sm:grid-cols-3">
-        <Card className="p-5">
-          <p className="text-xs uppercase tracking-wide text-slate-500">Courses</p>
-          <p className="mt-1 text-2xl font-semibold text-slate-900">{rows.length}</p>
-        </Card>
-        <Card className="p-5">
-          <p className="text-xs uppercase tracking-wide text-slate-500">Credits</p>
-          <p className="mt-1 text-2xl font-semibold text-slate-900">{credits}</p>
-        </Card>
-        <Card className="p-5">
-          <p className="text-xs uppercase tracking-wide text-slate-500">Average of reviewed marks</p>
-          <p className="mt-1 text-2xl font-semibold text-slate-900">{average === null ? '—' : average.toFixed(1)}</p>
-        </Card>
-      </div>
-
-      <Card>
-        <CardHeader title="Course records" subtitle="Marks shown are from teacher-reviewed submissions only." />
-        {rows.length === 0 && !loading ? (
-          <EmptyState title="No academic records" description="Enrolments and reviewed submissions appear here." />
-        ) : (
-          <Table>
-            <thead>
-              <tr>
-                <Th>Semester</Th>
-                <Th>Course</Th>
-                <Th>Credits</Th>
-                <Th>Sessions marked</Th>
-                <Th>Average marks</Th>
-                <Th>Status</Th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map((row) => (
-                <tr key={`${row.code}-${row.semester}`}>
-                  <Td className="text-xs">
-                    Sem {row.semester} · {row.academic_year}
-                  </Td>
-                  <Td>
-                    <p className="font-medium text-slate-800">{row.code}</p>
-                    <p className="text-xs text-slate-500">{row.title}</p>
-                  </Td>
-                  <Td>{row.credits}</Td>
-                  <Td>{row.sessions}</Td>
-                  <Td>{row.average_marks === null ? '—' : Number(row.average_marks).toFixed(1)}</Td>
-                  <Td>
-                    <Badge tone={row.status === 'active' ? 'blue' : 'green'}>{row.status}</Badge>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
+      <h1 className="text-3xl font-semibold">Academic history</h1>
+      <p className="mt-0.5 text-muted">Every course you have taken, newest semester first.</p>
+      {rows.length === 0 ? (
+        <div className="sheet mt-5">
+          <EmptyState title="No records yet" description="Your courses appear here once you are enrolled." />
+        </div>
+      ) : (
+        <Reveal className="mt-5 space-y-8">
+          <RevealItem className="grid gap-4 sm:grid-cols-3 lg:gap-5">
+            <Stat icon={BookOpen} tone="blue" label="Courses" value={rows.length} />
+            <Stat icon={GraduationCap} tone="violet" label="Credits" value={rows.reduce((sum, row) => sum + row.credits, 0)} />
+            <Stat icon={Percent} tone="amber" label="Average on marked assignments" value={average === null ? 'None yet' : `${average.toFixed(1)}%`} />
+          </RevealItem>
+          {semesters.map((semester) => {
+            const courses = rows.filter((row) => row.semester === semester);
+            return (
+              <RevealItem key={semester} className="relative pl-8 before:absolute before:bottom-0 before:left-[7px] before:top-3 before:w-px before:bg-ink/15 sm:pl-10">
+                <span className="absolute left-0 top-1.5 h-[15px] w-[15px] rounded-full border-4 border-desk bg-action ring-2 ring-action/30" aria-hidden />
+                <h2 className="text-lg font-semibold">
+                  Semester {semester} <span className="ml-1 text-sm font-normal text-muted">{courses[0].academic_year}</span>
+                </h2>
+                <div className="mt-3 grid gap-4 md:grid-cols-2">
+                  {courses.map((row) => (
+                    <div key={row.code} className="sheet p-5">
+                      <p className="flex items-baseline justify-between gap-3">
+                        <span className="font-medium leading-snug">{row.title}</span>
+                        <span className="font-semibold tabular-nums">{row.marks_percent === null ? '–' : `${row.marks_percent}%`}</span>
+                      </p>
+                      <Meter percent={Number(row.marks_percent ?? 0)} tone="amber" className="mt-3" />
+                      <p className="mt-2.5 text-xs text-muted">
+                        {row.code}, {row.credits} credits, {row.sessions} classes. {row.marks_percent === null ? 'No marked assignments yet' : 'Marked assignments only'}
+                      </p>
+                    </div>
+                  ))}
+                </div>
+              </RevealItem>
+            );
+          })}
+          <p className="text-sm text-muted">
+            Exam marks are on your{' '}
+            <Link to="/results" className="font-medium text-action underline-offset-4 hover:underline">
+              result sheet
+            </Link>
+            .
+          </p>
+        </Reveal>
+      )}
     </div>
   );
 }

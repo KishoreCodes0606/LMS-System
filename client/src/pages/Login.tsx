@@ -1,15 +1,24 @@
+import { ClipboardCheck, GraduationCap, MessageCircleQuestion, NotebookPen, Presentation, ShieldCheck, Trophy, UsersRound } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
 import { Alert, Button, Field, Input } from '../components/ui';
+import { IconChip } from '../components/Tile';
 import { BCETLogo, INSTITUTION_NAME, INSTITUTION_LOCATION } from '../components/BCETLogo';
 
 const DEMO = [
-  { role: 'Student', email: 'student@smartlearn.edu', note: 'Courses, attendance, assignments, AI tutor' },
-  { role: 'Teacher', email: 'teacher@smartlearn.edu', note: 'Classes, materials, marking, quiz drafts' },
-  { role: 'HOD', email: 'hod.cse@smartlearn.edu', note: 'Department oversight and reports' },
-  { role: 'Administrator', email: 'admin@smartlearn.edu', note: 'Users, roles and academic setup' },
-];
+  { role: 'Student', email: 'student@smartlearn.edu', icon: GraduationCap, tone: 'blue' },
+  { role: 'Teacher', email: 'teacher@smartlearn.edu', icon: Presentation, tone: 'orange' },
+  { role: 'HOD', email: 'hod.cse@smartlearn.edu', icon: UsersRound, tone: 'green' },
+  { role: 'Administrator', email: 'admin@smartlearn.edu', icon: ShieldCheck, tone: 'violet' },
+] as const;
+
+const FEATURES = [
+  { icon: NotebookPen, title: 'Know what is due', text: 'Assignments, quizzes and classes in one list for today.' },
+  { icon: ClipboardCheck, title: 'Stay above the line', text: 'See how many classes you need, course by course.' },
+  { icon: MessageCircleQuestion, title: 'Ask your notes', text: 'The tutor answers from your course material and shows where.' },
+  { icon: Trophy, title: 'Follow your marks', text: 'Published results and feedback as soon as they are out.' },
+] as const;
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -39,52 +48,40 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen lg:grid lg:grid-cols-[1.05fr_1fr]">
-      <div className="relative overflow-hidden bg-slate-950 px-8 py-12 text-white lg:px-14 lg:py-16">
-        <div className="absolute -right-24 -top-24 h-72 w-72 rounded-full bg-brand-600/30 blur-3xl" />
-        <div className="absolute -bottom-32 -left-16 h-80 w-80 rounded-full bg-emerald-500/20 blur-3xl" />
-        <div className="relative flex h-full flex-col justify-between gap-10">
-          <div>
-            <div className="flex items-center gap-3">
-              <span className="grid h-14 w-14 shrink-0 place-items-center overflow-hidden rounded-xl bg-white p-1.5">
-                <BCETLogo height={44} />
-              </span>
-              <div className="min-w-0">
-                <p className="text-base font-semibold leading-tight">SmartLearn</p>
-                <p className="mt-0.5 text-xs leading-snug text-slate-300">{INSTITUTION_NAME}</p>
-                <p className="text-[11px] text-slate-400">{INSTITUTION_LOCATION}</p>
-              </div>
-            </div>
-            <h1 className="mt-12 max-w-md text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">
-              One campus platform. Four role-based workspaces. Grounded AI help.
-            </h1>
-            <p className="mt-4 max-w-md text-sm leading-relaxed text-slate-300">
-              Courses, materials, attendance, assignments, notices, exams and reports live in one place. The tutor answers
-              from approved course notes and cites its sources. Teachers review every AI draft.
+    <div className="grid min-h-screen lg:grid-cols-[1.1fr_1fr]">
+      <div className="deep aurora flex flex-col justify-between gap-10 px-6 py-8 sm:px-10 lg:m-3 lg:rounded-3xl lg:px-14 lg:py-12">
+        <div className="flex items-center gap-4">
+          <span className="grid h-14 w-14 shrink-0 place-items-center rounded-2xl bg-white">
+            <BCETLogo height={44} />
+          </span>
+          <div className="min-w-0">
+            <p className="text-xl font-semibold leading-tight">SmartLearn</p>
+            <p className="text-xs">
+              {INSTITUTION_NAME}, {INSTITUTION_LOCATION}
             </p>
-            <ul className="mt-8 grid max-w-md gap-3 text-sm text-slate-300">
-              {[
-                'Server-side role checks on every record',
-                'Retrieval-augmented answers with source passages',
-                'Audit trail for sensitive academic changes',
-              ].map((item) => (
-                <li key={item} className="flex items-start gap-2">
-                  <span className="mt-0.5 text-emerald-400">✓</span>
-                  {item}
-                </li>
-              ))}
-            </ul>
           </div>
-          <p className="text-xs text-slate-500">
-            SmartLearn LMS · AI-grounded learning, teaching and academic operations · Academic session 2026–27
-          </p>
         </div>
+        <div className="max-lg:hidden">
+          <h1 className="max-w-lg text-6xl font-semibold leading-[1.02] tracking-tight">Your whole semester, one clear page a day.</h1>
+          <ul className="mt-10 grid max-w-2xl gap-3 xl:grid-cols-2">
+            {FEATURES.map((feature) => (
+              <li key={feature.title} className="glass flex gap-4 p-4">
+                <feature.icon size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-[#a9bcff]" aria-hidden />
+                <div>
+                  <p className="font-semibold leading-tight">{feature.title}</p>
+                  <p className="mt-0.5 text-xs text-[#c9d2f4]">{feature.text}</p>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+        <p className="text-xs max-lg:hidden">Academic session 2026 to 2027</p>
       </div>
 
-      <div className="flex items-center justify-center bg-[#f5f7fb] px-5 py-10">
+      <div className="flex items-center justify-center bg-sheet px-5 py-10">
         <div className="w-full max-w-md">
-          <h2 className="text-xl font-semibold text-slate-900">Sign in</h2>
-          <p className="mt-1 text-sm text-slate-500">Use your institutional email address.</p>
+          <h2 className="text-3xl font-semibold">Sign in</h2>
+          <p className="mt-1 text-muted">Use your institutional email address.</p>
 
           <form onSubmit={submit} className="mt-6 space-y-4">
             {error ? <Alert>{error}</Alert> : null}
@@ -113,27 +110,27 @@ export default function LoginPage() {
             </Button>
           </form>
 
-          <div className="mt-8 rounded-xl border border-slate-200 bg-white p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Demo accounts</p>
-            <p className="mt-1 text-xs text-slate-500">Password for every demo account: Passw0rd!</p>
-            <ul className="mt-3 divide-y divide-slate-100">
+          <div className="mt-8 rounded-2xl bg-desk p-4">
+            <p className="font-semibold">Demo accounts</p>
+            <p className="text-xs text-muted">Choose one to fill in the form. The password is Passw0rd!</p>
+            <ul className="mt-3 grid gap-2 sm:grid-cols-2">
               {DEMO.map((account) => (
-                <li key={account.email} className="py-2">
+                <li key={account.email}>
                   <button
                     type="button"
-                    className="group w-full text-left"
+                    aria-pressed={email === account.email}
+                    className="flex w-full items-center gap-3 rounded-xl border border-rule bg-sheet p-2.5 text-left hover:border-edge aria-pressed:border-action aria-pressed:bg-blue-soft"
                     onClick={() => {
                       setEmail(account.email);
                       setPassword('Passw0rd!');
                       setError(null);
                     }}
                   >
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="text-sm font-medium text-slate-800">{account.role}</span>
-                      <span className="text-xs text-brand-600 opacity-0 transition group-hover:opacity-100">Use this</span>
+                    <IconChip icon={account.icon} tone={account.tone} />
+                    <span className="min-w-0">
+                      <span className="block font-medium leading-tight">{account.role}</span>
+                      <span className="block truncate text-xs text-muted">{account.email.split('@')[0]}</span>
                     </span>
-                    <span className="mt-0.5 block text-xs text-slate-500">{account.email}</span>
-                    <span className="mt-0.5 block text-[11px] text-slate-400">{account.note}</span>
                   </button>
                 </li>
               ))}

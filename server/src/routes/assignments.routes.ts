@@ -5,7 +5,7 @@ import { db } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canAccessCourse, canManageCourse, isEnrolled, teacherSectionsForCourse } from '../services/access.js';
+import { canAccessCourse, canManageClass, canManageCourse, isEnrolled, teacherSectionsForCourse } from '../services/access.js';
 import { filePathFor, upload } from '../services/files.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
@@ -149,8 +149,8 @@ assignmentsRouter.get(
       return;
     }
 
-    if (!(await canManageCourse(req.user!, Number(assignment.course_id)))) {
-      throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, Number(assignment.course_id), Number(assignment.section_id)))) {
+      throw new HttpError(403, 'Not your class');
     }
     const submissions = await db.all(
       `SELECT s.*, u.full_name, u.institutional_id, u.email
@@ -224,12 +224,12 @@ assignmentsRouter.get(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const row = await db.one(
-      'SELECT s.*, a.course_id FROM submissions s JOIN assignments a ON a.id = s.assignment_id WHERE s.id = ?',
+      'SELECT s.*, a.course_id, a.section_id FROM submissions s JOIN assignments a ON a.id = s.assignment_id WHERE s.id = ?',
       [id],
     );
     if (!row) throw new HttpError(404, 'Submission not found');
     const isOwner = Number(row.student_id) === req.user!.id;
-    if (!isOwner && !(await canManageCourse(req.user!, Number(row.course_id)))) {
+    if (!isOwner && !(await canManageClass(req.user!, Number(row.course_id), Number(row.section_id)))) {
       throw new HttpError(403, 'Not allowed');
     }
     if (!row.stored_name) throw new HttpError(404, 'No file attached');
@@ -255,16 +255,17 @@ assignmentsRouter.post(
       id: number;
       assignment_id: number;
       course_id: number;
+      section_id: number;
       max_marks: number;
       student_id: number;
       title: string;
     }>(
-      `SELECT s.id, s.assignment_id, s.student_id, a.course_id, a.max_marks, a.title FROM submissions s
+      `SELECT s.id, s.assignment_id, s.student_id, a.course_id, a.section_id, a.max_marks, a.title FROM submissions s
          JOIN assignments a ON a.id = s.assignment_id WHERE s.id = ?`,
       [id],
     );
     if (!row) throw new HttpError(404, 'Submission not found');
-    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, row.course_id, row.section_id))) throw new HttpError(403, 'Not your class');
     if (body.marks > row.max_marks) throw new HttpError(400, `Marks cannot exceed ${row.max_marks}`);
     await db.exec(
       `UPDATE submissions SET marks = ?, feedback = ?, status = 'reviewed', graded_by = ?, graded_at = now()

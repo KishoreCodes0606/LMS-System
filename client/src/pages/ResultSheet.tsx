@@ -1,19 +1,17 @@
+import { BookOpen, CircleCheck, Percent, Trophy } from 'lucide-react';
+import { Meter } from '../components/charts';
+import { CountUp, Reveal, RevealItem } from '../components/motion';
 import { useState } from 'react';
 import { api } from '../lib/api';
 import {
   Alert,
-  Badge,
   Button,
   Card,
-  CardHeader,
   EmptyState,
   LoadingBlock,
   PageHeader,
   Select,
   Stat,
-  Table,
-  Td,
-  Th,
   useAsync,
 } from '../components/ui';
 import { formatDate } from '../lib/format';
@@ -165,7 +163,7 @@ export default function ResultSheetPage() {
           </Card>
 
           <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            <Stat
+            <Stat icon={Trophy} tone="amber"
               label="Recorded total"
               value={
                 data.summary?.total_max_marks
@@ -174,17 +172,17 @@ export default function ResultSheetPage() {
               }
               hint="Assignments plus published exams"
             />
-            <Stat
+            <Stat icon={Percent} tone="violet"
               label="Percentage"
               value={data.summary?.percentage === null || !data.summary ? '—' : `${data.summary.percentage}%`}
               hint="Of recorded maximum marks"
             />
-            <Stat
+            <Stat icon={CircleCheck} tone="green"
               label="Result status"
               value={STATUS_LABEL[data.summary?.status ?? 'pending'] ?? 'Awaiting marks'}
-              hint={data.pending_exams ? `${data.pending_exams} exam result(s) not published` : 'All published records shown'}
+              hint={data.pending_exams ? `${data.pending_exams} ${data.pending_exams === 1 ? 'exam' : 'exams'} not published` : 'All published records shown'}
             />
-            <Stat label="Courses" value={courses.length} hint={`Semester ${selected.number}`} />
+            <Stat icon={BookOpen} tone="blue" label="Courses" value={courses.length} hint={`Semester ${selected.number}`} />
           </div>
 
           {!data.grading_configured ? (
@@ -194,78 +192,38 @@ export default function ResultSheetPage() {
             </Alert>
           ) : null}
 
-          <Card>
-            <CardHeader
-              title="Course-wise marks"
-              subtitle="Assignment marks are from reviewed submissions. Examination marks appear after the teacher publishes them."
-            />
-            {courses.length === 0 ? (
+          {courses.length === 0 ? (
+            <Card>
               <EmptyState title="No courses in this semester" />
-            ) : (
-              <Table className="min-w-[860px]">
-                <thead>
-                  <tr>
-                    <Th>Course</Th>
-                    <Th>Assignments</Th>
-                    <Th>Examinations</Th>
-                    <Th>Total</Th>
-                    <Th>Percentage</Th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {courses.map((course) => (
-                    <tr key={course.course_id}>
-                      <Td>
-                        <p className="font-medium text-slate-800">{course.code}</p>
-                        <p className="text-xs text-slate-500">
-                          {course.title} · Section {course.section_name}
-                        </p>
-                      </Td>
-                      <Td className="text-xs">
-                        <p className="text-sm font-medium text-slate-700">
-                          {course.assignments.max_marks
-                            ? `${course.assignments.marks} / ${course.assignments.max_marks}`
-                            : '—'}
-                        </p>
-                        <p className="text-slate-500">
-                          {course.assignments.submitted} of {course.assignments.count} submitted
-                        </p>
-                      </Td>
-                      <Td className="text-xs">
-                        {course.exams.length === 0 ? (
-                          <span className="text-slate-400">Not published</span>
-                        ) : (
-                          <ul className="space-y-0.5">
-                            {course.exams.map((exam) => (
-                              <li key={exam.exam_id}>
-                                <span className="capitalize">{exam.exam_type.replace('_', ' ')}</span>:{' '}
-                                <span className="font-medium text-slate-700">
-                                  {exam.marks} / {exam.max_marks}
-                                </span>{' '}
-                                <span className="text-slate-400">({formatDate(exam.exam_date)})</span>
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </Td>
-                      <Td className="whitespace-nowrap text-sm font-medium">
-                        {course.has_marks ? `${course.total_marks} / ${course.total_max_marks}` : '—'}
-                      </Td>
-                      <Td>
-                        {course.percentage === null ? (
-                          <span className="text-slate-400">—</span>
-                        ) : (
-                          <Badge tone={course.percentage >= 75 ? 'green' : course.percentage >= 50 ? 'amber' : 'red'}>
-                            {course.percentage}%
-                          </Badge>
-                        )}
-                      </Td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            )}
-          </Card>
+            </Card>
+          ) : (
+            <Reveal className="grid gap-5 md:grid-cols-2">
+              {courses.map((course) => (
+                <RevealItem key={course.course_id} className="sheet p-5">
+                  <div className="flex items-start gap-4">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-lg font-semibold leading-snug">{course.title}</h3>
+                      <p className="text-xs text-muted">
+                        {course.code}, {course.credits} credits
+                      </p>
+                    </div>
+                    <p className="text-right">
+                      <span className="block text-3xl font-semibold tabular-nums leading-none tracking-tight">
+                        {course.percentage === null ? '–' : <CountUp value={course.percentage} decimals={1} suffix="%" />}
+                      </span>
+                      <span className="text-xs tabular-nums text-muted">{course.has_marks ? `${course.total_marks} of ${course.total_max_marks}` : 'No marks yet'}</span>
+                    </p>
+                  </div>
+                  <ul className="mt-5 space-y-3.5">
+                    <MarkRow label="Assignments" detail={`${course.assignments.submitted} of ${course.assignments.count} submitted`} marks={course.assignments.max_marks ? course.assignments.marks : null} max={course.assignments.max_marks} />
+                    {course.exams.map((exam) => (
+                      <MarkRow key={exam.exam_id} label={exam.exam_type.replace('_', ' ')} detail={formatDate(exam.exam_date)} marks={exam.marks} max={exam.max_marks} />
+                    ))}
+                  </ul>
+                </RevealItem>
+              ))}
+            </Reveal>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <p>
@@ -277,5 +235,19 @@ export default function ResultSheetPage() {
         </div>
       ) : null}
     </div>
+  );
+}
+
+function MarkRow({ label, detail, marks, max }: { label: string; detail: string; marks: number | null; max: number }) {
+  return (
+    <li>
+      <p className="flex items-baseline justify-between gap-3 text-sm">
+        <span>
+          <span className="inline-block first-letter:uppercase">{label}</span> <span className="ml-1 text-xs text-muted">{detail}</span>
+        </span>
+        <span className="font-medium tabular-nums">{marks === null || !max ? 'Not marked yet' : `${marks} / ${max}`}</span>
+      </p>
+      <Meter percent={marks === null || !max ? 0 : (marks / max) * 100} tone="amber" className="mt-1.5" />
+    </li>
   );
 }

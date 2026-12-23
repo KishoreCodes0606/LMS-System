@@ -1,20 +1,12 @@
+import { Download, Printer } from 'lucide-react';
 import { useState } from 'react';
+import { BCETLogo, INSTITUTION_NAME } from '../components/BCETLogo';
+import { Meter } from '../components/charts';
+import { DeepPanel } from '../components/parts';
+import { glow } from '../components/Tile';
+import { Alert, Button, EmptyState, LoadingBlock, Select, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import {
-  Alert,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  Field,
-  LoadingBlock,
-  PageHeader,
-  Select,
-  useAsync,
-} from '../components/ui';
-import { percentTone } from '../lib/format';
-import { BCETLogo, INSTITUTION_NAME } from '../components/BCETLogo';
 
 interface Course {
   id: number;
@@ -46,122 +38,104 @@ export default function ReportsPage() {
     }
   }
 
+  const rows = [...(overview.data?.attendance_by_course ?? [])].sort((a, b) => (a.percent ?? 101) - (b.percent ?? 101));
+  const below = rows.filter((row) => row.percent !== null && row.percent < 75).length;
+
   return (
     <div>
-      <PageHeader
-        title="Reports"
-        description="Filtered CSV exports. Every export is written to the audit log."
-      />
-
-      {error ? <Alert>{error}</Alert> : null}
-
-      <Card className="mb-6 flex flex-wrap items-center justify-between gap-3 p-4">
-        <div className="flex items-center gap-3">
-          <BCETLogo height={44} />
+      <DeepPanel className="flex flex-wrap items-center justify-between gap-6">
+        <div className="flex items-center gap-5">
+          <span className="grid h-16 place-items-center rounded-2xl bg-white px-2.5">
+            <BCETLogo height={44} />
+          </span>
           <div>
-            <p className="text-sm font-semibold text-slate-900">{INSTITUTION_NAME}</p>
-            <p className="text-xs text-slate-500">
-              SmartLearn · Academic reports · {new Date().toLocaleDateString('en-IN')}
+            <h1 className="text-3xl font-semibold tracking-tight">Reports</h1>
+            <p className="text-sm text-[#c9d2f4]">
+              {INSTITUTION_NAME}, {new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
             </p>
           </div>
         </div>
         <Button variant="secondary" className="no-print" onClick={() => window.print()}>
-          Print report
+          <Printer size={17} aria-hidden />
+          Print
         </Button>
-      </Card>
+      </DeepPanel>
+      {error ? <div className="mt-4"><Alert>{error}</Alert></div> : null}
 
-      <div className="grid gap-6 xl:grid-cols-[1.3fr_1fr]">
-        <Card>
-          <CardHeader title="Attendance by course" subtitle="Completed sessions" />
+      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[1.5fr_1fr]">
+        <section className="sheet p-6">
+          <h2 className="text-lg font-semibold">Attendance by course</h2>
+          <p className="text-sm text-muted">{rows.length ? (below ? `${below} of ${rows.length} courses are under 75%. Lowest first.` : 'Every course is at 75% or above.') : null}</p>
           {overview.loading ? <LoadingBlock /> : null}
-          {overview.data && overview.data.attendance_by_course.length === 0 ? <EmptyState title="No attendance data yet" /> : null}
-          <div className="space-y-3 p-5">
-            {(overview.data?.attendance_by_course ?? []).map((row) => (
-              <div key={row.course}>
-                <div className="flex items-center justify-between text-sm">
-                  <span className="font-medium text-slate-700">
-                    {row.course} · {row.title}
-                  </span>
-                  <span className={`font-semibold ${percentTone(row.percent)}`}>{row.percent === null ? '—' : `${row.percent}%`}</span>
-                </div>
-                <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className={`h-full rounded-full ${(row.percent ?? 0) >= 85 ? 'bg-emerald-500' : (row.percent ?? 0) >= 75 ? 'bg-amber-500' : 'bg-rose-500'}`}
-                    style={{ width: `${Math.min(100, row.percent ?? 0)}%` }}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
+          {overview.error ? <Alert>{overview.error}</Alert> : null}
+          {overview.data && rows.length === 0 ? <EmptyState title="No attendance yet" /> : null}
+          <ul className="mt-5 space-y-5">
+            {rows.map((row) => {
+              const low = row.percent !== null && row.percent < 75;
+              return (
+                <li key={row.course}>
+                  <p className="flex items-baseline justify-between gap-3">
+                    <span className="min-w-0 truncate font-medium">
+                      {row.title} <span className="ml-1 text-xs font-normal text-muted">{row.course}</span>
+                    </span>
+                    <span className={cn('font-semibold tabular-nums', low && 'text-danger')}>{row.percent === null ? 'None yet' : `${row.percent}%`}</span>
+                  </p>
+                  <Meter percent={row.percent ?? 0} target={75} tone={low ? 'orange' : 'green'} className="mt-2" />
+                </li>
+              );
+            })}
+          </ul>
+        </section>
 
-        <div className="space-y-6">
-          <Card>
-            <CardHeader title="Course exports" subtitle="Attendance register and assignment progress." />
-            <div className="space-y-3 p-5">
-              <Field label="Course">
-                <Select value={courseId} onChange={(e) => setCourseId(Number(e.target.value) || '')}>
-                  <option value="">Select course</option>
-                  {(courses.data?.courses ?? []).map((course) => (
-                    <option key={course.id} value={course.id}>
-                      {course.code} — {course.title}
+        <div className="no-print space-y-5">
+          <section className="sheet glow p-6" style={glow('blue')}>
+            <h2 className="font-semibold">One course</h2>
+            <div className="mt-4 space-y-3">
+              <Select value={courseId} onChange={(event) => setCourseId(Number(event.target.value) || '')} aria-label="Course">
+                <option value="">Choose a course</option>
+                {(courses.data?.courses ?? []).map((course) => (
+                  <option key={course.id} value={course.id}>
+                    {course.title}
+                  </option>
+                ))}
+              </Select>
+              <div className="flex flex-wrap gap-2">
+                <Button variant="secondary" disabled={!courseId} onClick={() => void download(`/reports/attendancereport?course_id=${courseId}`, `attendance-${courseId}.csv`)}>
+                  <Download size={17} aria-hidden />
+                  Attendance
+                </Button>
+                <Button variant="secondary" disabled={!courseId} onClick={() => void download(`/reports/course-report?course_id=${courseId}`, `course-${courseId}-progress.csv`)}>
+                  <Download size={17} aria-hidden />
+                  Assignment progress
+                </Button>
+              </div>
+            </div>
+          </section>
+          <section className="sheet glow p-6" style={glow('violet')}>
+            <h2 className="font-semibold">Whole department</h2>
+            <p className="mt-1 text-sm text-muted">Courses, faculty, enrolment, material, assignments and attendance.</p>
+            <div className="mt-4 space-y-3">
+              {user?.role === 'admin' ? (
+                <Select value={departmentId} onChange={(event) => setDepartmentId(Number(event.target.value) || '')} aria-label="Department">
+                  <option value="">Choose a department</option>
+                  {(catalog.data?.departments ?? []).map((dept) => (
+                    <option key={dept.id} value={dept.id}>
+                      {dept.name}
                     </option>
                   ))}
                 </Select>
-              </Field>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  variant="secondary"
-                  disabled={!courseId}
-                  onClick={() => void download(`/reports/attendancereport?course_id=${courseId}`, `attendance-${courseId}.csv`)}
-                >
-                  Attendance CSV
-                </Button>
-                <Button
-                  variant="secondary"
-                  disabled={!courseId}
-                  onClick={() => void download(`/reports/course-report?course_id=${courseId}`, `course-${courseId}-progress.csv`)}
-                >
-                  Progress CSV
-                </Button>
-              </div>
-            </div>
-          </Card>
-
-          <Card>
-            <CardHeader
-              title="Department export"
-              subtitle={user?.role === 'hod' ? 'Your department only.' : 'Choose a department.'}
-            />
-            <div className="space-y-3 p-5">
-              {user?.role === 'admin' ? (
-                <Field label="Department">
-                  <Select value={departmentId} onChange={(e) => setDepartmentId(Number(e.target.value) || '')}>
-                    <option value="">Select department</option>
-                    {(catalog.data?.departments ?? []).map((dept) => (
-                      <option key={dept.id} value={dept.id}>
-                        {dept.code} — {dept.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
               ) : null}
               <Button
+                variant="secondary"
                 disabled={user?.role === 'admin' && !departmentId}
-                onClick={() =>
-                  void download(
-                    `/reports/department-report${departmentId ? `?department_id=${departmentId}` : ''}`,
-                    'department-report.csv',
-                  )
-                }
+                onClick={() => void download(`/reports/department-report${departmentId ? `?department_id=${departmentId}` : ''}`, 'department-report.csv')}
               >
-                Download department CSV
+                <Download size={17} aria-hidden />
+                Department report
               </Button>
-              <p className="text-xs text-slate-500">
-                The department report lists courses, faculty, enrolment, resources, assignments and attendance rate.
-              </p>
             </div>
-          </Card>
+          </section>
+          <p className="px-1 text-xs text-muted">Files are CSV and open in Excel. Each download is written to the audit log.</p>
         </div>
       </div>
     </div>

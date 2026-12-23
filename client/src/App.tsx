@@ -1,35 +1,39 @@
+import { lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
+import { ConfirmHost } from './components/ConfirmHost';
 import { useAuth, type Role } from './lib/auth';
 import { AppShell } from './components/Layout';
 import { LoadingBlock } from './components/ui';
 import LoginPage from './pages/Login';
-import DashboardPage from './pages/Dashboard';
-import CoursesPage from './pages/Courses';
-import CourseDetailPage from './pages/CourseDetail';
-import TimetablePage from './pages/Timetable';
-import AttendancePage from './pages/Attendance';
-import AssignmentsPage from './pages/Assignments';
-import AssignmentDetailPage from './pages/AssignmentDetail';
-import AnnouncementsPage from './pages/Announcements';
-import ExamsPage from './pages/Exams';
-import TutorPage from './pages/Tutor';
-import QuizzesPage from './pages/Quizzes';
-import QuizPage from './pages/Quiz';
-import QrAttendancePage from './pages/QrAttendance';
-import CalendarPage from './pages/Calendar';
-import DocumentsPage from './pages/Documents';
-import HistoryPage from './pages/History';
-import ProfilePage from './pages/Profile';
-import ReportsPage from './pages/Reports';
-import UsersAdminPage from './pages/admin/Users';
-import AcademicAdminPage from './pages/admin/Academic';
-import AuditPage from './pages/admin/Audit';
-import AdminResultsPage from './pages/admin/Results';
-import SettingsPage from './pages/Settings';
-import NotificationsPage from './pages/Notifications';
-import ResultSheetPage from './pages/ResultSheet';
-import InsightsPage from './pages/Insights';
+
+// Each page is downloaded when it is first opened.
+const DashboardPage = lazy(() => import('./pages/Dashboard'));
+const CoursesPage = lazy(() => import('./pages/Courses'));
+const CourseDetailPage = lazy(() => import('./pages/CourseDetail'));
+const TimetablePage = lazy(() => import('./pages/Timetable'));
+const AttendancePage = lazy(() => import('./pages/Attendance'));
+const AssignmentsPage = lazy(() => import('./pages/Assignments'));
+const AssignmentDetailPage = lazy(() => import('./pages/AssignmentDetail'));
+const AnnouncementsPage = lazy(() => import('./pages/Announcements'));
+const ExamsPage = lazy(() => import('./pages/Exams'));
+const TutorPage = lazy(() => import('./pages/Tutor'));
+const QuizzesPage = lazy(() => import('./pages/Quizzes'));
+const QuizPage = lazy(() => import('./pages/Quiz'));
+const QrAttendancePage = lazy(() => import('./pages/QrAttendance'));
+const CalendarPage = lazy(() => import('./pages/Calendar'));
+const DocumentsPage = lazy(() => import('./pages/Documents'));
+const HistoryPage = lazy(() => import('./pages/History'));
+const ProfilePage = lazy(() => import('./pages/Profile'));
+const ReportsPage = lazy(() => import('./pages/Reports'));
+const UsersAdminPage = lazy(() => import('./pages/admin/Users'));
+const AcademicAdminPage = lazy(() => import('./pages/admin/Academic'));
+const AuditPage = lazy(() => import('./pages/admin/Audit'));
+const AdminResultsPage = lazy(() => import('./pages/admin/Results'));
+const SettingsPage = lazy(() => import('./pages/Settings'));
+const NotificationsPage = lazy(() => import('./pages/Notifications'));
+const ResultSheetPage = lazy(() => import('./pages/ResultSheet'));
+const InsightsPage = lazy(() => import('./pages/Insights'));
 
 function Protected({ roles, children }: { roles?: Role[]; children: ReactElement }) {
   const { user, loading } = useAuth();
@@ -43,6 +47,8 @@ export default function App() {
   const { user, loading } = useAuth();
 
   return (
+    <>
+    <ConfirmHost />
     <Routes>
       <Route path="/login" element={user && !loading ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route
@@ -65,7 +71,7 @@ export default function App() {
         <Route path="/quizzes" element={<Protected roles={['teacher', 'hod', 'admin']}><QuizzesPage /></Protected>} />
         <Route path="/quiz" element={<QuizPage />} />
         <Route path="/qr-attendance" element={<QrAttendancePage />} />
-        <Route path="/calendar" element={<CalendarPage />} />
+        <Route path="/calendar" element={<Protected roles={['student']}><CalendarPage /></Protected>} />
         <Route path="/documents" element={<Protected roles={['student']}><DocumentsPage /></Protected>} />
         <Route path="/history" element={<Protected roles={['student']}><HistoryPage /></Protected>} />
         <Route path="/results" element={<Protected roles={['student']}><ResultSheetPage /></Protected>} />
@@ -81,5 +87,6 @@ export default function App() {
       </Route>
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
+    </>
   );
 }

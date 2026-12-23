@@ -1,26 +1,17 @@
+import { ArrowLeft, Check, Flag, ListChecks, Plus, Timer, Trash2, X } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { confirmAction } from '../lib/confirm';
+import { Avatar } from '../components/Avatar';
+import { Gauge, Meter } from '../components/charts';
+import { EASE, Reveal, RevealItem } from '../components/motion';
+import { IconButton } from '../components/parts';
+import { glow } from '../components/Tile';
+import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, Textarea, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import {
-  Alert,
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  EmptyState,
-  Field,
-  Input,
-  LoadingBlock,
-  Modal,
-  PageHeader,
-  Select,
-  Table,
-  Td,
-  Textarea,
-  Th,
-  useAsync,
-} from '../components/ui';
 import { formatDateTime } from '../lib/format';
+import { clearDraft, readDraft, useQuizAutosave, type SaveState } from '../lib/quizAutosave';
 
 type QuestionType = 'mcq' | 'multiple_select' | 'true_false' | 'short_answer';
 
@@ -78,6 +69,7 @@ interface QuizDetail {
   attempt_count: number;
   saved_answers: Array<{ question_id: number; answer: string[] }>;
   marked_questions?: number[];
+  server_time: string;
 }
 
 export default function QuizPage() {
@@ -97,6 +89,25 @@ function statusOf(quiz: Quiz, attempt: Attempt | undefined): { label: string; to
 
 // ---- Student ---------------------------------------------------------------
 
+function SaveNote({ state }: { state: SaveState }) {
+  if (state.status === 'offline') {
+    return (
+      <p role="alert" className="mt-3 text-xs font-medium text-danger">
+        Not saved yet. Your answers are kept on this device and will be sent when the connection returns. Keep this page open.
+      </p>
+    );
+  }
+  return (
+    <p className="mt-3 text-xs text-muted">
+      {state.status === 'saving'
+        ? 'Saving your answers'
+        : state.status === 'saved'
+          ? `Saved at ${state.at.toLocaleTimeString('en-IN')}`
+          : 'Your answers save as you go. Refreshing does not reset the timer.'}
+    </p>
+  );
+}
+
 function StudentQuizzes() {
   const [openId, setOpenId] = useState<number | null>(null);
   const { data, loading, error, reload } = useAsync(
@@ -114,45 +125,63 @@ function StudentQuizzes() {
 
   return (
     <div>
-      <PageHeader title="Quizzes" description="Published quizzes for your enrolled courses. Results appear when your teacher releases them." />
+      <h1 className="text-3xl font-semibold">Quizzes</h1>
+      <p className="mt-0.5 text-muted">Your answers save as you go, even if the connection drops.</p>
       {quizzes.length === 0 ? (
-        <Card>
-          <EmptyState title="No quizzes yet" description="A quiz appears here after your teacher publishes it." />
-        </Card>
+        <div className="sheet mt-5">
+          <EmptyState title="No quizzes yet" description="A quiz appears here once your teacher publishes it." />
+        </div>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2">
+        <Reveal className="mt-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
           {quizzes.map((quiz) => {
             const attempt = attempts.find((row) => row.quiz_id === quiz.id);
             const status = statusOf(quiz, attempt);
+            const active = status.label === 'Available' || status.label === 'In progress';
+            const scored = attempt?.score !== null && attempt?.score !== undefined;
             return (
-              <Card key={quiz.id} className="p-5">
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div>
-                    <p className="text-sm font-semibold text-slate-900">{quiz.title}</p>
-                    <p className="text-xs text-slate-500">
-                      {quiz.code} · {quiz.course_title} · Section {quiz.section_name}
-                    </p>
-                  </div>
+              <RevealItem key={quiz.id} className={cn('sheet flex flex-col p-5', active && 'glow')} style={active ? glow('violet') : undefined}>
+                <div className="flex items-start justify-between gap-3">
+                  <p className="text-xs text-muted">
+                    {quiz.code} {quiz.course_title}
+                  </p>
                   <Badge tone={status.tone}>{status.label}</Badge>
                 </div>
-                <dl className="mt-3 grid grid-cols-2 gap-2 text-xs text-slate-600">
-                  <div><dt className="text-slate-400">Marks</dt><dd>{quiz.total_marks}</dd></div>
-                  <div><dt className="text-slate-400">Duration</dt><dd>{quiz.duration_minutes} min</dd></div>
-                  <div><dt className="text-slate-400">Closes</dt><dd>{formatDateTime(quiz.end_at)}</dd></div>
-                  <div><dt className="text-slate-400">Attempts</dt><dd>{quiz.max_attempts}</dd></div>
-                </dl>
-                {attempt?.score !== null && attempt?.score !== undefined ? (
-                  <p className="mt-3 text-sm font-medium text-emerald-700">
-                    Score: {attempt.score} / {attempt.max_marks ?? quiz.total_marks}
-                  </p>
-                ) : null}
-                <Button className="mt-4" variant="secondary" onClick={() => setOpenId(quiz.id)}>
-                  {attempt?.status === 'in_progress' ? 'Continue attempt' : 'Open quiz'}
-                </Button>
-              </Card>
+                <h2 className="mt-1.5 text-xl font-semibold leading-snug tracking-tight">{quiz.title}</h2>
+                <p className="mt-3 flex flex-wrap gap-x-5 gap-y-1.5 text-sm text-muted">
+                  <span className="flex items-center gap-1.5">
+                    <ListChecks size={15} aria-hidden />
+                    {quiz.question_count ?? 0} questions
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    <Timer size={15} aria-hidden />
+                    {quiz.duration_minutes} min
+                  </span>
+                  <span>{quiz.total_marks} marks</span>
+                </p>
+                <div className="mt-auto pt-6">
+                  {scored ? (
+                    <div className="mb-4">
+                      <p className="flex items-baseline justify-between text-xs text-muted">
+                        Your score
+                        <span>
+                          <span className="text-xl font-semibold tabular-nums text-ink">{attempt!.score}</span> / {attempt!.max_marks ?? quiz.total_marks}
+                        </span>
+                      </p>
+                      <Meter percent={(Number(attempt!.score) / Number(attempt!.max_marks || quiz.total_marks || 1)) * 100} tone="violet" className="mt-1.5" />
+                    </div>
+                  ) : (
+                    <p className="mb-3 text-xs text-muted">
+                      {status.label === 'Upcoming' ? `Opens ${formatDateTime(quiz.start_at)}` : `Closes ${formatDateTime(quiz.end_at)}`}
+                    </p>
+                  )}
+                  <Button className="w-full" variant={active ? 'primary' : 'secondary'} onClick={() => setOpenId(quiz.id)}>
+                    {attempt?.status === 'in_progress' ? 'Continue' : attempt ? 'See your attempt' : 'Open quiz'}
+                  </Button>
+                </div>
+              </RevealItem>
             );
           })}
-        </div>
+        </Reveal>
       )}
     </div>
   );
@@ -167,13 +196,14 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
-  const [submitted, setSubmitted] = useState<Attempt | null>(null);
-  const autoSubmitted = useRef(false);
-  const answersRef = useRef<Record<number, string[]>>({});
-  answersRef.current = answers;
+  const nextAutoSubmit = useRef(0);
 
   const quiz = detail.data?.quiz;
-  const attempt = submitted ?? detail.data?.attempt ?? null;
+  const attempt = detail.data?.attempt ?? null;
+  const { state: saveState, flush } = useQuizAutosave(
+    attempt?.status === 'in_progress' ? attempt.id : null,
+    useMemo(() => ({ answers, marked }), [answers, marked]),
+  );
   const questions = useMemo(
     () => (quiz?.randomize ? detail.data?.questions ?? [] : [...(detail.data?.questions ?? [])].sort((a, b) => a.position - b.position)),
     [detail.data, quiz?.randomize],
@@ -185,17 +215,23 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
     detail.data.saved_answers.forEach((row) => {
       initial[row.question_id] = row.answer ?? [];
     });
-    setAnswers(initial);
-    setMarked((detail.data.marked_questions ?? []).map(Number));
+    // Answers kept on this device never reached the server, so they are the newer ones.
+    const running = detail.data.attempt?.status === 'in_progress' ? detail.data.attempt : null;
+    const unsent = running ? readDraft(running.id) : null;
+    setAnswers({ ...initial, ...unsent?.answers });
+    setMarked(unsent?.marked ?? (detail.data.marked_questions ?? []).map(Number));
   }, [detail.data]);
 
   useEffect(() => {
     if (!attempt || attempt.status !== 'in_progress') return;
+    // The server clock decides, so a wrong device clock does not change the time left.
+    const skew = new Date(detail.data!.server_time).getTime() - Date.now();
     const tick = () => {
-      const remaining = Math.max(0, Math.floor((new Date(attempt.expires_at).getTime() - Date.now()) / 1000));
+      const remaining = Math.max(0, Math.floor((new Date(attempt.expires_at).getTime() - Date.now() - skew) / 1000));
       setSecondsLeft(remaining);
-      if (remaining === 0 && !autoSubmitted.current) {
-        autoSubmitted.current = true;
+      // Without a connection the submission is tried again every few seconds.
+      if (remaining === 0 && Date.now() >= nextAutoSubmit.current) {
+        nextAutoSubmit.current = Date.now() + 5000;
         void submit(true);
       }
     };
@@ -242,21 +278,28 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
 
   async function submit(auto = false) {
     if (!attempt || busy) return;
-    if (!auto && !window.confirm('Submit this attempt? You cannot change answers after this.')) return;
+    if (!auto) {
+      const left = questions.length - answeredCount;
+      const ok = await confirmAction({
+        title: 'Submit your quiz?',
+        body: left > 0 ? `${left} of ${questions.length} questions are not answered. You cannot change answers after this.` : 'You cannot change answers after this.',
+        action: 'Submit quiz',
+      });
+      if (!ok) return;
+    }
     setBusy(true);
     setProblem(null);
     try {
-      await api.put(`/quiz-attempts/${attempt.id}`, {
-        answers: Object.entries(answersRef.current).map(([questionId, answer]) => ({
-          question_id: Number(questionId),
-          answer,
-        })),
-        marked_question_ids: marked,
+      // A manual submit waits until every answer is saved. At the end of the time the
+      // server may already have closed the attempt; submitting then returns the result.
+      await flush().catch((err: Error) => {
+        if (!auto) throw err;
       });
-      const result = await api.post<{ attempt: Attempt }>(`/quiz-attempts/${attempt.id}/submit`, {});
-      setSubmitted(result.attempt);
+      await api.post(`/quiz-attempts/${attempt.id}/submit`, {});
+      clearDraft(attempt.id);
+      detail.reload();
     } catch (err) {
-      setProblem((err as Error).message);
+      setProblem(`Not submitted yet. ${(err as Error).message} Your answers are kept on this device.`);
     } finally {
       setBusy(false);
     }
@@ -266,61 +309,105 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
   if (detail.error) return <Alert>{detail.error}</Alert>;
   if (!quiz) return null;
 
+  const back = (
+    <button type="button" className="mb-3 inline-flex min-h-9 items-center gap-1.5 text-sm text-muted transition hover:text-ink" onClick={onExit}>
+      <ArrowLeft size={16} strokeWidth={1.75} aria-hidden />
+      All quizzes
+    </button>
+  );
+
   if (!attempt) {
     return (
-      <div>
-        <PageHeader title={quiz.title} back={<button className="mb-2 text-sm text-brand-600 hover:underline" onClick={onExit}>← All quizzes</button>} />
+      <div className="mx-auto max-w-3xl">
+        {back}
         {problem ? <Alert>{problem}</Alert> : null}
-        <Card className="p-6">
-          <p className="text-sm text-slate-600">{quiz.description || 'No description.'}</p>
-          {quiz.instructions ? <p className="mt-2 whitespace-pre-wrap text-sm text-slate-500">{quiz.instructions}</p> : null}
-          <dl className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-            <div><dt className="text-xs text-slate-400">Duration</dt><dd>{quiz.duration_minutes} minutes</dd></div>
-            <div><dt className="text-xs text-slate-400">Total marks</dt><dd>{quiz.total_marks}</dd></div>
-            <div><dt className="text-xs text-slate-400">Attempts used</dt><dd>{detail.data?.attempt_count ?? 0} of {quiz.max_attempts}</dd></div>
-            <div><dt className="text-xs text-slate-400">Closes</dt><dd>{formatDateTime(quiz.end_at)}</dd></div>
+        <div className="deep aurora mt-2 rounded-3xl p-7 shadow-float sm:p-10">
+          <h1 className="text-4xl font-semibold leading-tight tracking-tight">{quiz.title}</h1>
+          {quiz.description ? <p className="mt-3 text-[#c9d2f4]">{quiz.description}</p> : null}
+          <dl className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
+            {[
+              ['Questions', quiz.question_count ?? 0],
+              ['Minutes', quiz.duration_minutes],
+              ['Marks', quiz.total_marks],
+              ['Attempts left', Math.max(0, quiz.max_attempts - (detail.data?.attempt_count ?? 0))],
+            ].map(([label, value]) => (
+              <div key={label} className="glass flex flex-col-reverse p-4">
+                <dt className="text-xs text-[#b4c0ec]">{label}</dt>
+                <dd className="text-3xl font-semibold tabular-nums tracking-tight">{value}</dd>
+              </div>
+            ))}
           </dl>
-          <Button className="mt-5" onClick={() => void start()} loading={busy} disabled={!quiz.can_start}>
-            {quiz.can_start ? 'Start attempt' : 'Not open for an attempt'}
-          </Button>
-        </Card>
+          {quiz.instructions ? <p className="mt-6 whitespace-pre-wrap leading-relaxed">{quiz.instructions}</p> : null}
+          <p className="mt-6 text-sm text-[#c9d2f4]">
+            The timer starts when you begin and keeps running if you leave. Closes {formatDateTime(quiz.end_at)}.
+          </p>
+          <button
+            type="button"
+            onClick={() => void start()}
+            disabled={!quiz.can_start || busy}
+            className="mt-6 inline-flex min-h-12 items-center rounded-xl bg-white px-8 font-semibold text-[#1b2a78] transition hover:-translate-y-0.5 active:scale-[0.97] disabled:translate-y-0 disabled:bg-white/20 disabled:text-white"
+          >
+            {quiz.can_start ? 'Begin' : 'Not open right now'}
+          </button>
+        </div>
       </div>
     );
   }
 
   if (attempt.status !== 'in_progress') {
     const visible = quiz.results_released || quiz.result_visibility === 'immediate';
+    const max = Number(attempt.max_marks || quiz.total_marks || 1);
     return (
-      <div>
-        <PageHeader title={quiz.title} back={<button className="mb-2 text-sm text-brand-600 hover:underline" onClick={onExit}>← All quizzes</button>} />
-        <Card className="p-6">
-          <Badge tone="blue">Submitted</Badge>
-          <p className="mt-3 text-sm text-slate-600">Submitted {attempt.submitted_at ? formatDateTime(attempt.submitted_at) : ''}.</p>
+      <div className="mx-auto max-w-3xl">
+        {back}
+        {problem ? <Alert>{problem}</Alert> : null}
+        <div className="deep aurora mt-2 flex flex-wrap items-center gap-7 rounded-3xl p-7 shadow-float">
           {visible ? (
-            <p className="mt-2 text-lg font-semibold text-slate-900">
-              Score: {attempt.score ?? 0} / {attempt.max_marks ?? quiz.total_marks}
-            </p>
+            <div className="rounded-3xl bg-white p-3 text-ink">
+              <Gauge percent={Math.max(0, Math.round((Number(attempt.score ?? 0) / max) * 100))} tone="violet" size={150}>
+                {attempt.score ?? 0} of {max}
+              </Gauge>
+            </div>
           ) : (
-            <p className="mt-2 text-sm text-slate-500">Your teacher will release the result later.</p>
+            <span className="grid h-20 w-20 place-items-center rounded-full bg-[#35c98f] text-[#04331f]">
+              <Check size={38} strokeWidth={2.5} aria-hidden />
+            </span>
           )}
-          {visible
-            ? questions.map((question) => {
-                const given = answers[question.id] ?? [];
-                const correct = question.correct_answers ?? [];
-                const ok = correct.length > 0 && given.length === correct.length && correct.every((value) => given.includes(value));
-                return (
-                  <div key={question.id} className="mt-4 rounded-lg border border-slate-200 p-3">
-                    <p className="text-sm font-medium text-slate-800">{question.prompt}</p>
-                    <p className="mt-1 text-xs text-slate-500">Your answer: {given.join(', ') || 'Not answered'}</p>
-                    {correct.length ? (
-                      <p className={`text-xs ${ok ? 'text-emerald-700' : 'text-rose-600'}`}>Correct answer: {correct.join(', ')}</p>
-                    ) : null}
+          <div className="min-w-52 flex-1">
+            <h1 className="text-3xl font-semibold leading-tight tracking-tight">{quiz.title}</h1>
+            <p className="mt-2 text-[#c9d2f4]">
+              Submitted {attempt.submitted_at ? formatDateTime(attempt.submitted_at) : ''}.
+              {visible ? (attempt.status === 'submitted' ? ' Written answers are still being marked.' : '') : ' Your teacher will release the result.'}
+            </p>
+            {quiz.can_start ? (
+              <Button variant="secondary" className="mt-4" onClick={() => void start()} loading={busy}>
+                Start attempt {(detail.data?.attempt_count ?? 1) + 1} of {quiz.max_attempts}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+        {visible ? (
+          <ol className="mt-5 space-y-3">
+            {questions.map((question, index) => {
+              const given = answers[question.id] ?? [];
+              const correct = question.correct_answers ?? [];
+              const ok = correct.length > 0 && given.length === correct.length && correct.every((value) => given.includes(value));
+              const say = (keys: string[]) => keys.map((key) => question.options?.find((option) => option.key === key)?.text ?? (key === 'true' ? 'True' : key === 'false' ? 'False' : key)).join(', ');
+              return (
+                <li key={question.id} className="sheet flex gap-4 p-5">
+                  <span className={cn('grid h-8 w-8 shrink-0 place-items-center rounded-full', !correct.length ? 'bg-slate-100 text-muted' : ok ? 'bg-green-soft text-green-ink' : 'bg-[#ffe1e6] text-[#a3142f]')}>
+                    {!correct.length ? index + 1 : ok ? <Check size={16} strokeWidth={2.5} aria-label="Right" /> : <X size={16} strokeWidth={2.5} aria-label="Wrong" />}
+                  </span>
+                  <div className="min-w-0">
+                    <p className="font-medium leading-snug">{question.prompt}</p>
+                    <p className="mt-1.5 text-sm text-muted">You answered: {say(given) || 'nothing'}</p>
+                    {correct.length && !ok ? <p className="text-sm font-medium text-green-ink">Right answer: {say(correct)}</p> : null}
                   </div>
-                );
-              })
-            : null}
-          <Button className="mt-4" variant="secondary" onClick={onExit}>Back to quizzes</Button>
-        </Card>
+                </li>
+              );
+            })}
+          </ol>
+        ) : null}
       </div>
     );
   }
@@ -352,108 +439,96 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
     });
   }
 
+  const multi = question?.type === 'multiple_select';
+  const options = question?.type === 'true_false' ? [{ key: 'true', text: 'True' }, { key: 'false', text: 'False' }] : (question?.options ?? []);
+
   return (
-    <div>
-      <PageHeader
-        title={quiz.title}
-        description={`Question ${current + 1} of ${questions.length} · ${answeredCount} answered`}
-        actions={
-          <span className={`rounded-full px-3 py-1 text-sm font-medium ${remaining <= 60 ? 'bg-rose-50 text-rose-700' : 'bg-brand-50 text-brand-700'}`}>
-            {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')} left
-          </span>
-        }
-      />
-      {problem ? <Alert>{problem}</Alert> : null}
+    <div className="mx-auto max-w-6xl">
+      <div className="sheet sticky top-16 z-10 flex flex-wrap items-center gap-x-6 gap-y-2 px-5 py-3">
+        <h1 className="min-w-0 flex-1 truncate text-base font-semibold">{quiz.title}</h1>
+        <p className="text-sm text-muted">
+          {answeredCount} of {questions.length} answered
+        </p>
+        <p
+          role="timer"
+          aria-label={`${Math.ceil(remaining / 60)} minutes left`}
+          className={cn('flex items-center gap-2 rounded-lg px-3 py-1.5 text-lg font-semibold tabular-nums', remaining <= 60 ? 'bg-[#ffe1e6] text-[#a3142f]' : 'bg-violet-soft text-violet-ink')}
+        >
+          <Timer size={18} aria-hidden />
+          {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}
+        </p>
+        <Meter percent={(answeredCount / Math.max(1, questions.length)) * 100} tone="violet" className="w-full h-1" />
+      </div>
+      {problem ? <div className="mt-4"><Alert>{problem}</Alert></div> : null}
+
       {!question ? (
         <EmptyState title="This quiz has no questions" />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-[1fr_220px]">
-          <Card className="p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <Badge tone="slate">{question.type.replace('_', ' ')}</Badge>
-                {isMarked ? <Badge tone="purple">Marked for review</Badge> : null}
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-xs text-slate-500">{question.marks} mark(s)</span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setMarked((prev) =>
-                      prev.includes(question.id) ? prev.filter((id) => id !== question.id) : [...prev, question.id],
-                    )
-                  }
-                  className={`rounded-md border px-2 py-1 text-xs ${
-                    isMarked ? 'border-violet-300 bg-violet-50 text-violet-700' : 'border-slate-300 text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {isMarked ? 'Unmark' : 'Mark for review'}
-                </button>
-              </div>
+        <div className="mt-5 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_16rem]">
+          <motion.section key={question.id} initial={{ opacity: 0, x: 24 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.28, ease: EASE }} className="sheet p-6 sm:p-8" aria-label={`Question ${current + 1}`}>
+            <div className="flex items-center justify-between gap-3 text-sm text-muted">
+              <span>
+                Question {current + 1} of {questions.length}, {question.marks} {Number(question.marks) === 1 ? 'mark' : 'marks'}
+              </span>
+              <button
+                type="button"
+                aria-pressed={isMarked}
+                onClick={() => setMarked((prev) => (prev.includes(question.id) ? prev.filter((id) => id !== question.id) : [...prev, question.id]))}
+                className={cn('flex min-h-10 items-center gap-2 rounded-lg px-3 transition', isMarked ? 'bg-amber-soft font-medium text-amber-ink' : 'hover:bg-slate-100')}
+              >
+                <Flag size={15} fill={isMarked ? 'currentColor' : 'none'} aria-hidden />
+                {isMarked ? 'Marked for review' : 'Mark for review'}
+              </button>
             </div>
-            <p className="mt-3 text-base font-medium text-slate-900">{question.prompt}</p>
-            <div className="mt-4 space-y-2">
+            <h2 className="mt-4 text-2xl font-semibold leading-snug tracking-tight">{question.prompt}</h2>
+            {multi ? <p className="mt-1 text-sm text-muted">Choose every answer that applies.</p> : null}
+            <div className="mt-6 space-y-3">
               {question.type === 'short_answer' ? (
-                <Textarea
-                  rows={5}
-                  value={(answers[question.id] ?? [''])[0] ?? ''}
-                  onChange={(event) => setAnswer(question.id, [event.target.value], false)}
-                  placeholder="Type your answer"
-                />
+                <Textarea rows={6} value={(answers[question.id] ?? [''])[0] ?? ''} onChange={(event) => setAnswer(question.id, [event.target.value], false)} aria-label="Your answer" />
               ) : (
-                (question.type === 'true_false'
-                  ? [{ key: 'true', text: 'True' }, { key: 'false', text: 'False' }]
-                  : question.options
-                ).map((option) => {
+                options.map((option, index) => {
                   const selected = (answers[question.id] ?? []).includes(option.key);
-                  const multi = question.type === 'multiple_select';
                   return (
                     <label
                       key={option.key}
-                      className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm ${
-                        selected ? 'border-brand-400 bg-brand-50' : 'border-slate-200 hover:bg-slate-50'
-                      }`}
+                      className={cn(
+                        'flex min-h-14 cursor-pointer items-center gap-4 rounded-xl border px-4 py-3 transition active:scale-[0.99] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-action',
+                        selected ? 'border-violet-solid bg-violet-soft shadow-[0_6px_18px_-10px_rgb(122_77_240/0.7)]' : 'border-ink/10 hover:border-edge hover:bg-slate-50',
+                      )}
                     >
-                      <input
-                        type={multi ? 'checkbox' : 'radio'}
-                        name={`q-${question.id}`}
-                        checked={selected}
-                        onChange={() => setAnswer(question.id, [option.key], multi)}
-                        className="h-4 w-4"
-                      />
-                      {option.text}
+                      <input type={multi ? 'checkbox' : 'radio'} name={`q-${question.id}`} checked={selected} onChange={() => setAnswer(question.id, [option.key], multi)} className="sr-only" />
+                      <span className={cn('grid h-8 w-8 shrink-0 place-items-center text-sm font-semibold transition', multi ? 'rounded-lg' : 'rounded-full', selected ? 'bg-violet-solid text-white' : 'bg-slate-100 text-muted')} aria-hidden>
+                        {selected ? <Check size={16} strokeWidth={3} /> : String.fromCharCode(65 + index)}
+                      </span>
+                      <span className={cn(selected && 'font-medium')}>{option.text}</span>
                     </label>
                   );
                 })
               )}
             </div>
-            <div className="mt-5 flex flex-wrap justify-between gap-2">
+            <SaveNote state={saveState} />
+            <div className="mt-6 flex justify-between gap-2 border-t border-rule pt-5">
               <Button variant="secondary" onClick={() => setCurrent((n) => Math.max(0, n - 1))} disabled={current === 0}>
                 Previous
               </Button>
-              <div className="flex gap-2">
-                <Button variant="secondary" onClick={() => setCurrent((n) => Math.min(questions.length - 1, n + 1))} disabled={current >= questions.length - 1}>
-                  Next
+              {current < questions.length - 1 ? (
+                <Button onClick={() => setCurrent((n) => n + 1)}>Next</Button>
+              ) : (
+                <Button onClick={() => void submit()} loading={busy}>
+                  Submit quiz
                 </Button>
-                <Button onClick={() => void submit()} loading={busy}>Submit quiz</Button>
-              </div>
+              )}
             </div>
-            <p className="mt-3 text-xs text-slate-400">Answers save automatically. The timer comes from the server and does not reset on refresh.</p>
-          </Card>
-          <Card className="p-4">
-            <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">Questions</p>
-            <Select
-              className="mt-2 text-xs"
-              value={paletteFilter}
-              onChange={(event) => setPaletteFilter(event.target.value as typeof paletteFilter)}
-              aria-label="Filter questions"
-            >
+          </motion.section>
+
+          <nav aria-label="Questions" className="sheet p-5 lg:sticky lg:top-40">
+            <Select value={paletteFilter} onChange={(event) => setPaletteFilter(event.target.value as typeof paletteFilter)} aria-label="Show questions">
               <option value="all">All questions</option>
               <option value="answered">Answered</option>
-              <option value="unanswered">Unanswered</option>
+              <option value="unanswered">Not answered</option>
               <option value="marked">Marked for review</option>
             </Select>
-            <div className="mt-2 grid grid-cols-5 gap-1.5">
+            <div className="mt-4 grid grid-cols-8 gap-2 lg:grid-cols-5">
               {paletteQuestions.map((item) => {
                 const index = questions.indexOf(item);
                 const done = (answers[item.id] ?? []).some((value) => value.trim() !== '');
@@ -463,28 +538,20 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
                     key={item.id}
                     type="button"
                     onClick={() => setCurrent(index)}
-                    aria-label={`Go to question ${index + 1}${review ? ', marked for review' : ''}`}
-                    className={`h-8 rounded-md text-xs font-medium ${
-                      index === current
-                        ? 'bg-brand-600 text-white'
-                        : review && done
-                          ? 'bg-violet-200 text-violet-900'
-                          : review
-                            ? 'bg-violet-100 text-violet-800'
-                            : done
-                              ? 'bg-emerald-100 text-emerald-800'
-                              : 'bg-slate-100 text-slate-600'
-                    }`}
+                    aria-current={index === current ? 'step' : undefined}
+                    aria-label={`Question ${index + 1}, ${done ? 'answered' : 'not answered'}${review ? ', marked for review' : ''}`}
+                    className={cn('relative grid h-10 place-items-center rounded-lg text-sm font-medium tabular-nums transition', done ? 'bg-violet-solid text-white' : 'bg-slate-100 text-muted hover:bg-slate-200', index === current && 'ring-2 ring-ink ring-offset-2')}
                   >
                     {index + 1}
+                    {review ? <span className="absolute -right-1 -top-1 h-3 w-3 rounded-full border-2 border-white bg-amber-solid" aria-hidden /> : null}
                   </button>
                 );
               })}
             </div>
-            <p className="mt-3 text-[11px] text-slate-400">
-              Green = answered, violet = marked for review. Marked questions are not submitted as answered.
-            </p>
-          </Card>
+            <Button variant="secondary" className="mt-5 w-full" onClick={() => void submit()} loading={busy}>
+              Submit quiz
+            </Button>
+          </nav>
         </div>
       )}
     </div>
@@ -498,12 +565,8 @@ function StaffQuizzes() {
   const [courseId, setCourseId] = useState<number | ''>('');
   const [selected, setSelected] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
   const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
-  const quizzes = useAsync(
-    () => api.get<{ quizzes: Quiz[] }>(`/quizzes${courseId ? `?course_id=${courseId}` : ''}`),
-    [courseId],
-  );
+  const quizzes = useAsync(() => api.get<{ quizzes: Quiz[] }>('/quizzes'), []);
   const canManage = user?.role === 'teacher' || user?.role === 'admin';
 
   if (selected) {
@@ -519,74 +582,73 @@ function StaffQuizzes() {
     );
   }
 
+  const rows = (quizzes.data?.quizzes ?? []).filter((quiz) => !courseId || quiz.course_id === courseId);
+
   return (
     <div>
-      <PageHeader
-        title="Quizzes"
-        description="Create quizzes, add questions and release results. Students see a quiz only after it is published."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <Select value={courseId} onChange={(event) => setCourseId(Number(event.target.value) || '')} aria-label="Filter by course">
-              <option value="">All my courses</option>
-              {(courses.data?.courses ?? []).map((course) => (
-                <option key={course.id} value={course.id}>{course.code}</option>
-              ))}
-            </Select>
-            {canManage ? <Button onClick={() => setCreating(true)}>New quiz</Button> : null}
-          </div>
-        }
-      />
-      {message ? <Alert tone="green">{message}</Alert> : null}
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-3xl font-semibold">Quizzes</h1>
+          <p className="mt-0.5 text-muted">Students see a quiz once you publish it.</p>
+        </div>
+        <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+          <Select value={courseId} onChange={(event) => setCourseId(Number(event.target.value) || '')} aria-label="Course" className="min-w-0 flex-1 sm:w-56">
+            <option value="">All courses</option>
+            {(courses.data?.courses ?? []).map((course) => (
+              <option key={course.id} value={course.id}>
+                {course.title}
+              </option>
+            ))}
+          </Select>
+          {canManage ? (
+            <Button onClick={() => setCreating(true)}>
+              <Plus size={18} aria-hidden />
+              New quiz
+            </Button>
+          ) : null}
+        </div>
+      </div>
       {quizzes.loading ? <LoadingBlock /> : null}
       {quizzes.error ? <Alert>{quizzes.error}</Alert> : null}
-      <Card>
-        <CardHeader title="Quiz list" subtitle="Published and draft quizzes" />
-        {(quizzes.data?.quizzes ?? []).length === 0 ? (
-          <EmptyState title="No quizzes" description={canManage ? 'Create the first quiz.' : 'No quiz has been published for these courses.'} />
-        ) : (
-          <Table className="min-w-[720px]">
-            <thead>
-              <tr>
-                <Th>Quiz</Th>
-                <Th>Course</Th>
-                <Th>Window</Th>
-                <Th>Marks</Th>
-                <Th>Status</Th>
-                <Th />
-              </tr>
-            </thead>
-            <tbody>
-              {(quizzes.data?.quizzes ?? []).map((quiz) => (
-                <tr key={quiz.id}>
-                  <Td>
-                    <p className="font-medium text-slate-800">{quiz.title}</p>
-                    <p className="text-xs text-slate-500">{quiz.question_count ?? 0} questions · {quiz.duration_minutes} min</p>
-                  </Td>
-                  <Td className="text-xs">{quiz.code} · Sec {quiz.section_name}</Td>
-                  <Td className="text-xs">{formatDateTime(quiz.start_at)}<br />to {formatDateTime(quiz.end_at)}</Td>
-                  <Td className="text-xs">{quiz.total_marks}</Td>
-                  <Td>
-                    <div className="flex flex-wrap gap-1">
-                      <Badge tone={quiz.is_published ? 'green' : 'slate'}>{quiz.is_published ? 'Published' : 'Draft'}</Badge>
-                      {quiz.results_released ? <Badge tone="blue">Results out</Badge> : null}
-                    </div>
-                  </Td>
-                  <Td>
-                    <Button size="sm" variant="secondary" onClick={() => setSelected(quiz.id)}>Open</Button>
-                  </Td>
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
+      {quizzes.data && rows.length === 0 ? (
+        <div className="sheet mt-5">
+          <EmptyState title="No quizzes here" description={canManage ? 'Create one, add questions, then publish it.' : 'No quiz has been created for these courses.'} />
+        </div>
+      ) : null}
+      <Reveal className="mt-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+        {rows.map((quiz) => {
+          const now = Date.now();
+          const live = quiz.is_published && now >= Date.parse(quiz.start_at) && now <= Date.parse(quiz.end_at);
+          return (
+            <RevealItem key={quiz.id}>
+              <button type="button" onClick={() => setSelected(quiz.id)} className={cn('sheet lift flex h-full w-full flex-col p-5 text-left', live && 'glow')} style={live ? glow('violet') : undefined}>
+                <span className="flex w-full items-start justify-between gap-3">
+                  <span className="text-xs text-muted">
+                    {quiz.code}, section {quiz.section_name}
+                  </span>
+                  <Badge tone={!quiz.is_published ? 'slate' : live ? 'green' : now < Date.parse(quiz.start_at) ? 'blue' : 'amber'}>
+                    {!quiz.is_published ? 'Draft' : live ? 'Open now' : now < Date.parse(quiz.start_at) ? 'Scheduled' : 'Closed'}
+                  </Badge>
+                </span>
+                <span className="mt-1.5 text-lg font-semibold leading-snug">{quiz.title}</span>
+                <span className="mt-auto pt-6 text-sm text-muted">
+                  {quiz.question_count ?? 0} questions, {quiz.total_marks} marks, {quiz.duration_minutes} min
+                  <span className="block text-xs">
+                    {formatDateTime(quiz.start_at)} to {formatDateTime(quiz.end_at)}
+                  </span>
+                  {quiz.results_released ? <span className="mt-1 block text-xs font-medium text-green-ink">Results released</span> : null}
+                </span>
+              </button>
+            </RevealItem>
+          );
+        })}
+      </Reveal>
 
       {creating ? (
         <CreateQuizModal
           onClose={() => setCreating(false)}
           onCreated={(id) => {
             setCreating(false);
-            setMessage('Quiz created as a draft. Add questions, then publish.');
             setSelected(id);
           }}
         />
@@ -597,7 +659,16 @@ function StaffQuizzes() {
 
 function CreateQuizModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
   const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
-  const catalog = useAsync(() => api.get<{ sections: Array<{ id: number; name: string }> }>('/catalog'), []);
+  const { user } = useAuth();
+  const [courseId, setCourseId] = useState('');
+  const detail = useAsync(
+    () => (courseId ? api.get<{ teachers: Array<{ id: number; section_id: number; section_name: string }> }>(`/courses/${courseId}`) : Promise.resolve(null)),
+    [courseId],
+  );
+  // A teacher sets quizzes for their own classes; an administrator for any of them.
+  const sections = [
+    ...new Map((detail.data?.teachers ?? []).filter((row) => user?.role === 'admin' || row.id === user?.id).map((row) => [row.section_id, row.section_name])),
+  ];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -613,8 +684,8 @@ function CreateQuizModal({ onClose, onCreated }: { onClose: () => void; onCreate
         title: form.get('title'),
         description: form.get('description'),
         instructions: form.get('instructions'),
-        start_at: form.get('start_at'),
-        end_at: form.get('end_at'),
+        start_at: new Date(String(form.get('start_at'))).toISOString(),
+        end_at: new Date(String(form.get('end_at'))).toISOString(),
         duration_minutes: Number(form.get('duration_minutes')),
         max_attempts: Number(form.get('max_attempts')),
         randomize: form.get('randomize') === 'on',
@@ -636,18 +707,17 @@ function CreateQuizModal({ onClose, onCreated }: { onClose: () => void; onCreate
         <Field label="Title"><Input name="title" required minLength={2} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Course">
-            <Select name="course_id" required defaultValue="">
+            <Select name="course_id" required value={courseId} onChange={(event) => setCourseId(event.target.value)}>
               <option value="">Select course</option>
               {(courses.data?.courses ?? []).map((course) => (
-                <option key={course.id} value={course.id}>{course.code}</option>
+                <option key={course.id} value={course.id}>{course.title}</option>
               ))}
             </Select>
           </Field>
           <Field label="Section">
-            <Select name="section_id" required defaultValue="">
-              <option value="">Select section</option>
-              {(catalog.data?.sections ?? []).map((section) => (
-                <option key={section.id} value={section.id}>{section.name}</option>
+            <Select name="section_id" required disabled={!sections.length} key={courseId + sections.length}>
+              {sections.map(([id, name]) => (
+                <option key={id} value={id}>{name}</option>
               ))}
             </Select>
           </Field>
@@ -681,12 +751,20 @@ function CreateQuizModal({ onClose, onCreated }: { onClose: () => void; onCreate
   );
 }
 
+const TYPE_NAME: Record<QuestionType, string> = {
+  mcq: 'One answer',
+  multiple_select: 'Several answers',
+  true_false: 'True or false',
+  short_answer: 'Written answer',
+};
+
 function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage: boolean; onBack: () => void }) {
   const detail = useAsync(() => api.get<QuizDetail>(`/quizzes/${quizId}`), [quizId]);
   const attempts = useAsync(
     () => (canManage ? api.get<{ attempts: Array<Attempt & { full_name: string; institutional_id: string }>; not_attempted: Array<{ id: number; full_name: string; institutional_id: string }>; stats: { participants: number; average: number | null; highest: number | null; lowest: number | null; total_students: number } }>(`/quizzes/${quizId}/attempts`) : Promise.resolve(null)),
     [quizId, canManage],
   );
+  const analytics = useAsync(() => api.get<{ questions: Array<{ id: number; answered: number; correct: number }> }>(`/quizzes/${quizId}/analytics`), [quizId]);
   const [questionOpen, setQuestionOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -706,7 +784,7 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
   }
 
   async function release() {
-    if (!window.confirm('Release results to students?')) return;
+    if (!(await confirmAction({ title: 'Release results?', body: 'Every student sees their score and the right answers.', action: 'Release results' }))) return;
     setProblem(null);
     try {
       await api.put(`/quizzes/${quizId}`, { results_released: true });
@@ -719,7 +797,7 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
   }
 
   async function removeQuestion(id: number) {
-    if (!window.confirm('Remove this question?')) return;
+    if (!(await confirmAction({ title: 'Remove this question?', action: 'Remove', danger: true }))) return;
     try {
       await api.del(`/quiz-questions/${id}`);
       detail.reload();
@@ -732,130 +810,147 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
   if (detail.error) return <Alert>{detail.error}</Alert>;
   if (!quiz) return null;
 
+  const stats = attempts.data?.stats;
+  const list = attempts.data?.attempts ?? [];
+  const missing = attempts.data?.not_attempted ?? [];
+  const questions = detail.data?.questions ?? [];
+  const max = Number(quiz.total_marks) || 1;
+  const byQuestion = new Map((analytics.data?.questions ?? []).map((row) => [row.id, row]));
+  const answeredByStudents = list.length > 0;
+
   return (
     <div>
-      <PageHeader
-        title={quiz.title}
-        description={`${quiz.code ?? ''} · Section ${quiz.section_name ?? ''} · ${quiz.total_marks} marks · ${quiz.duration_minutes} minutes`}
-        back={<button className="mb-2 text-sm text-brand-600 hover:underline" onClick={onBack}>← All quizzes</button>}
-        actions={
-          canManage ? (
-            <>
-              <Button variant="secondary" onClick={() => setQuestionOpen(true)}>Add question</Button>
-              {quiz.is_published ? (
-                <Button variant="secondary" onClick={() => void togglePublish(false)}>Unpublish</Button>
-              ) : (
-                <Button onClick={() => void togglePublish(true)}>Publish</Button>
+      <button type="button" className="mb-3 inline-flex min-h-9 items-center gap-1.5 text-sm text-muted transition hover:text-ink" onClick={onBack}>
+        <ArrowLeft size={16} strokeWidth={1.75} aria-hidden />
+        All quizzes
+      </button>
+      <div className="deep rounded-3xl p-6 shadow-float sm:p-8">
+        <div className="flex flex-wrap items-start justify-between gap-5">
+          <div className="min-w-0">
+            <p className="text-sm text-[#c9d2f4]">
+              {quiz.code}, section {quiz.section_name}, {quiz.is_published ? 'published' : 'draft'}
+            </p>
+            <h1 className="mt-1.5 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{quiz.title}</h1>
+            <p className="mt-2 text-sm text-[#c9d2f4]">
+              {formatDateTime(quiz.start_at)} to {formatDateTime(quiz.end_at)}, {quiz.duration_minutes} minutes, {quiz.total_marks} marks
+            </p>
+          </div>
+          {canManage ? (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => void togglePublish(!quiz.is_published)}>
+                {quiz.is_published ? 'Unpublish' : 'Publish'}
+              </Button>
+              {quiz.results_released ? null : (
+                <Button variant="secondary" onClick={() => void release()} disabled={!answeredByStudents}>
+                  Release results
+                </Button>
               )}
-              <Button variant="secondary" onClick={() => void release()}>Release results</Button>
-            </>
-          ) : null
-        }
-      />
-      {problem ? <Alert>{problem}</Alert> : null}
-      {message ? <Alert tone="green">{message}</Alert> : null}
-
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Card className="p-4">
-          <p className="text-xs uppercase text-slate-500">Status</p>
-          <p className="mt-1 text-sm font-medium">{quiz.is_published ? 'Published' : 'Draft'}</p>
-          <p className="text-xs text-slate-500">{quiz.results_released ? 'Results released' : 'Results not released'}</p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs uppercase text-slate-500">Window</p>
-          <p className="mt-1 text-xs">{formatDateTime(quiz.start_at)}</p>
-          <p className="text-xs">to {formatDateTime(quiz.end_at)}</p>
-        </Card>
-        <Card className="p-4">
-          <p className="text-xs uppercase text-slate-500">Attempts</p>
-          <p className="mt-1 text-sm font-medium">{attempts.data?.stats.participants ?? 0} of {attempts.data?.stats.total_students ?? 0}</p>
-          <p className="text-xs text-slate-500">Average {attempts.data?.stats.average !== null && attempts.data?.stats.average !== undefined ? Math.round(attempts.data.stats.average * 10) / 10 : '—'}</p>
-        </Card>
+            </div>
+          ) : null}
+        </div>
+        {stats ? (
+          <dl className="mt-7 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            {[
+              ['Taken by', `${stats.participants} of ${stats.total_students}`],
+              ['Average', stats.average === null ? '–' : `${Math.round((stats.average / max) * 100)}%`],
+              ['Highest', stats.highest ?? '–'],
+              ['Lowest', stats.lowest ?? '–'],
+            ].map(([label, value]) => (
+              <div key={label} className="glass flex flex-col-reverse p-4">
+                <dt className="text-xs text-[#b4c0ec]">{label}</dt>
+                <dd className="text-2xl font-semibold tabular-nums tracking-tight">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : null}
+      </div>
+      <div className="mt-4 space-y-2">
+        {problem ? <Alert>{problem}</Alert> : null}
+        {message ? <Alert tone="green">{message}</Alert> : null}
       </div>
 
-      <Card className="mt-4">
-        <CardHeader title="Questions" subtitle="Correct answers are never sent to students before release." />
-        {(detail.data?.questions ?? []).length === 0 ? (
-          <EmptyState title="No questions" description="Add your first question." />
-        ) : (
-          <Table className="min-w-[640px]">
-            <thead>
-              <tr>
-                <Th>#</Th>
-                <Th>Question</Th>
-                <Th>Type</Th>
-                <Th>Marks</Th>
-                {canManage ? <Th /> : null}
-              </tr>
-            </thead>
-            <tbody>
-              {(detail.data?.questions ?? []).map((question, index) => (
-                <tr key={question.id}>
-                  <Td>{index + 1}</Td>
-                  <Td className="max-w-md text-sm">{question.prompt}</Td>
-                  <Td className="text-xs capitalize">{question.type.replace('_', ' ')}</Td>
-                  <Td className="text-xs">
-                    {question.marks}
-                    {question.negative_marks ? ` (−${question.negative_marks})` : ''}
-                  </Td>
-                  {canManage ? (
-                    <Td>
-                      <button className="text-xs text-rose-600 hover:underline" onClick={() => void removeQuestion(question.id)}>
-                        Remove
-                      </button>
-                    </Td>
-                  ) : null}
-                </tr>
-              ))}
-            </tbody>
-          </Table>
-        )}
-      </Card>
-
-      {canManage ? (
-        <Card className="mt-4">
-          <CardHeader title="Attempts" subtitle="Scores come from server-side evaluation." />
-          {attempts.loading ? <LoadingBlock /> : null}
-          {attempts.error ? <Alert>{attempts.error}</Alert> : null}
-          {(attempts.data?.attempts ?? []).length === 0 ? (
-            <EmptyState title="No attempts yet" />
+      <div className="mt-5 grid items-start gap-5 xl:grid-cols-[1.3fr_1fr]">
+        <section aria-label="Questions">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">Questions</h2>
+            {canManage && !answeredByStudents ? (
+              <Button size="sm" onClick={() => setQuestionOpen(true)}>
+                <Plus size={16} aria-hidden />
+                Add question
+              </Button>
+            ) : null}
+          </div>
+          {questions.length === 0 ? (
+            <div className="sheet">
+              <EmptyState title="No questions yet" description="Add at least one before you publish." />
+            </div>
           ) : (
-            <Table className="min-w-[640px]">
-              <thead>
-                <tr>
-                  <Th>Student</Th>
-                  <Th>Status</Th>
-                  <Th>Score</Th>
-                  <Th>Submitted</Th>
-                  <Th />
-                </tr>
-              </thead>
-              <tbody>
-                {(attempts.data?.attempts ?? []).map((attempt) => (
-                  <tr key={attempt.id}>
-                    <Td className="text-sm">{attempt.full_name}<p className="text-xs text-slate-500">{attempt.institutional_id}</p></Td>
-                    <Td className="text-xs">{attempt.status}</Td>
-                    <Td className="text-xs">{attempt.score ?? '—'} / {attempt.max_marks ?? quiz.total_marks}</Td>
-                    <Td className="text-xs">{attempt.submitted_at ? formatDateTime(attempt.submitted_at) : 'In progress'}</Td>
-                    <Td>
-                      {(detail.data?.questions ?? []).some((question) => question.type === 'short_answer') && attempt.status === 'submitted' ? (
-                        <button className="text-xs text-brand-600 hover:underline" onClick={() => setEvaluating(attempt.id)}>
-                          Evaluate
-                        </button>
+            <Reveal className="space-y-3">
+              {questions.map((question, index) => {
+                const result = byQuestion.get(question.id);
+                const right = result && Number(result.answered) ? Math.round((Number(result.correct) / Number(result.answered)) * 100) : null;
+                return (
+                  <RevealItem key={question.id} className="sheet flex gap-4 p-5">
+                    <span className="text-lg font-semibold tabular-nums text-muted">{index + 1}</span>
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium leading-snug">{question.prompt}</p>
+                      <p className="mt-1 text-xs text-muted">
+                        {TYPE_NAME[question.type]}, {question.marks} {Number(question.marks) === 1 ? 'mark' : 'marks'}
+                        {Number(question.negative_marks) ? `, minus ${question.negative_marks} if wrong` : ''}
+                      </p>
+                      {right !== null && question.type !== 'short_answer' ? (
+                        <div className="mt-3">
+                          <Meter percent={right} tone={right < 40 ? 'orange' : 'green'} className="h-1.5" />
+                          <p className={cn('mt-1.5 text-xs', right < 40 ? 'font-medium text-orange-ink' : 'text-muted')}>
+                            {right}% of {result!.answered} got this right{right < 40 ? '. Worth going over in class' : ''}
+                          </p>
+                        </div>
                       ) : null}
-                    </Td>
-                  </tr>
-                ))}
-              </tbody>
-            </Table>
+                    </div>
+                    {canManage && !answeredByStudents ? <IconButton label={`Remove question ${index + 1}`} icon={Trash2} danger onClick={() => void removeQuestion(question.id)} /> : null}
+                  </RevealItem>
+                );
+              })}
+            </Reveal>
           )}
-          {(attempts.data?.not_attempted ?? []).length > 0 ? (
-            <p className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500">
-              Not attempted: {attempts.data?.not_attempted.map((row) => row.full_name).join(', ')}
-            </p>
-          ) : null}
-        </Card>
-      ) : null}
+        </section>
+
+        {canManage ? (
+          <section aria-label="Students">
+            <h2 className="mb-3 text-lg font-semibold leading-9">Students</h2>
+            {attempts.error ? <Alert>{attempts.error}</Alert> : null}
+            <ul className="sheet divide-y divide-rule/70">
+              {list.map((attempt) => (
+                <li key={attempt.id} className="flex items-center gap-3 px-5 py-3">
+                  <Avatar name={attempt.full_name} />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-medium">{attempt.full_name}</span>
+                    <span className="text-xs text-muted">{attempt.submitted_at ? formatDateTime(attempt.submitted_at) : 'Taking it now'}</span>
+                  </span>
+                  {attempt.status === 'submitted' ? (
+                    <Button size="sm" onClick={() => setEvaluating(attempt.id)}>
+                      Mark answers
+                    </Button>
+                  ) : (
+                    <span className="font-semibold tabular-nums">
+                      {attempt.score ?? '–'}
+                      <span className="text-sm font-normal text-muted"> / {attempt.max_marks ?? quiz.total_marks}</span>
+                    </span>
+                  )}
+                </li>
+              ))}
+              {missing.map((row) => (
+                <li key={`missing-${row.id}`} className="flex items-center gap-3 px-5 py-3">
+                  <Avatar name={row.full_name} className="grayscale" />
+                  <span className="min-w-0 flex-1 truncate text-sm">{row.full_name}</span>
+                  <span className="text-xs text-muted">Not taken</span>
+                </li>
+              ))}
+              {attempts.data && !list.length && !missing.length ? <li><EmptyState title="No students in this class" /></li> : null}
+            </ul>
+          </section>
+        ) : null}
+      </div>
 
       {questionOpen ? (
         <QuestionModal
@@ -943,7 +1038,7 @@ function QuestionModal({ quizId, onClose, onSaved }: { quizId: number; onClose: 
             {['a', 'b', 'c', 'd'].map((key) => (
               <div key={key} className="flex items-center gap-2">
                 <input type={type === 'mcq' ? 'radio' : 'checkbox'} name={type === 'mcq' ? 'correct_radio' : `correct_${key}`} value={key} className="h-4 w-4" />
-                <span className="w-4 text-xs uppercase text-slate-500">{key}</span>
+                <span className="w-4 text-xs text-slate-500">{key}</span>
                 <Input name={`option_${key}`} placeholder={`Option ${key.toUpperCase()}`} />
               </div>
             ))}
@@ -1024,7 +1119,7 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
           {shortAnswers.map((question) => {
             const answer = detail.data?.answers.find((row) => row.question_id === question.id);
             return (
-              <div key={question.id} className="rounded-lg border border-slate-200 p-3">
+              <div key={question.id} className="rounded-xl bg-slate-50 p-4">
                 <p className="text-sm font-medium text-slate-800">{question.prompt}</p>
                 <p className="mt-1 text-xs text-slate-500">Answer: {(answer?.answer ?? []).join(' ') || 'Not answered'}</p>
                 <div className="mt-2 flex items-center gap-2">
