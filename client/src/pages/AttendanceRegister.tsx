@@ -10,13 +10,7 @@ import { CountUp, EASE, Reveal, RevealItem, SPRING, Segmented } from '../compone
 import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { MARK_LETTER, MARK_STYLE, type Mark } from '../lib/attendance';
-import { useAuth } from '../lib/auth';
-
-interface Course {
-  id: number;
-  code: string;
-  title: string;
-}
+import { useMyClasses } from '../lib/classes';
 
 interface Session {
   id: number;
@@ -74,19 +68,13 @@ export default function AttendanceRegister() {
   // The second letter of a jump, such as A, would also mark a student.
   usePauseJumps();
   useShortcuts(MARKING_KEYS);
-  const { user } = useAuth();
   const [params, setParams] = useSearchParams();
-  const courses = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
-  const courseId = Number(params.get('course')) || courses.data?.courses[0]?.id || null;
-  const detail = useAsync(
-    () =>
-      courseId
-        ? api.get<{ teachers: Array<{ id: number; section_id: number; section_name: string }> }>(`/courses/${courseId}`)
-        : Promise.resolve(null),
-    [courseId],
-  );
-  // Only the sections this teacher is assigned to can be marked.
-  const sections = (detail.data?.teachers ?? []).filter((row) => row.id === user?.id).map((row) => ({ id: row.section_id, name: row.section_name }));
+  const mine = useMyClasses();
+  const taught = mine.classes.filter((row) => row.teaches);
+  // One entry for each subject, and the sections of the chosen one.
+  const courses = [...new Map(taught.map((row) => [row.course_id, { id: row.course_id, code: row.code, title: row.title }])).values()];
+  const courseId = Number(params.get('course')) || courses[0]?.id || null;
+  const sections = taught.filter((row) => row.course_id === courseId).map((row) => ({ id: row.section_id, name: row.section_name, label: row.section_label }));
   const sectionId = sections.find((row) => row.id === Number(params.get('section')))?.id ?? sections[0]?.id ?? null;
   const register = useAsync(
     () => (courseId && sectionId ? api.get<Register>(`/attendance/register?course_id=${courseId}&section_id=${sectionId}`) : Promise.resolve(null)),
@@ -114,6 +102,9 @@ export default function AttendanceRegister() {
     const list = register.data.sessions;
     setDraft({});
     setActiveId((previous) => {
+      // A class started from the timetable is the one to mark.
+      const asked = Number(params.get('session'));
+      if (previous === null && list.some((row) => row.id === asked)) return asked;
       if (list.some((row) => row.id === previous)) return previous;
       const held = list.filter((row) => row.session_date <= isoDate(new Date())).reverse();
       return (held.find((row) => row.status === 'scheduled') ?? held[0] ?? list[0])?.id ?? null;
@@ -182,11 +173,12 @@ export default function AttendanceRegister() {
     }
   }
 
-  if (courses.loading) return <LoadingBlock label="Opening the register" />;
-  if (courses.error) return <Alert>{courses.error}</Alert>;
+  if (mine.loading) return <LoadingBlock label="Opening the register" />;
+  if (mine.error) return <Alert>{mine.error}</Alert>;
+  if (!courses.length) return <div className="sheet"><EmptyState title="You have no classes yet" description="Your HOD assigns classes under class setup. They appear here at once." /></div>;
 
-  const course = courses.data?.courses.find((row) => row.id === courseId);
-  const waiting = detail.loading || (register.loading && !register.data);
+  const course = courses.find((row) => row.id === courseId);
+  const waiting = register.loading && !register.data;
   const future = Boolean(active && active.session_date > today);
 
   return (
@@ -194,11 +186,11 @@ export default function AttendanceRegister() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold">Attendance</h1>
-          <p className="mt-0.5 text-muted">{course ? `${course.code} ${course.title}` : 'Choose a course'}</p>
+          <p className="mt-0.5 text-muted">{course ? `${course.code} ${course.title}, ${sections.find((row) => row.id === sectionId)?.label ?? ''}` : 'Choose a course'}</p>
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
           <Select aria-label="Course" value={courseId ?? ''} onChange={(event) => choose({ course: event.target.value })} className="min-w-0 flex-1 sm:w-60">
-            {(courses.data?.courses ?? []).map((row) => (
+            {courses.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.title}
               </option>
@@ -216,7 +208,7 @@ export default function AttendanceRegister() {
         </div>
       </div>
 
-      {detail.error || register.error ? <div className="mt-4"><Alert>{detail.error ?? register.error}</Alert></div> : null}
+      {register.error ? <div className="mt-4"><Alert>{register.error}</Alert></div> : null}
       {waiting ? <LoadingBlock label="Opening the register" /> : null}
 
       {!waiting && register.data ? (
@@ -453,7 +445,7 @@ function ClassView({ students, markOf, projected, required, onMark }: ViewProps)
                     <span className="block text-xs tabular-nums text-muted">Roll {student.institutional_id.slice(-3)}</span>
                   </span>
                   <span className="text-right">
-                    <span className={cn('block text-lg font-semibold tabular-nums leading-tight', next < required && 'text-danger')}>
+                    <span className={cn('block text-lg font-semibold tabular-nums leading-tight', Boolean(student.marked || mark) && next < required && 'text-danger')}>
                       {student.marked || mark ? <CountUp value={next} suffix="%" /> : 'New'}
                     </span>
                     {next !== now && student.marked ? <span className="block text-xs text-muted">was {now}%</span> : null}
@@ -654,7 +646,7 @@ function Patterns({ students, sessions, required, activeId, onOpen }: { students
                     </td>
                   );
                 })}
-                <td className={cn('pl-3 text-right font-semibold tabular-nums', percent < required && 'text-danger')}>{student.marked ? `${percent}%` : 'New'}</td>
+                <td className={cn('pl-3 text-right font-semibold tabular-nums', student.marked > 0 && percent < required && 'text-danger')}>{student.marked ? `${percent}%` : 'New'}</td>
               </tr>
             );
           })}

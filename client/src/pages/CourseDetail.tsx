@@ -1,9 +1,10 @@
-import { BookOpenText, Download, Eye, FileText, Lamp, PencilRuler, RefreshCw, Repeat2, Sparkles, Trash2, Upload } from 'lucide-react';
-import { useRef, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { BookOpenText, Download, Eye, FileText, Lamp, Pencil, PencilRuler, RefreshCw, Repeat2, Sparkles, Trash2, Upload } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Avatar } from '../components/Avatar';
 import { AreaTrend, Gauge, Meter } from '../components/charts';
 import { ClassHistory } from '../components/ClassHistory';
+import { CourseMap } from './CourseMap';
 import { confirmAction } from '../lib/confirm';
 import { Reveal, RevealItem, Segmented } from '../components/motion';
 import { BackLink, DraftQuestions, DropZone, IconButton, SearchField, type DraftQuestion } from '../components/parts';
@@ -65,13 +66,16 @@ interface RosterStudent {
   percent: number | null;
 }
 
-type Tab = 'materials' | 'attendance' | 'students' | 'drafts';
+type Tab = 'materials' | 'map' | 'attendance' | 'students' | 'drafts';
+const TABS: Tab[] = ['materials', 'map', 'attendance', 'students', 'drafts'];
 
 export default function CourseDetailPage() {
   const { id } = useParams();
   const courseId = Number(id);
   const { user } = useAuth();
-  const [tab, setTab] = useState<Tab>('materials');
+  const [params, setParams] = useSearchParams();
+  const tab = TABS.find((value) => value === params.get('tab')) ?? 'materials';
+  const setTab = (next: Tab) => setParams(next === 'materials' ? {} : { tab: next }, { replace: true });
   const detail = useAsync(() => api.get<CourseDetail>(`/courses/${courseId}`), [courseId]);
   const isStaff = user?.role !== 'student';
 
@@ -118,6 +122,7 @@ export default function CourseDetailPage() {
           onChange={setTab}
           options={[
             { id: 'materials', label: 'Materials' },
+            { id: 'map', label: 'Course map' },
             { id: 'attendance', label: 'Attendance' },
             ...(isStaff ? ([{ id: 'students', label: 'Students' }, { id: 'drafts', label: 'Question drafts' }] as Array<{ id: Tab; label: string }>) : []),
           ]}
@@ -143,7 +148,8 @@ export default function CourseDetailPage() {
       </div>
 
       {tab === 'materials' ? <MaterialsTab courseId={courseId} canManage={canManage} /> : null}
-      {tab === 'attendance' ? isStaff ? <ClassHistory courseId={courseId} role={user?.role} /> : <MyAttendance courseId={courseId} /> : null}
+      {tab === 'map' ? <CourseMap courseId={courseId} /> : null}
+      {tab === 'attendance' ? isStaff ? <ClassHistory courseId={courseId} /> : <MyAttendance courseId={courseId} /> : null}
       {tab === 'students' ? <StudentsTab courseId={courseId} /> : null}
       {tab === 'drafts' ? <DraftsTab courseId={courseId} /> : null}
     </div>
@@ -153,6 +159,7 @@ export default function CourseDetailPage() {
 function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: boolean }) {
   const { data, loading, error, reload } = useAsync(() => api.get<{ resources: Resource[] }>(`/resources?course_id=${courseId}`), [courseId]);
   const [adding, setAdding] = useState(false);
+  const [editing, setEditing] = useState<Resource | null>(null);
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -173,6 +180,35 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
       form.reset();
       setAdding(false);
       setMessage('Material added. It is being prepared for the tutor.');
+      reload();
+    } catch (err) {
+      setFormError((err as Error).message);
+    } finally {
+      setUploading(false);
+    }
+  }
+
+  // A concept of the course map opens its note directly.
+  const [params, setParams] = useSearchParams();
+  const asked = Number(params.get('note')) || null;
+  useEffect(() => {
+    const note = data?.resources.find((row) => row.id === asked);
+    if (note) {
+      void openText(note.id, note.title);
+      setParams({}, { replace: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data, asked]);
+
+  async function saveDetails(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = new FormData(event.currentTarget);
+    setUploading(true);
+    setFormError(null);
+    try {
+      await api.patch(`/resources/${editing!.id}`, { title: form.get('title'), description: form.get('description'), audience: form.get('audience') });
+      setEditing(null);
+      setMessage('Material saved.');
       reload();
     } catch (err) {
       setFormError((err as Error).message);
@@ -240,7 +276,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
 
   return (
     <div className="space-y-4">
-      {formError && !adding ? <Alert>{formError}</Alert> : null}
+      {formError && !adding && !editing ? <Alert>{formError}</Alert> : null}
       {message ? <Alert tone="green">{message}</Alert> : null}
       {canManage ? (
         <Button onClick={() => setAdding(true)}>
@@ -288,6 +324,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
                 <IconButton label={`Download ${resource.title}`} icon={Download} onClick={() => void api.download(`/resources/${resource.id}/download`, resource.file_name)} />
                 {canManage ? (
                   <>
+                    <IconButton label={`Edit ${resource.title}`} icon={Pencil} onClick={() => setEditing(resource)} />
                     <IconButton label="Draft questions from this" icon={PencilRuler} disabled={aiBusy === resource.id} onClick={() => void draftQuiz(resource.id, resource.title)} />
                     <IconButton label="Prepare for the tutor again" icon={RefreshCw} disabled={aiBusy === resource.id} onClick={() => void reindex(resource.id)} />
                     <IconButton label={`Delete ${resource.title}`} icon={Trash2} danger onClick={() => void remove(resource.id)} />
@@ -326,6 +363,34 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
               </Button>
               <Button type="submit" loading={uploading}>
                 Add material
+              </Button>
+            </div>
+          </form>
+        </Modal>
+      ) : null}
+      {editing ? (
+        <Modal open onClose={() => setEditing(null)} title="Edit study material">
+          <form onSubmit={saveDetails} className="space-y-4">
+            {formError ? <Alert>{formError}</Alert> : null}
+            <Field label="Title">
+              <Input name="title" required minLength={2} defaultValue={editing.title} />
+            </Field>
+            <Field label="Description (optional)">
+              <Input name="description" defaultValue={editing.description ?? ''} />
+            </Field>
+            <Field label="Who can see it" hint="Changing this takes effect at once, also for the tutor.">
+              <Select name="audience" defaultValue={editing.audience}>
+                <option value="students">Students</option>
+                <option value="faculty">Faculty only</option>
+                <option value="all">Everyone</option>
+              </Select>
+            </Field>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setEditing(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" loading={uploading}>
+                Save changes
               </Button>
             </div>
           </form>

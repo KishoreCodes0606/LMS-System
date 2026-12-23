@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { EASE, SPRING, Tilt } from '../components/motion';
+import { BackLink } from '../components/parts';
 import { glow } from '../components/Tile';
 import { Alert, Button, LoadingBlock, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
@@ -24,6 +25,7 @@ export interface PracticeDay {
   pool: number;
   next_in_days: number | null;
   days: Array<{ in_days: number; count: number }>;
+  concept?: string | null;
 }
 
 interface Verdict {
@@ -64,11 +66,12 @@ export function ReturnStrip({ days }: { days: PracticeDay['days'] }) {
 export default function PracticePage() {
   const [params] = useSearchParams();
   const course = params.get('course');
+  const concept = params.get('concept');
   const [extra, setExtra] = useState(false);
   const [running, setRunning] = useState<Question[] | null>(null);
   const { data, loading, error, reload } = useAsync(
-    () => api.get<PracticeDay>(`/practice/today?${new URLSearchParams({ ...(course ? { course_id: course } : {}), ...(extra ? { extra: '1' } : {}) })}`),
-    [course, extra],
+    () => api.get<PracticeDay>(`/practice/today?${new URLSearchParams({ ...(course ? { course_id: course } : {}), ...(concept ? { concept_id: concept } : {}), ...(extra ? { extra: '1' } : {}) })}`),
+    [course, concept, extra],
   );
 
   if (running) {
@@ -101,11 +104,14 @@ export default function PracticePage() {
       ? data.next_in_days
         ? `Your next questions come back ${returns(data.next_in_days)}.`
         : 'You have done today’s questions. More are ready tomorrow.'
-      : 'They appear once your teacher approves some for your course.';
+      : data.concept
+        ? 'Your teacher has not linked a question to this concept yet.'
+        : 'They appear once your teacher approves some for your course.';
 
   return (
     <div className="mx-auto max-w-5xl">
-      <h1 className="text-3xl font-semibold">Practice</h1>
+      {data.concept ? <BackLink to={course ? `/courses/${course}?tab=map` : '/practice'}>Back to the course map</BackLink> : null}
+      <h1 className="text-3xl font-semibold">{data.concept ? `Practice: ${data.concept}` : 'Practice'}</h1>
       <p className="mt-0.5 text-muted">Get one wrong and it returns tomorrow. Get it right and it returns after 3, 7, 14, then 30 days.</p>
       <div className="relative mt-8">
         {/* The rest of the deck, under the top card. */}

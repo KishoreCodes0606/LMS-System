@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { asyncHandler } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { sameTerm } from '../services/access.js';
 
 const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
@@ -33,8 +34,10 @@ insightsRouter.get(
     const overall = await db.one<{ eligible: number; attended: number | null }>(
       `SELECT COUNT(a.id) AS eligible,
               SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
-         FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
-        WHERE a.student_id = ? AND cs.status = 'completed'`,
+         FROM enrollments e
+         JOIN class_sessions cs ON ${sameTerm('cs', 'e')} AND cs.status = 'completed'
+         JOIN attendance a ON a.session_id = cs.id AND a.student_id = e.student_id
+        WHERE e.student_id = ? AND e.status = 'active'`,
       [studentId],
     );
 
@@ -47,8 +50,7 @@ insightsRouter.get(
               SUM(CASE WHEN a.status = 'excused' THEN 1 ELSE 0 END) AS excused
          FROM enrollments e
          JOIN courses c ON c.id = e.course_id
-         LEFT JOIN class_sessions cs
-                ON cs.course_id = e.course_id AND cs.section_id = e.section_id AND cs.status = 'completed'
+         LEFT JOIN class_sessions cs ON ${sameTerm('cs', 'e')} AND cs.status = 'completed'
          LEFT JOIN attendance a ON a.session_id = cs.id AND a.student_id = e.student_id
         WHERE e.student_id = ? AND e.status = 'active'
         GROUP BY c.id ORDER BY c.code`,
@@ -64,8 +66,10 @@ insightsRouter.get(
       `SELECT to_char(cs.session_date::date, 'YYYY-MM') AS month,
               COUNT(a.id) AS marked,
               SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
-         FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
-        WHERE a.student_id = ? AND cs.status = 'completed' AND cs.session_date >= ?
+         FROM enrollments e
+         JOIN class_sessions cs ON ${sameTerm('cs', 'e')} AND cs.status = 'completed'
+         JOIN attendance a ON a.session_id = cs.id AND a.student_id = e.student_id
+        WHERE e.student_id = ? AND e.status = 'active' AND cs.session_date >= ?
         GROUP BY 1 ORDER BY 1`,
       [studentId, trendFrom],
     );
@@ -102,18 +106,18 @@ insightsRouter.get(
       `SELECT c.id AS course_id, c.code,
               (SELECT COALESCE(SUM(s.marks), 0) FROM submissions s
                  JOIN assignments a2 ON a2.id = s.assignment_id
-                WHERE s.student_id = ? AND a2.course_id = c.id AND a2.section_id = e.section_id
+                WHERE s.student_id = ? AND ${sameTerm('a2', 'e')}
                   AND s.status = 'reviewed' AND s.marks IS NOT NULL) AS assignment_marks,
               (SELECT COALESCE(SUM(a3.max_marks), 0) FROM submissions s3
                  JOIN assignments a3 ON a3.id = s3.assignment_id
-                WHERE s3.student_id = ? AND a3.course_id = c.id AND a3.section_id = e.section_id
+                WHERE s3.student_id = ? AND ${sameTerm('a3', 'e')}
                   AND s3.status = 'reviewed' AND s3.marks IS NOT NULL) AS assignment_max,
               (SELECT COALESCE(SUM(er.marks), 0) FROM exam_results er
                  JOIN exams e2 ON e2.id = er.exam_id
-                WHERE er.student_id = ? AND e2.course_id = c.id AND e2.results_published) AS exam_marks,
+                WHERE er.student_id = ? AND ${sameTerm('e2', 'e')} AND e2.results_published) AS exam_marks,
               (SELECT COALESCE(SUM(e3.max_marks), 0) FROM exams e3
                  JOIN exam_results er2 ON er2.exam_id = e3.id
-                WHERE er2.student_id = ? AND er2.marks IS NOT NULL AND e3.course_id = c.id AND e3.results_published) AS exam_max
+                WHERE er2.student_id = ? AND er2.marks IS NOT NULL AND ${sameTerm('e3', 'e')} AND e3.results_published) AS exam_max
          FROM enrollments e
          JOIN courses c ON c.id = e.course_id
         WHERE e.student_id = ? AND e.status = 'active'

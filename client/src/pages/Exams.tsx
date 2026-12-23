@@ -5,6 +5,8 @@ import { Reveal, RevealItem, Segmented } from '../components/motion';
 import { DateChip, glow } from '../components/Tile';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { ClassSelect, pickClass } from '../components/ClassSelect';
+import { classKey, type ClassInfo } from '../lib/classes';
 import {
   Alert,
   Badge,
@@ -30,6 +32,7 @@ interface Exam {
   duration_minutes: number;
   max_marks: number;
   results_published: boolean;
+  marks_entered?: number;
   is_published: boolean;
   instructions: string | null;
   room: string | null;
@@ -50,8 +53,11 @@ export default function ExamsPage() {
   const [open, setOpen] = useState(false);
   const [editExam, setEditExam] = useState<Exam | null>(null);
   const [marksExam, setMarksExam] = useState<Exam | null>(null);
-  const canPublish = user?.role === 'teacher' || user?.role === 'hod' || user?.role === 'admin';
-  const canEnterMarks = user?.role === 'teacher' || user?.role === 'admin';
+  const mine = useAsync(() => (user && user.role !== 'student' ? api.get<{ classes: ClassInfo[] }>('/my-classes') : Promise.resolve({ classes: [] })), [user?.role]);
+  const classes = mine.data?.classes ?? [];
+  const own = (exam: Exam) => classes.find((row) => row.course_id === exam.course_id && row.section_id === exam.section_id);
+  const plannable = classes.filter((row) => (row.can_mark || row.can_set_up) && !row.correcting);
+  const canPublish = plannable.length > 0;
   const [scope, setScope] = useState<'all' | 'upcoming' | 'past'>('upcoming');
   const [typeFilter, setTypeFilter] = useState('');
   const today = new Date().toISOString().slice(0, 10);
@@ -139,7 +145,7 @@ export default function ExamsPage() {
                         <p className="font-medium leading-snug">{exam.course_title}</p>
                         <p className="text-xs text-muted">
                           {exam.code}, {exam.exam_type.replace('_', ' ')}
-                          {canPublish ? `, section ${exam.section_name}` : ''}
+                          {user?.role !== 'student' ? `, section ${exam.section_name}` : ''}
                         </p>
                       </div>
                       <p className="flex items-center gap-1.5 text-sm tabular-nums">
@@ -151,11 +157,11 @@ export default function ExamsPage() {
                         {exam.room || 'Room to follow'}
                       </p>
                       {exam === next ? <span className="text-sm font-semibold text-pink-ink">{daysUntil(exam.exam_date)}</span> : null}
-                      {canPublish ? (
+                      {own(exam)?.can_mark || own(exam)?.can_set_up ? (
                         <div className="flex items-center gap-1">
                           {exam.is_published === false ? <Badge tone="amber">Draft</Badge> : null}
                           {exam.results_published ? <Badge tone="green">Results out</Badge> : null}
-                          {canEnterMarks ? (
+                          {own(exam)?.can_mark ? (
                             <Button size="sm" variant="secondary" onClick={() => setMarksExam(exam)}>
                               Marks
                             </Button>
@@ -180,6 +186,7 @@ export default function ExamsPage() {
       {open || editExam ? (
         <ExamModal
           exam={editExam ?? undefined}
+          classes={editExam ? classes : plannable}
           onClose={() => {
             setOpen(false);
             setEditExam(null);
@@ -254,7 +261,7 @@ function MarksModal({
   }
 
   return (
-    <Modal open onClose={onClose} title={`Marks — ${exam.code} ${exam.exam_type.replace('_', ' ')}`} width="max-w-2xl">
+    <Modal open onClose={onClose} title={`Marks for ${exam.code} ${exam.exam_type.replace('_', ' ')}`} width="max-w-2xl">
       <p className="mb-3 text-xs text-slate-500">
         Maximum marks: {exam.max_marks}. Only enrolled students are listed. Published marks become visible on the student
         result sheet.
@@ -308,22 +315,20 @@ function MarksModal({
 
 function ExamModal({
   exam,
+  classes,
   onClose,
   onSaved,
 }: {
   exam?: Exam;
+  classes: ClassInfo[];
   onClose: () => void;
   onSaved: () => void;
 }) {
-  const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
-  const catalog = useAsync(
-    () => api.get<{ sections: Array<{ id: number; name: string; programme_code?: string }> }>('/catalog'),
-    [],
-  );
   const settings = useAsync(
     () => api.get<{ settings: { default_exam_duration: number; default_exam_max_marks: number } }>('/settings'),
     [],
   );
+  const marked = Boolean(exam && Number(exam.marks_entered));
   const [duration, setDuration] = useState(exam?.duration_minutes ?? 120);
   const [maxMarks, setMaxMarks] = useState(exam?.max_marks ?? 100);
   const [busy, setBusy] = useState(false);
@@ -340,13 +345,12 @@ function ExamModal({
     event.preventDefault();
     const form = new FormData(event.currentTarget);
     const payload = {
-      course_id: Number(form.get('course_id')),
-      section_id: Number(form.get('section_id')),
+      // A locked field is left out, and the server keeps what is there.
+      ...(marked ? {} : { ...pickClass(form.get('class')), max_marks: maxMarks }),
       exam_type: form.get('exam_type'),
       exam_date: form.get('exam_date'),
       start_time: form.get('start_time'),
       duration_minutes: duration,
-      max_marks: maxMarks,
       room: form.get('room'),
       instructions: form.get('instructions'),
       is_published: form.get('is_published') === 'on',
@@ -368,33 +372,14 @@ function ExamModal({
     <Modal
       open
       onClose={onClose}
-      title={exam ? 'Edit examination' : 'Publish examination schedule'}
+      title={exam ? 'Edit examination' : 'Add an examination'}
       width="max-w-xl"
     >
       <form onSubmit={submit} className="space-y-3">
         {error ? <Alert>{error}</Alert> : null}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Course">
-            <Select name="course_id" required defaultValue={exam ? String(exam.course_id) : ''}>
-              <option value="">Select course</option>
-              {(courses.data?.courses ?? []).map((course) => (
-                <option key={course.id} value={course.id}>
-                  {course.code}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Section">
-            <Select name="section_id" required defaultValue={exam ? String(exam.section_id) : ''}>
-              <option value="">Select section</option>
-              {(catalog.data?.sections ?? []).map((section) => (
-                <option key={section.id} value={section.id}>
-                  {section.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
+        <Field label="Class" hint={marked ? 'Marks are entered, so the class and the maximum marks stay as they are.' : undefined}>
+          <ClassSelect name="class" classes={classes} defaultValue={exam ? classKey(exam) : classes.length === 1 ? classKey(classes[0]) : ''} required disabled={marked} />
+        </Field>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Type">
             <Select name="exam_type" defaultValue={exam?.exam_type ?? 'internal'}>
@@ -432,6 +417,7 @@ function ExamModal({
             min={1}
             max={500}
             value={maxMarks}
+            disabled={marked}
             onChange={(event) => setMaxMarks(Number(event.target.value))}
             required
           />
@@ -449,15 +435,14 @@ function ExamModal({
           Visible to students
         </label>
         <p className="text-xs text-slate-500">
-          A draft routine entry is hidden from students until it is published. Room and section clashes are checked on
-          save.
+          Students are told when you publish, and when the date, time or room changes. Clashes of rooms and sections are refused.
         </p>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" loading={busy}>
-            {exam ? 'Save changes' : 'Publish'}
+            {exam ? 'Save changes' : 'Save'}
           </Button>
         </div>
       </form>

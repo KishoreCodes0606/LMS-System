@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { asyncHandler, HttpError, intParam } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { sameTerm } from '../services/access.js';
 import { buildPdf, sendPdf, type PdfLine } from '../services/pdf.js';
 import { loadSettings } from '../services/settings.js';
 
@@ -67,7 +68,8 @@ async function buildResultSheet(studentId: number, preferredSemesterId: number |
   );
 
   const semesters = await db.all<SemesterRow>(
-    `SELECT DISTINCT sem.id, sem.number, sem.academic_year, sem.is_active
+    `SELECT DISTINCT sem.id, sem.number, sem.academic_year,
+            EXISTS (SELECT 1 FROM enrollments ra WHERE ra.student_id = e.student_id AND ra.semester_id = sem.id AND ra.status = 'active') AS is_active
        FROM enrollments e JOIN semesters sem ON sem.id = e.semester_id
       WHERE e.student_id = ?
       ORDER BY sem.number DESC, sem.academic_year DESC`,
@@ -98,17 +100,18 @@ async function buildResultSheet(studentId: number, preferredSemesterId: number |
     `SELECT c.id AS course_id, c.code, c.title, c.credits, e.section_id, sec.name AS section_name,
             (SELECT COALESCE(SUM(a.max_marks), 0) FROM submissions sm
                JOIN assignments a ON a.id = sm.assignment_id
-              WHERE sm.student_id = ? AND a.course_id = c.id AND a.section_id = e.section_id
+              WHERE sm.student_id = ? AND ${sameTerm('a', 'e')}
                 AND sm.status = 'reviewed' AND sm.marks IS NOT NULL) AS assignment_max,
             (SELECT COALESCE(SUM(s.marks), 0) FROM submissions s
                JOIN assignments a2 ON a2.id = s.assignment_id
-              WHERE s.student_id = ? AND a2.course_id = c.id AND a2.section_id = e.section_id
+              WHERE s.student_id = ? AND ${sameTerm('a2', 'e')}
                 AND s.status = 'reviewed' AND s.marks IS NOT NULL) AS assignment_marks,
             (SELECT COUNT(*) FROM assignments a3
-              WHERE a3.course_id = c.id AND a3.section_id = e.section_id) AS assignment_count,
+              WHERE ${sameTerm('a3', 'e')} AND (a3.section_id = e.section_id OR EXISTS (
+                      SELECT 1 FROM submissions own WHERE own.assignment_id = a3.id AND own.student_id = e.student_id))) AS assignment_count,
             (SELECT COUNT(*) FROM submissions s2
                JOIN assignments a4 ON a4.id = s2.assignment_id
-              WHERE s2.student_id = ? AND a4.course_id = c.id AND a4.section_id = e.section_id) AS assignment_submitted
+              WHERE s2.student_id = ? AND ${sameTerm('a4', 'e')}) AS assignment_submitted
        FROM enrollments e
        JOIN courses c ON c.id = e.course_id
        JOIN sections sec ON sec.id = e.section_id
@@ -121,9 +124,10 @@ async function buildResultSheet(studentId: number, preferredSemesterId: number |
     `SELECT e.id AS exam_id, e.course_id, e.exam_type, e.exam_date, e.max_marks, e.results_published,
             er.marks
        FROM exams e
-       JOIN enrollments en ON en.course_id = e.course_id AND en.section_id = e.section_id
+       JOIN enrollments en ON ${sameTerm('e', 'en')}
        LEFT JOIN exam_results er ON er.exam_id = e.id AND er.student_id = en.student_id
       WHERE en.student_id = ? AND en.semester_id = ? AND en.status IN ('active', 'completed')
+        AND (e.section_id = en.section_id OR er.id IS NOT NULL)
       ORDER BY e.exam_date`,
     [studentId, selected.id],
   );

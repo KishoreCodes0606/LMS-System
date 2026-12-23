@@ -5,7 +5,7 @@ import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import type { SessionUser } from '../auth.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canManageClass, scopeFor } from '../services/access.js';
+import { canManageClass, canReadClass, classReach, isActiveInClass, isEnrolled, openSection } from '../services/access.js';
 import { gradeQuestion, isAnswered, type QuestionType } from '../services/grading.js';
 import { copyQuiz } from '../services/practice.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
@@ -107,6 +107,10 @@ async function loadQuiz(id: number): Promise<QuizRow> {
   return quiz;
 }
 
+async function assertCanRead(user: SessionUser, quiz: QuizRow): Promise<void> {
+  if (!(await canReadClass(user, quiz.course_id, quiz.section_id))) throw new HttpError(403, 'This is not your quiz');
+}
+
 async function assertCanManage(user: SessionUser, quiz: QuizRow): Promise<void> {
   if (!(await canManageClass(user, quiz.course_id, quiz.section_id))) throw new HttpError(403, 'This is not your quiz');
 }
@@ -150,7 +154,7 @@ function shuffle<T>(items: T[]): T[] {
 }
 
 /** Score an attempt from its saved answers and finalise it if time has run out. */
-async function finalizeAttempt(attemptId: number): Promise<AttemptRow> {
+export async function finalizeAttempt(attemptId: number): Promise<AttemptRow> {
   const attempt = await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [attemptId]);
   if (!attempt) throw new HttpError(404, 'Attempt not found');
   if (attempt.status !== 'in_progress') return attempt;
@@ -213,7 +217,6 @@ async function loadOwnAttempt(userId: number, attemptId: number): Promise<Attemp
 quizzesRouter.get(
   '/quizzes',
   asyncHandler(async (req, res) => {
-    const scope = await scopeFor(req.user!);
     const base = `SELECT q.*, c.code, c.title AS course_title, s.name AS section_name,
                          u.full_name AS teacher_name,
                          (SELECT COUNT(*) FROM quiz_questions qq WHERE qq.quiz_id = q.id) AS question_count
@@ -264,35 +267,16 @@ quizzesRouter.get(
       });
       return;
     }
-    if (scope.all) {
-      res.json({ quizzes: await db.all(`${base} ORDER BY q.created_at DESC`) });
-      return;
-    }
-    if (req.user!.role === 'teacher') {
-      res.json({
-        quizzes: await db.all(
-          `${base}
-            WHERE EXISTS (SELECT 1 FROM faculty_courses fc WHERE fc.teacher_id = ?
-                             AND fc.course_id = q.course_id AND fc.section_id = q.section_id)
-            ORDER BY q.created_at DESC`,
-          [req.user!.id],
-        ),
-      });
-      return;
-    }
-    const ids = scope.courseIds.length ? scope.courseIds : [-1];
+    const reach = classReach(req.user!, 'q');
     res.json({
-      quizzes: await db.all(
-        `${base} WHERE q.course_id IN (${ids.map(() => '?').join(',')}) ORDER BY q.created_at DESC`,
-        ids,
-      ),
+      quizzes: await db.all(`${base} WHERE ${reach.sql} AND ${openSection('s')} ORDER BY q.created_at DESC`, reach.params),
     });
   }),
 );
 
 quizzesRouter.post(
   '/quizzes',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const body = parse(
       z.object({
@@ -353,14 +337,9 @@ quizzesRouter.get(
     const questions = await questionsFor(id);
 
     if (req.user!.role === 'student') {
-      const enrolled = await db.one(
-        `SELECT 1 AS ok FROM enrollments
-          WHERE student_id = ? AND course_id = ? AND section_id = ? AND status = 'active'`,
-        [req.user!.id, quiz.course_id, quiz.section_id],
-      );
-      if (!enrolled || !quiz.is_published) throw new HttpError(403, 'This quiz is not open to you');
+      if (!(await isEnrolled(req.user!.id, quiz.course_id, quiz.section_id)) || !quiz.is_published) throw new HttpError(403, 'This quiz is not open to you');
     } else {
-      await assertCanManage(req.user!, quiz);
+      await assertCanRead(req.user!, quiz);
     }
 
     const attempt = await db.one<AttemptRow>(
@@ -420,7 +399,8 @@ quizzesRouter.get(
           new Date(quiz.start_at).getTime() <= Date.now() &&
           new Date(quiz.end_at).getTime() > Date.now() &&
           attemptCount < quiz.max_attempts &&
-          (!attempt || attempt.status !== 'in_progress'),
+          (!attempt || attempt.status !== 'in_progress') &&
+          (await isActiveInClass(req.user!.id, quiz.course_id, quiz.section_id)),
       },
       questions: studentQuestions,
       attempt:
@@ -443,7 +423,7 @@ quizzesRouter.get(
 
 quizzesRouter.put(
   '/quizzes/:id',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
@@ -527,7 +507,7 @@ quizzesRouter.put(
 
 quizzesRouter.delete(
   '/quizzes/:id',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
@@ -544,7 +524,7 @@ quizzesRouter.delete(
 
 quizzesRouter.post(
   '/quizzes/:id/questions',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
@@ -582,7 +562,7 @@ async function assertUnanswered(questionId: number): Promise<void> {
 
 quizzesRouter.put(
   '/quiz-questions/:id',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const questionId = intParam(req.params.id);
     const existing = await db.one<QuestionRow>('SELECT * FROM quiz_questions WHERE id = ?', [questionId]);
@@ -613,7 +593,7 @@ quizzesRouter.put(
 
 quizzesRouter.delete(
   '/quiz-questions/:id',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const questionId = intParam(req.params.id);
     const existing = await db.one<QuestionRow>('SELECT * FROM quiz_questions WHERE id = ?', [questionId]);
@@ -787,7 +767,7 @@ quizzesRouter.get(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
-    await assertCanManage(req.user!, quiz);
+    await assertCanRead(req.user!, quiz);
     const attempts = await db.all(
       `SELECT a.*, u.full_name, u.institutional_id
          FROM quiz_attempts a JOIN users u ON u.id = a.student_id
@@ -825,7 +805,7 @@ quizzesRouter.get(
     const attempt = await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [intParam(req.params.id)]);
     if (!attempt) throw new HttpError(404, 'Attempt not found');
     const quiz = await loadQuiz(attempt.quiz_id);
-    await assertCanManage(req.user!, quiz);
+    await assertCanRead(req.user!, quiz);
     const student = await db.one('SELECT full_name, institutional_id FROM users WHERE id = ?', [attempt.student_id]);
     const questions = await questionsFor(quiz.id);
     const answers = await db.all<{ question_id: number; answer: string[]; awarded_marks: number | null; is_correct: boolean | null; feedback: string | null }>(
@@ -838,7 +818,7 @@ quizzesRouter.get(
 
 quizzesRouter.post(
   '/quiz-attempts/:id/evaluate',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const attemptId = intParam(req.params.id);
     const attempt = await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [attemptId]);
@@ -890,6 +870,18 @@ quizzesRouter.post(
       );
     });
     audit(req.user!.id, 'evaluate', 'quiz_attempt', attemptId, `quiz ${quiz.id}`);
+    // A student who has already seen the result hears about a corrected one.
+    const after = await db.one<{ student_id: number; score: number }>('SELECT student_id, score FROM quiz_attempts WHERE id = ?', [attemptId]);
+    if (after && attempt.status === 'evaluated' && Number(attempt.score) !== Number(after.score) && resultVisible(quiz, attempt)) {
+      await notifyUsers([after.student_id], {
+        type: 'quiz_result',
+        title: 'A quiz mark was corrected',
+        body: `Your score in ${quiz.title} is now ${after.score}.`,
+        link: '/quiz',
+        courseId: quiz.course_id,
+        dedupeKey: `quiz-corrected-${attemptId}-${Date.now()}`,
+      });
+    }
     res.json({ ok: true });
   }),
 );
@@ -900,7 +892,7 @@ quizzesRouter.get(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
-    await assertCanManage(req.user!, quiz);
+    await assertCanRead(req.user!, quiz);
     const perQuestion = await db.all(
       `SELECT qq.id, qq.prompt, qq.marks,
               COUNT(qa.id) AS answered,

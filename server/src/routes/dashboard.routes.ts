@@ -1,8 +1,10 @@
 import { Router } from 'express';
+import type { SessionUser } from '../auth.js';
 import { db } from '../db.js';
 import { asyncHandler } from '../http.js';
 import { authenticate } from '../middleware/auth.js';
-import { readableResourceFilter, scopeFor } from '../services/access.js';
+import { openSection, readableResourceFilter, sameTerm, scopeFor, teacherScope } from '../services/access.js';
+import { setupAttention } from './setup.routes.js';
 import { loadSettings } from '../services/settings.js';
 
 export const dashboardRouter = Router();
@@ -12,8 +14,10 @@ async function attendanceRate(studentId: number): Promise<number | null> {
   const row = await db.one<{ eligible: number; attended: number | null }>(
     `SELECT COUNT(a.id) AS eligible,
             SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
-       FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
-      WHERE a.student_id = ? AND cs.status = 'completed'`,
+       FROM enrollments e
+       JOIN class_sessions cs ON ${sameTerm('cs', 'e')} AND cs.status = 'completed'
+       JOIN attendance a ON a.session_id = cs.id AND a.student_id = e.student_id
+      WHERE e.student_id = ? AND e.status = 'active'`,
     [studentId],
   );
   const eligible = row?.eligible ?? 0;
@@ -72,7 +76,7 @@ async function attendanceStrips(studentId: number) {
        LEFT JOIN LATERAL (
          SELECT cs.session_date, cs.start_time, a.status
            FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
-          WHERE a.student_id = e.student_id AND cs.course_id = e.course_id AND cs.status = 'completed'
+          WHERE a.student_id = e.student_id AND ${sameTerm('cs', 'e')} AND cs.status = 'completed'
        ) m ON TRUE
       WHERE e.student_id = ? AND e.status = 'active'
       ORDER BY c.code, m.session_date, m.start_time`,
@@ -90,6 +94,56 @@ async function attendanceStrips(studentId: number) {
 function localDate(date: Date): string {
   const pad = (value: number) => String(value).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+/** What a person who teaches needs today. An HOD who also teaches gets the same part. */
+async function teachingDay(user: SessionUser, today: string) {
+  const courses = (await teacherScope(user.id)).courseIds;
+  const ids = courses.length ? courses : [-1];
+  const sections = await db.all<{ section_id: number; course_id: number }>(
+    `SELECT fc.section_id, fc.course_id FROM faculty_courses fc JOIN sections s ON s.id = fc.section_id AND s.closed_at IS NULL WHERE fc.teacher_id = ?`,
+    [user.id],
+  );
+  const pendingSubmissions = await db.one<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM submissions s
+       JOIN assignments a ON a.id = s.assignment_id
+      WHERE s.status IN ('submitted','late')
+        AND EXISTS (SELECT 1 FROM faculty_courses fc JOIN sections sec ON sec.id = fc.section_id AND ${openSection('sec')}
+                     WHERE fc.teacher_id = ? AND fc.course_id = a.course_id AND fc.section_id = a.section_id)`,
+    [user.id],
+  );
+  const todaysClasses = await db.all(
+    `SELECT t.*, c.code, c.title, s.name AS section_name
+       FROM timetable t JOIN courses c ON c.id = t.course_id JOIN sections s ON s.id = t.section_id
+      WHERE t.teacher_id = ? AND t.day_of_week = ? AND s.closed_at IS NULL
+      ORDER BY t.start_time`,
+    [user.id, new Date().getDay() === 0 ? 7 : new Date().getDay()],
+  );
+  const sessionsNeedingMarks = await db.all(
+    `SELECT cs.id, cs.course_id, cs.section_id, cs.session_date, cs.topic, c.code, s.name AS section_name
+       FROM class_sessions cs JOIN courses c ON c.id = cs.course_id JOIN sections s ON s.id = cs.section_id
+      WHERE cs.status = 'scheduled' AND cs.session_date <= ? AND s.closed_at IS NULL
+        AND EXISTS (SELECT 1 FROM faculty_courses fc WHERE fc.teacher_id = ? AND fc.course_id = cs.course_id AND fc.section_id = cs.section_id)
+      ORDER BY cs.session_date DESC LIMIT 5`,
+    [today, user.id],
+  );
+  const drafts = await db.all(
+    `SELECT q.id, q.title, q.created_at, c.code FROM ai_quizzes q JOIN courses c ON c.id = q.course_id
+      WHERE q.course_id IN (${ids.map(() => '?').join(',')}) AND q.status = 'draft'
+      ORDER BY q.created_at DESC LIMIT 5`,
+    ids,
+  );
+  return {
+    stats: {
+      courses: courses.length,
+      classes: sections.length,
+      pending_submissions: pendingSubmissions?.n ?? 0,
+      draft_quizzes: drafts.length,
+    },
+    today_classes: todaysClasses,
+    sessions_needing_marks: sessionsNeedingMarks,
+    drafts,
+  };
 }
 
 dashboardRouter.get(
@@ -201,9 +255,9 @@ dashboardRouter.get(
         `SELECT an.id, an.title, an.published_at, an.audience, c.code AS course_code
            FROM announcements an
            LEFT JOIN courses c ON c.id = an.course_id
-          WHERE (an.audience IN ('all', 'students'))
+          WHERE (an.audience IN ('all', 'students') AND an.course_id IS NULL)
              OR (an.audience = 'department' AND an.department_id = ?)
-             OR (an.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ? AND status = 'active'))
+             OR (an.audience <> 'faculty' AND an.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ? AND status = 'active'))
           ORDER BY an.pinned DESC, an.published_at DESC LIMIT 5`,
         [user.department_id, user.id],
       );
@@ -236,50 +290,7 @@ dashboardRouter.get(
     }
 
     if (user.role === 'teacher') {
-      const courses = (await scopeFor(user)).courseIds;
-      const ids = courses.length ? courses : [-1];
-      const sections = await db.all<{ section_id: number; course_id: number }>(
-        'SELECT fc.section_id, fc.course_id FROM faculty_courses fc WHERE fc.teacher_id = ?',
-        [user.id],
-      );
-      const pendingSubmissions = await db.one<{ n: number }>(
-        `SELECT COUNT(*) AS n FROM submissions s
-           JOIN assignments a ON a.id = s.assignment_id
-          WHERE a.teacher_id = ? AND s.status IN ('submitted','late')`,
-        [user.id],
-      );
-      const todaysClasses = await db.all(
-        `SELECT t.*, c.code, c.title, s.name AS section_name
-           FROM timetable t JOIN courses c ON c.id = t.course_id JOIN sections s ON s.id = t.section_id
-          WHERE t.teacher_id = ? AND t.day_of_week = ?
-          ORDER BY t.start_time`,
-        [user.id, new Date().getDay() === 0 ? 7 : new Date().getDay()],
-      );
-      const sessionsNeedingMarks = await db.all(
-        `SELECT cs.id, cs.course_id, cs.section_id, cs.session_date, cs.topic, c.code, s.name AS section_name
-           FROM class_sessions cs JOIN courses c ON c.id = cs.course_id JOIN sections s ON s.id = cs.section_id
-          WHERE cs.teacher_id = ? AND cs.status = 'scheduled' AND cs.session_date <= ?
-          ORDER BY cs.session_date DESC LIMIT 5`,
-        [user.id, today],
-      );
-      const drafts = await db.all(
-        `SELECT q.id, q.title, q.created_at, c.code FROM ai_quizzes q JOIN courses c ON c.id = q.course_id
-          WHERE q.course_id IN (${ids.map(() => '?').join(',')}) AND q.status = 'draft'
-          ORDER BY q.created_at DESC LIMIT 5`,
-        ids,
-      );
-      res.json({
-        role: 'teacher',
-        stats: {
-          courses: courses.length,
-          classes: sections.length,
-          pending_submissions: pendingSubmissions?.n ?? 0,
-          draft_quizzes: drafts.length,
-        },
-        today_classes: todaysClasses,
-        sessions_needing_marks: sessionsNeedingMarks,
-        drafts,
-      });
+      res.json({ role: 'teacher', ...(await teachingDay(user, today)) });
       return;
     }
 
@@ -298,13 +309,15 @@ dashboardRouter.get(
                 SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
            FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
            JOIN courses c ON c.id = cs.course_id
+           JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL
           WHERE cs.status = 'completed' AND c.department_id = ?`,
         [deptId],
       );
       const courses = await db.all(
         `SELECT c.id, c.code, c.title,
-                (SELECT COUNT(DISTINCT e.student_id) FROM enrollments e WHERE e.course_id = c.id) AS students,
-                (SELECT string_agg(DISTINCT u.full_name, ',') FROM faculty_courses fc JOIN users u ON u.id = fc.teacher_id WHERE fc.course_id = c.id) AS teacher
+                (SELECT COUNT(DISTINCT e.student_id) FROM enrollments e WHERE e.course_id = c.id AND e.status = 'active') AS students,
+                (SELECT string_agg(DISTINCT u.full_name, ',') FROM faculty_courses fc JOIN users u ON u.id = fc.teacher_id
+                   JOIN sections s ON s.id = fc.section_id AND s.closed_at IS NULL WHERE fc.course_id = c.id AND u.status = 'active') AS teacher
            FROM courses c WHERE c.department_id = ? ORDER BY c.code`,
         [deptId],
       );
@@ -318,6 +331,8 @@ dashboardRouter.get(
             : null,
         },
         courses,
+        teaching: await teachingDay(user, today),
+        attention: await setupAttention(user.department_id),
       });
       return;
     }
@@ -340,6 +355,6 @@ dashboardRouter.get(
       `SELECT d.code, COUNT(u.id) AS users FROM departments d
          LEFT JOIN users u ON u.department_id = d.id GROUP BY d.id ORDER BY d.code`,
     );
-    res.json({ role: 'admin', stats: stats ?? {}, recent_audit: recentAudit, departments: perDepartment });
+    res.json({ role: 'admin', stats: stats ?? {}, recent_audit: recentAudit, departments: perDepartment, attention: await setupAttention(null) });
   }),
 );

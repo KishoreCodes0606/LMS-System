@@ -60,6 +60,7 @@ practiceRouter.get(
   asyncHandler(async (req, res) => {
     const student = req.user!.id;
     const courseId = Number(req.query.course_id) || null;
+    const conceptId = Number(req.query.concept_id) || null;
     const filter = visibleToStudent(student);
     const rows = await db.all<PoolRow>(
       `SELECT t.*, (t.missed_at IS NOT NULL AND (t.last_reviewed_at IS NULL OR t.missed_at > t.last_reviewed_at)) AS missed_in_class,
@@ -83,9 +84,11 @@ practiceRouter.get(
                  JOIN enrollments en ON en.course_id = e.course_id AND en.section_id = e.section_id AND en.student_id = ? AND en.status = 'active'
                 WHERE e.course_id = pq.course_id AND e.is_published AND e.exam_date::date >= ${TODAY}
                 ORDER BY e.exam_date LIMIT 1) ex ON TRUE
-            WHERE (?::int IS NULL OR pq.course_id = ?::int) AND ${filter.sql}
+            WHERE (?::int IS NULL OR pq.course_id = ?::int)
+              AND (?::int IS NULL OR EXISTS (SELECT 1 FROM question_concepts qc WHERE qc.question_id = pq.id AND qc.concept_id = ?::int))
+              AND ${filter.sql}
          ) t`,
-      [student, student, student, student, courseId, courseId, ...filter.params],
+      [student, student, student, student, courseId, courseId, conceptId, conceptId, ...filter.params],
     );
     const done = await db.one<{ n: number }>(
       `SELECT COUNT(DISTINCT question_id) AS n FROM practice_reviews
@@ -116,6 +119,7 @@ practiceRouter.get(
       pool: rows.length,
       next_in_days: later[0] ? Number(later[0].due_in) : null,
       days,
+      concept: conceptId ? ((await db.one<{ name: string }>('SELECT name FROM concepts WHERE id = ?', [conceptId]))?.name ?? null) : null,
     });
   }),
 );

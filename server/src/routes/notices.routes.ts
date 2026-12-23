@@ -1,15 +1,17 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import type { SessionUser } from '../auth.js';
 import { db, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canAccessCourse, canManageClass, scopeFor } from '../services/access.js';
+import { canAccessCourse, canManageClass, canReadClass, canSetUpSection, classReach, openSection, scopeFor } from '../services/access.js';
 import {
   courseStudentIds,
   courseTeacherIds,
   enrolledStudentIds,
   notifyUsers,
+  type NotificationInput,
   userIdsByRole,
 } from '../services/notify.js';
 
@@ -59,6 +61,20 @@ async function assertExamSlotFree(
   }
 }
 
+/** The teacher of the class, or whoever sets up the section, plans its examinations. */
+async function assertCanSchedule(user: SessionUser, courseId: number, sectionId: number): Promise<void> {
+  if ((await canManageClass(user, courseId, sectionId)) || (await canSetUpSection(user, sectionId))) return;
+  throw new HttpError(403, 'Not your class');
+}
+
+const marksEntered = async (examId: number) => Boolean(await db.one('SELECT 1 AS ok FROM exam_results WHERE exam_id = ? AND marks IS NOT NULL LIMIT 1', [examId]));
+
+async function notifyClass(authorId: number, courseId: number, sectionId: number, input: NotificationInput): Promise<void> {
+  const people = new Set([...(await enrolledStudentIds(courseId, sectionId)), ...(await courseTeacherIds(courseId))]);
+  people.delete(authorId);
+  await notifyUsers([...people], input);
+}
+
 noticesRouter.get(
   '/announcements',
   asyncHandler(async (req, res) => {
@@ -73,13 +89,13 @@ noticesRouter.get(
          LEFT JOIN departments d ON d.id = a.department_id
         WHERE (
           (a.audience IN ('all','students') AND a.course_id IS NULL)
-          OR a.course_id IN (${placeholders})
+          OR (a.course_id IN (${placeholders}) AND (a.audience <> 'faculty' OR ?::text <> 'student'))
           OR (a.audience = 'faculty' AND ?::text IN ('teacher','hod','admin'))
           OR (a.audience = 'department' AND a.department_id = ?)
         )
         ORDER BY a.pinned DESC, a.published_at DESC
         LIMIT 100`,
-      [...ids, req.user!.role, req.user!.department_id ?? -1],
+      [...ids, req.user!.role, req.user!.role, req.user!.department_id ?? -1],
     );
     res.json({ announcements: rows });
   }),
@@ -124,7 +140,9 @@ noticesRouter.post(
     audit(req.user!.id, 'publish', 'announcement', id, body.title);
 
     const recipients = new Set<number>();
-    if (body.audience === 'faculty') {
+    if (body.audience === 'faculty' && body.course_id) {
+      (await courseTeacherIds(body.course_id)).forEach((uid) => recipients.add(uid));
+    } else if (body.audience === 'faculty') {
       (await userIdsByRole(['teacher', 'hod'], departmentId)).forEach((uid) => recipients.add(uid));
     } else if (body.audience === 'department') {
       (await userIdsByRole(['student', 'teacher', 'hod'], departmentId)).forEach((uid) => recipients.add(uid));
@@ -221,28 +239,22 @@ noticesRouter.delete(
 noticesRouter.get(
   '/exams',
   asyncHandler(async (req, res) => {
-    const scope = await scopeFor(req.user!);
-    const isStudent = req.user!.role === 'student';
-    // A student sees the published routine of their own section only.
-    const hidden = isStudent
-      ? `AND e.is_published = TRUE AND EXISTS (
-           SELECT 1 FROM enrollments en WHERE en.student_id = ? AND en.course_id = e.course_id
-              AND en.section_id = e.section_id AND en.status = 'active')`
-      : '';
-    const base = `SELECT e.*, c.code, c.title AS course_title, s.name AS section_name
-                    FROM exams e JOIN courses c ON c.id = e.course_id JOIN sections s ON s.id = e.section_id`;
-    if (scope.all) {
-      res.json({
-        exams: await db.all(`${base} WHERE TRUE ${hidden} ORDER BY e.exam_date, e.start_time`),
-      });
-      return;
-    }
-    const ids = scope.courseIds.length ? scope.courseIds : [-1];
+    // A student sees the published routine of their own class, staff the classes they may read.
+    const reach =
+      req.user!.role === 'student'
+        ? {
+            sql: `e.is_published AND EXISTS (SELECT 1 FROM enrollments en WHERE en.student_id = ? AND en.course_id = e.course_id
+                    AND en.section_id = e.section_id AND en.status = 'active')`,
+            params: [req.user!.id] as unknown[],
+          }
+        : classReach(req.user!, 'e');
     res.json({
       exams: await db.all(
-        `${base} WHERE e.course_id IN (${ids.map(() => '?').join(',')}) ${hidden}
-          ORDER BY e.exam_date, e.start_time`,
-        isStudent ? [...ids, req.user!.id] : ids,
+        `SELECT e.*, c.code, c.title AS course_title, s.name AS section_name,
+                (SELECT COUNT(*) FROM exam_results r WHERE r.exam_id = e.id AND r.marks IS NOT NULL) AS marks_entered
+           FROM exams e JOIN courses c ON c.id = e.course_id JOIN sections s ON s.id = e.section_id
+          WHERE ${reach.sql} AND ${openSection('s')} ORDER BY e.exam_date, e.start_time`,
+        reach.params,
       ),
     });
   }),
@@ -267,7 +279,7 @@ noticesRouter.post(
       }),
       req.body,
     );
-    if (!(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'Not your class');
+    await assertCanSchedule(req.user!, body.course_id, body.section_id);
     const semester = await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [
       body.section_id,
     ]);
@@ -307,19 +319,17 @@ noticesRouter.post(
       `${body.exam_type} on ${body.exam_date} at ${body.start_time}${body.is_published ? '' : ' (unpublished)'}`,
     );
 
-    const recipients = new Set<number>([
-      ...(await enrolledStudentIds(body.course_id, body.section_id)),
-      ...(await courseTeacherIds(body.course_id)),
-    ]);
-    recipients.delete(req.user!.id);
-    await notifyUsers([...recipients], {
-      type: 'exam_scheduled',
-      title: `Examination scheduled: ${body.exam_type.replace('_', ' ')}`,
-      body: `${body.exam_date} at ${body.start_time}${body.room ? `, room ${body.room}` : ''} (${body.duration_minutes} minutes).`,
-      link: '/exams',
-      courseId: body.course_id,
-      dedupeKey: `exam-${id}`,
-    });
+    // A draft is nobody else's business until it is published.
+    if (body.is_published) {
+      await notifyClass(req.user!.id, body.course_id, body.section_id, {
+        type: 'exam_scheduled',
+        title: `Examination scheduled: ${body.exam_type.replace('_', ' ')}`,
+        body: `${body.exam_date} at ${body.start_time}${body.room ? `, room ${body.room}` : ''} (${body.duration_minutes} minutes).`,
+        link: '/exams',
+        courseId: body.course_id,
+        dedupeKey: `exam-${id}`,
+      });
+    }
     res.status(201).json({ id });
   }),
 );
@@ -351,11 +361,15 @@ noticesRouter.put(
     const exam = await db.one<Record<string, unknown>>('SELECT * FROM exams WHERE id = ?', [id]);
     if (!exam) throw new HttpError(404, 'Exam not found');
     const previousCourse = Number(exam.course_id);
-    if (!(await canManageClass(req.user!, previousCourse, Number(exam.section_id)))) throw new HttpError(403, 'Not your course');
+    await assertCanSchedule(req.user!, previousCourse, Number(exam.section_id));
 
     const courseId = body.course_id ?? previousCourse;
     const sectionId = body.section_id ?? Number(exam.section_id);
-    if (!(await canManageClass(req.user!, courseId, sectionId))) throw new HttpError(403, 'Not your class');
+    if (courseId !== previousCourse || sectionId !== Number(exam.section_id)) await assertCanSchedule(req.user!, courseId, sectionId);
+    const moved = courseId !== previousCourse || sectionId !== Number(exam.section_id);
+    if ((moved || (body.max_marks !== undefined && body.max_marks !== Number(exam.max_marks))) && (await marksEntered(id))) {
+      throw new HttpError(409, 'Marks are already entered. The subject, section and maximum marks stay as they are.');
+    }
     const section = await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [
       sectionId,
     ]);
@@ -394,19 +408,16 @@ noticesRouter.put(
       `was: ${String(exam.exam_date)} ${String(exam.start_time)} room ${String(exam.room ?? '—')}, published ${String(exam.is_published)}`,
     );
 
-    if (body.is_published === true && exam.is_published === false) {
-      const recipients = new Set<number>([
-        ...(await enrolledStudentIds(courseId, sectionId)),
-        ...(await courseTeacherIds(courseId)),
-      ]);
-      recipients.delete(req.user!.id);
-      await notifyUsers([...recipients], {
+    const visible = body.is_published ?? Boolean(exam.is_published);
+    const rescheduled = examDate !== String(exam.exam_date) || startTime !== String(exam.start_time) || (room ?? '') !== String(exam.room ?? '') || duration !== Number(exam.duration_minutes);
+    if (visible && (!exam.is_published || rescheduled)) {
+      await notifyClass(req.user!.id, courseId, sectionId, {
         type: 'exam_scheduled',
-        title: 'Examination routine published',
-        body: `${examDate} at ${startTime}${room ? `, room ${room}` : ''}.`,
+        title: exam.is_published ? 'An examination was changed' : 'Examination routine published',
+        body: `${examDate} at ${startTime}${room ? `, room ${room}` : ''}, ${duration} minutes.`,
         link: '/exams',
         courseId,
-        dedupeKey: `exam-published-${id}-${examDate}-${startTime}`,
+        dedupeKey: `exam-published-${id}-${examDate}-${startTime}-${room ?? ''}-${duration}`,
       });
     }
 
@@ -430,13 +441,13 @@ noticesRouter.get(
       results_published: boolean;
     }>('SELECT * FROM exams WHERE id = ?', [id]);
     if (!exam) throw new HttpError(404, 'Exam not found');
-    if (!(await canManageClass(req.user!, exam.course_id, exam.section_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canReadClass(req.user!, exam.course_id, exam.section_id))) throw new HttpError(403, 'Not your course');
     const roster = await db.all(
       `SELECT u.id AS student_id, u.full_name, u.institutional_id, er.marks, er.graded_at
          FROM enrollments e
          JOIN users u ON u.id = e.student_id
          LEFT JOIN exam_results er ON er.exam_id = ? AND er.student_id = u.id
-        WHERE e.course_id = ? AND e.section_id = ? AND e.status = 'active' AND u.status = 'active'
+        WHERE e.course_id = ? AND e.section_id = ? AND e.status IN ('active', 'completed') AND (u.status = 'active' OR er.id IS NOT NULL)
         ORDER BY u.full_name`,
       [id, exam.course_id, exam.section_id],
     );
@@ -446,7 +457,7 @@ noticesRouter.get(
 
 noticesRouter.put(
   '/exams/:id/results',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const body = parse(
@@ -463,7 +474,7 @@ noticesRouter.put(
       }),
       req.body,
     );
-    const exam = await db.one<{ id: number; course_id: number; section_id: number; max_marks: number }>(
+    const exam = await db.one<{ id: number; course_id: number; section_id: number; max_marks: number; exam_type: string; results_published: boolean }>(
       'SELECT * FROM exams WHERE id = ?',
       [id],
     );
@@ -472,7 +483,7 @@ noticesRouter.put(
 
     const roster = await db.all<{ student_id: number }>(
       `SELECT student_id FROM enrollments
-        WHERE course_id = ? AND section_id = ? AND status = 'active'`,
+        WHERE course_id = ? AND section_id = ? AND status IN ('active', 'completed')`,
       [exam.course_id, exam.section_id],
     );
     const allowed = new Set(roster.map((row) => row.student_id));
@@ -488,7 +499,7 @@ noticesRouter.put(
     await transaction(async (tx) => {
       for (const record of body.records) {
         if (record.marks === null) {
-          await tx.exec('DELETE FROM exam_results WHERE exam_id = ? AND student_id = ?', [id, record.student_id]);
+          await tx.exec('UPDATE exam_results SET marks = NULL, graded_by = ?, updated_at = now() WHERE exam_id = ? AND student_id = ?', [req.user!.id, id, record.student_id]);
           continue;
         }
         await tx.exec(
@@ -512,6 +523,17 @@ noticesRouter.put(
       id,
       `${body.records.length} records${body.publish === undefined ? '' : body.publish ? ', published' : ', unpublished'}`,
     );
+    if (body.publish && !exam.results_published) {
+      const marked = await db.all<{ student_id: number }>('SELECT student_id FROM exam_results WHERE exam_id = ? AND marks IS NOT NULL', [id]);
+      await notifyUsers(marked.map((row) => row.student_id), {
+        type: 'exam_result',
+        title: 'Your exam marks are out',
+        body: `The marks of the ${exam.exam_type.replace('_', ' ')} examination are published.`,
+        link: '/results',
+        courseId: exam.course_id,
+        dedupeKey: `exam-result-${id}-${Date.now()}`,
+      });
+    }
     res.json({ ok: true, saved: body.records.length });
   }),
 );
@@ -521,10 +543,22 @@ noticesRouter.delete(
   requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
-    const row = await db.one<{ course_id: number; section_id: number }>('SELECT course_id, section_id FROM exams WHERE id = ?', [id]);
+    const row = await db.one<{ course_id: number; section_id: number; exam_type: string; exam_date: string; is_published: boolean }>('SELECT * FROM exams WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Exam not found');
-    if (!(await canManageClass(req.user!, row.course_id, row.section_id))) throw new HttpError(403, 'Not your class');
+    await assertCanSchedule(req.user!, row.course_id, row.section_id);
+    if (await marksEntered(id)) throw new HttpError(409, 'Marks are already entered for this examination, so it is part of the record.');
     await db.exec('DELETE FROM exams WHERE id = ?', [id]);
+    audit(req.user!.id, 'delete', 'exam', id, `${row.exam_type} on ${row.exam_date}`);
+    if (row.is_published) {
+      await notifyClass(req.user!.id, row.course_id, row.section_id, {
+        type: 'exam_scheduled',
+        title: 'An examination was cancelled',
+        body: `The ${row.exam_type.replace('_', ' ')} examination on ${row.exam_date} does not take place.`,
+        link: '/exams',
+        courseId: row.course_id,
+        dedupeKey: `exam-cancelled-${id}`,
+      });
+    }
     res.json({ ok: true });
   }),
 );

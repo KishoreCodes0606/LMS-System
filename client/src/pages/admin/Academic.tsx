@@ -1,20 +1,20 @@
 import { GraduationCap, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { confirmAction } from '../../lib/confirm';
-import { Reveal, RevealItem, Segmented } from '../../components/motion';
+import { Reveal, RevealItem } from '../../components/motion';
 import { DeepPanel, IconButton, SearchField } from '../../components/parts';
 import { IconChip } from '../../components/Tile';
 import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, cn, useAsync } from '../../components/ui';
 import { api } from '../../lib/api';
 
-interface Catalog {
+export interface Catalog {
   departments: Array<{ id: number; code: string; name: string }>;
   programmes: Array<{ id: number; code: string; name: string; department_id: number; duration_years: number }>;
   batches: Array<{ id: number; name: string; programme_id: number; start_year: number; end_year: number }>;
-  semesters: Array<{ id: number; number: number; academic_year: string; is_active: boolean }>;
-  sections: Array<{ id: number; name: string; programme_id: number; batch_id: number; semester_id: number; programme_code: string; batch_name: string; semester_number: number }>;
+  semesters: Array<{ id: number; number: number; academic_year: string; running: boolean; has_finished: boolean }>;
+  sections: Array<{ id: number; name: string; programme_id: number; batch_id: number; semester_id: number; programme_code: string; batch_name: string; semester_number: number; closed_at: string | null }>;
   courses: Array<{ id: number; code: string; title: string; description: string | null; credits: number; department_id: number; department_code: string; semester_number: number }>;
-  activeSemester: { id: number; number: number; academic_year: string } | null;
 }
 
 type Kind = 'department' | 'programme' | 'batch' | 'semester' | 'section' | 'course';
@@ -26,7 +26,7 @@ const TITLES: Record<Kind, string> = {
   batch: 'Batch',
   semester: 'Semester',
   section: 'Section',
-  course: 'Course',
+  course: 'Subject',
 };
 
 const FIELDS: Record<Kind, Array<{ name: string; label: string; type?: string; list?: Kind; min?: number; max?: number; optional?: boolean; createOnly?: boolean; start?: string | number }>> = {
@@ -52,21 +52,20 @@ const FIELDS: Record<Kind, Array<{ name: string; label: string; type?: string; l
   ],
   section: [
     { name: 'name', label: 'Section name' },
-    { name: 'programme_id', label: 'Programme', list: 'programme' },
     { name: 'batch_id', label: 'Batch', list: 'batch' },
     { name: 'semester_id', label: 'Semester', list: 'semester' },
   ],
   course: [
-    { name: 'code', label: 'Course code', createOnly: true },
+    { name: 'code', label: 'Subject code' },
     { name: 'department_id', label: 'Department', list: 'department', createOnly: true },
     { name: 'title', label: 'Title' },
     { name: 'description', label: 'Description', optional: true },
     { name: 'credits', label: 'Credits', type: 'number', min: 1, max: 10, start: 3 },
-    { name: 'semester_number', label: 'Semester number', type: 'number', min: 1, max: 8 },
+    { name: 'semester_number', label: 'Usual semester', type: 'number', min: 1, max: 8 },
   ],
 };
 
-interface FormTarget {
+export interface FormTarget {
   kind: Kind;
   /** The record to change, or the known parents of a new one. */
   row: Row;
@@ -74,22 +73,9 @@ interface FormTarget {
 
 export default function AcademicAdminPage() {
   const { data, loading, error, reload } = useAsync(() => api.get<Catalog>('/catalog'), []);
-  const [view, setView] = useState<'structure' | 'courses'>('structure');
   const [form, setForm] = useState<FormTarget | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-
-  async function activate(semester: { id: number; number: number }) {
-    if (!(await confirmAction({ title: `Make semester ${semester.number} current?`, body: 'New classes and enrolments use the current semester.', action: 'Make current' }))) return;
-    try {
-      await api.post(`/semesters/${semester.id}/activate`);
-      setProblem(null);
-      setMessage(`Semester ${semester.number} is now current.`);
-      reload();
-    } catch (err) {
-      setProblem((err as Error).message);
-    }
-  }
 
   async function create(kind: Kind, payload: Record<string, unknown>) {
     await api.post(`/${kind}s`, payload);
@@ -100,7 +86,9 @@ export default function AcademicAdminPage() {
   }
 
   async function update(kind: Kind, id: number, payload: Record<string, unknown>) {
-    await api.put(`/${kind}s/${id}`, payload);
+    // The programme of a section always comes from its batch.
+    const batch = data?.batches.find((row) => row.id === Number(payload.batch_id));
+    await api.put(`/${kind}s/${id}`, kind === 'section' ? { ...payload, programme_id: batch?.programme_id } : payload);
     setMessage(`${TITLES[kind]} saved.`);
     setForm(null);
     setProblem(null);
@@ -138,7 +126,7 @@ export default function AcademicAdminPage() {
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Academic setup</h1>
             <p className="mt-1 text-on-deep">
-              {data.activeSemester ? `Semester ${data.activeSemester.number} of ${data.activeSemester.academic_year} is running.` : 'No semester is running. Choose one below.'}
+              Departments, programmes, batches, semesters and sections. Subjects, teachers and students go in under class setup.
             </p>
           </div>
           <Button variant="secondary" onClick={() => add('semester')}>
@@ -147,25 +135,20 @@ export default function AcademicAdminPage() {
           </Button>
         </div>
         <ul className="mt-6 flex gap-3 overflow-x-auto pb-3 [scrollbar-color:rgb(255_255_255/0.3)_transparent] [scrollbar-width:thin]" aria-label="Semesters">
-          {[...data.semesters].sort((a, b) => Number(b.is_active) - Number(a.is_active)).map((semester) => (
-            <li key={semester.id} className={cn('flex w-52 shrink-0 flex-col rounded-2xl p-4', semester.is_active ? 'bg-sheet text-ink shadow-lift' : 'glass')}>
+          {[...data.semesters].sort((a, b) => Number(b.running) - Number(a.running) || b.academic_year.localeCompare(a.academic_year) || a.number - b.number).map((semester) => (
+            <li key={semester.id} className={cn('flex w-52 shrink-0 flex-col rounded-2xl p-4', semester.running ? 'bg-sheet text-ink shadow-lift' : 'glass')}>
               <p className="text-lg font-semibold">Semester {semester.number}</p>
-              <p className={cn('text-xs', semester.is_active ? 'text-muted' : 'text-on-deep-soft')}>{semester.academic_year}</p>
+              <p className={cn('text-xs', semester.running ? 'text-muted' : 'text-on-deep-soft')}>{semester.academic_year}</p>
               <div className="mt-4 flex items-center justify-between">
-                {semester.is_active ? (
-                  <span className="text-sm font-medium text-green-ink">Running now</span>
-                ) : (
-                  <button type="button" onClick={() => void activate(semester)} className="min-h-10 text-sm font-medium underline-offset-4 hover:underline">
-                    Make current
-                  </button>
-                )}
+                <span className={cn('text-sm', semester.running ? 'font-medium text-green-ink' : 'text-on-deep-soft')}>{semester.running ? 'Running now' : semester.has_finished ? 'Finished' : 'No section yet'}</span>
                 <span className="-mr-2 flex">
-                  <IconButton label={`Edit semester ${semester.number}`} icon={Pencil} onClick={() => setForm({ kind: 'semester', row: semester as unknown as Row })} className={semester.is_active ? undefined : 'text-on-deep! hover:bg-white/10!'} />
-                  {semester.is_active ? null : <IconButton label={`Delete semester ${semester.number}`} icon={Trash2} onClick={() => void remove('semester', semester.id, `semester ${semester.number}`)} className="text-on-deep! hover:bg-white/10!" />}
+                  <IconButton label={`Edit semester ${semester.number}`} icon={Pencil} onClick={() => setForm({ kind: 'semester', row: semester as unknown as Row })} className={semester.running ? undefined : 'text-on-deep! hover:bg-white/10!'} />
+                  {semester.running || semester.has_finished ? null : <IconButton label={`Delete semester ${semester.number}`} icon={Trash2} onClick={() => void remove('semester', semester.id, `semester ${semester.number}`)} className="text-on-deep! hover:bg-white/10!" />}
                 </span>
               </div>
             </li>
           ))}
+          {!data.semesters.length ? <li className="text-sm text-on-deep">No semester yet. Add the one that is about to run.</li> : null}
         </ul>
       </DeepPanel>
 
@@ -174,24 +157,19 @@ export default function AcademicAdminPage() {
         {message ? <Alert tone="green">{message}</Alert> : null}
       </div>
       <div className="my-5 flex flex-wrap items-center justify-between gap-3">
-        <Segmented
-          id="academic-view"
-          label="Show"
-          value={view}
-          onChange={setView}
-          options={[
-            { id: 'structure', label: 'Departments and classes' },
-            { id: 'courses', label: 'Courses', count: data.courses.length },
-          ]}
-        />
-        <Button onClick={() => add(view === 'structure' ? 'department' : 'course')}>
-          <Plus size={17} aria-hidden />
-          {view === 'structure' ? 'Department' : 'Course'}
-        </Button>
+        <p className="text-sm text-muted">A new section starts with the subjects its programme takes in that semester.</p>
+        <span className="flex gap-2">
+          <Link to="/setup" className="btn btn-plain inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium">
+            Class setup
+          </Link>
+          <Button onClick={() => add('department')}>
+            <Plus size={17} aria-hidden />
+            Department
+          </Button>
+        </span>
       </div>
-
-      {view === 'structure' ? (
-        <Reveal key="structure" className="grid items-start gap-5 xl:grid-cols-2">
+      {data.departments.length === 0 ? <div className="sheet"><EmptyState title="Nothing here yet" description="Start with a department. Programmes, batches and sections go inside it." /></div> : null}
+        <Reveal className="grid items-start gap-5 xl:grid-cols-2">
           {data.departments.map((dept) => (
             <RevealItem key={dept.id} className="sheet p-5">
               <div className="flex items-center gap-3">
@@ -229,16 +207,19 @@ export default function AcademicAdminPage() {
                             {data.sections
                               .filter((section) => section.batch_id === batch.id)
                               .map((section) => (
-                                <li key={section.id} className="flex items-center rounded-xl bg-sheet pl-3 shadow-lift">
-                                  <span className="text-sm">
+                                <li key={section.id} className={cn('flex min-h-10 items-center rounded-xl pl-3', section.closed_at ? 'bg-ink/5 pr-3 text-muted' : 'bg-sheet shadow-lift')}>
+                                  <Link to={`/setup/sections/${section.id}`} className="text-sm underline-offset-4 hover:underline">
                                     <span className="font-semibold">{section.name}</span>
-                                    <span className="ml-1.5 text-xs text-muted">sem {section.semester_number}</span>
-                                  </span>
-                                  {tools('section', section, `section ${section.name}`)}
+                                    <span className="ml-1.5 text-xs text-muted">
+                                      semester {section.semester_number}
+                                      {section.closed_at ? ', finished' : ''}
+                                    </span>
+                                  </Link>
+                                  {section.closed_at ? null : tools('section', section, `section ${section.name}`)}
                                 </li>
                               ))}
                             <li>
-                              <AddButton label="Section" onClick={() => add('section', { programme_id: programme.id, batch_id: batch.id, semester_id: data.activeSemester?.id })} />
+                              <AddButton label="Section" onClick={() => add('section', { batch_id: batch.id, semester_id: data.sections.find((row) => row.batch_id === batch.id && !row.closed_at)?.semester_id })} />
                             </li>
                           </ul>
                         </div>
@@ -254,9 +235,6 @@ export default function AcademicAdminPage() {
             </RevealItem>
           ))}
         </Reveal>
-      ) : (
-        <CourseList courses={data.courses} tools={(course) => tools('course', course, course.code)} />
-      )}
 
       {form ? (
         <RecordModal
@@ -280,14 +258,14 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
   );
 }
 
-function CourseList({ courses, tools }: { courses: Catalog['courses']; tools: (course: Catalog['courses'][number]) => JSX.Element }) {
+export function CourseList({ courses, tools }: { courses: Catalog['courses']; tools: (course: Catalog['courses'][number]) => JSX.Element }) {
   const [query, setQuery] = useState('');
   const shown = courses.filter((course) => `${course.code} ${course.title} ${course.department_code}`.toLowerCase().includes(query.toLowerCase()));
   const semesters = [...new Set(shown.map((course) => course.semester_number))].sort((a, b) => b - a);
   return (
     <div>
-      <SearchField aria-label="Search courses" placeholder="Code, title or department" value={query} onChange={(event) => setQuery(event.target.value)} className="sm:w-80" />
-      {shown.length === 0 ? <div className="sheet mt-5"><EmptyState title="No course matches" /></div> : null}
+      <SearchField aria-label="Search subjects" placeholder="Code, title or department" value={query} onChange={(event) => setQuery(event.target.value)} className="sm:w-80" />
+      {shown.length === 0 ? <div className="sheet mt-5"><EmptyState title="No subject matches" /></div> : null}
       {semesters.map((semester) => (
         <section key={semester} className="mt-6">
           <h2 className="mb-3 text-lg font-semibold">Semester {semester}</h2>
@@ -312,7 +290,7 @@ function CourseList({ courses, tools }: { courses: Catalog['courses']; tools: (c
   );
 }
 
-function RecordModal({ target, catalog, onClose, onSave }: { target: FormTarget; catalog: Catalog; onClose: () => void; onSave: (payload: Row) => Promise<void> }) {
+export function RecordModal({ target, catalog, onClose, onSave }: { target: FormTarget; catalog: Catalog; onClose: () => void; onSave: (payload: Row) => Promise<void> }) {
   const { kind, row } = target;
   const editing = Boolean(row.id);
   const fields = FIELDS[kind].filter((field) => !editing || !field.createOnly);
@@ -322,7 +300,7 @@ function RecordModal({ target, catalog, onClose, onSave }: { target: FormTarget;
   const options: Partial<Record<Kind, Array<{ id: number; label: string }>>> = {
     department: catalog.departments.map((d) => ({ id: d.id, label: d.name })),
     programme: catalog.programmes.map((p) => ({ id: p.id, label: p.name })),
-    batch: catalog.batches.map((b) => ({ id: b.id, label: b.name })),
+    batch: catalog.batches.map((b) => ({ id: b.id, label: `${catalog.programmes.find((p) => p.id === b.programme_id)?.code ?? ''} ${b.name}` })),
     semester: catalog.semesters.map((s) => ({ id: s.id, label: `Semester ${s.number}, ${s.academic_year}` })),
   };
 

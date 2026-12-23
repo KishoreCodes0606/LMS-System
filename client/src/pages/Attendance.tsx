@@ -1,6 +1,6 @@
 import { Download, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { AreaTrend, Gauge } from '../components/charts';
 import { Reveal, RevealItem, Segmented } from '../components/motion';
 import { RegisterStrip } from '../components/RegisterStrip';
@@ -8,6 +8,7 @@ import { MARK_LETTER, MARK_STYLE, attendancePlan, attendanceTrend, attended, typ
 import AttendanceRegister from './AttendanceRegister';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useMyClasses } from '../lib/classes';
 import { ClassHistory } from '../components/ClassHistory';
 import { Alert, Button, EmptyState, LoadingBlock, Select, cn, useAsync } from '../components/ui';
 import { formatDate } from '../lib/format';
@@ -22,7 +23,7 @@ interface Course {
 export default function AttendancePage() {
   const { user } = useAuth();
   if (user?.role === 'student') return <StudentAttendance />;
-  if (user?.role === 'hod') return <HodAttendance />;
+  if (user?.role === 'hod') return <HodWithClasses />;
   return <AttendanceRegister />;
 }
 
@@ -193,6 +194,23 @@ function StudentAttendance() {
   );
 }
 
+/** An HOD who teaches gets the same register as a teacher, next to the view of the department. */
+function HodWithClasses() {
+  const mine = useMyClasses();
+  const [params] = useSearchParams();
+  const [view, setView] = useState<'mine' | 'all'>(params.get('course') ? 'mine' : 'all');
+  if (mine.loading) return <LoadingBlock label="Opening attendance" />;
+  if (!mine.classes.some((row) => row.teaches)) return <HodAttendance />;
+  return (
+    <div>
+      <div className="mb-5">
+        <Segmented id="hod-attendance" label="Whose classes" value={view} onChange={setView} options={[{ id: 'mine', label: 'My classes' }, { id: 'all', label: 'Department' }]} />
+      </div>
+      {view === 'mine' ? <AttendanceRegister /> : <HodAttendance />}
+    </div>
+  );
+}
+
 function HodAttendance() {
   const courses = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
   const [chosen, setChosen] = useState<number | null>(null);
@@ -213,7 +231,7 @@ function HodAttendance() {
         </Select>
       </div>
       {courses.error ? <Alert>{courses.error}</Alert> : null}
-      <div className="mt-5">{courseId ? <ClassHistory key={courseId} courseId={courseId} role="hod" /> : null}</div>
+      <div className="mt-5">{courseId ? <ClassHistory key={courseId} courseId={courseId} /> : null}</div>
     </div>
   );
 }

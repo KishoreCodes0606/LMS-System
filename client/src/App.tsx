@@ -38,6 +38,11 @@ const PulseScreenPage = lazy(() => import('./pages/PulseScreen'));
 const FocusPage = lazy(() => import('./pages/Focus'));
 const PlannerPage = lazy(() => import('./pages/Planner'));
 const ResultSheetPage = lazy(() => import('./pages/ResultSheet'));
+const ClassSetupPage = lazy(() => import('./pages/setup/ClassSetup'));
+const SectionSetupPage = lazy(() => import('./pages/setup/SectionSetup'));
+const SemesterEndPage = lazy(() => import('./pages/setup/SemesterEnd'));
+const PastClassesPage = lazy(() => import('./pages/PastClasses'));
+const PastClassPage = lazy(() => import('./pages/PastClasses').then((module) => ({ default: module.PastClassPage })));
 const InsightsPage = lazy(() => import('./pages/Insights'));
 
 /** Fetch the code of a page while the pointer is still on its link. */
@@ -54,6 +59,7 @@ const AHEAD: Record<string, () => Promise<unknown>> = {
   '/pulse': () => import('./pages/Pulse'),
   '/focus': () => import('./pages/Focus'),
   '/insights': () => import('./pages/Insights'),
+  '/setup': () => import('./pages/setup/ClassSetup'),
   '/calendar': () => import('./pages/Calendar'),
 };
 document.addEventListener('pointerover', (event) => {
@@ -100,7 +106,11 @@ export default function App() {
         <Route path="/qr-attendance" element={<QrAttendancePage />} />
         <Route path="/calendar" element={<Protected roles={['student']}><CalendarPage /></Protected>} />
         <Route path="/documents" element={<Protected roles={['student']}><DocumentsPage /></Protected>} />
-        <Route path="/history" element={<Protected roles={['student']}><HistoryPage /></Protected>} />
+        <Route path="/history" element={user?.role === 'student' ? <HistoryPage /> : <PastClassesPage />} />
+        <Route path="/history/:section/:course" element={<PastClassPage />} />
+        <Route path="/setup" element={<Protected roles={['hod', 'admin']}><ClassSetupPage /></Protected>} />
+        <Route path="/setup/sections/:id" element={<Protected roles={['hod', 'admin']}><SectionSetupPage /></Protected>} />
+        <Route path="/setup/batches/:id/finish" element={<Protected roles={['admin']}><SemesterEndPage /></Protected>} />
         <Route path="/practice" element={<Protected roles={['student']}><PracticePage /></Protected>} />
         <Route path="/pulse" element={<PulsePage />} />
         <Route path="/focus" element={<Protected roles={['student']}><FocusPage /></Protected>} />

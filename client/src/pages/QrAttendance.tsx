@@ -11,6 +11,7 @@ import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, c
 import { api } from '../lib/api';
 import { MARK_LETTER, MARK_STYLE, type Mark } from '../lib/attendance';
 import { useAuth } from '../lib/auth';
+import { useMyClasses } from '../lib/classes';
 import { formatDate } from '../lib/format';
 import { cameraProblem, createReader, type ReadFrame } from '../lib/qrScanner';
 
@@ -19,7 +20,7 @@ const CODE_LENGTH = 6;
 export default function QrAttendancePage() {
   const { user } = useAuth();
   if (user?.role === 'student') return <StudentCheckIn />;
-  return <StaffQr canRun={user?.role !== 'hod'} />;
+  return <StaffQr />;
 }
 
 // ---- Staff -----------------------------------------------------------------
@@ -45,6 +46,7 @@ interface MonitorData {
 
 interface ClassRow {
   id: number;
+  section_id: number;
   session_date: string;
   start_time: string | null;
   section_name: string;
@@ -52,10 +54,14 @@ interface ClassRow {
   status: string;
 }
 
-function StaffQr({ canRun }: { canRun: boolean }) {
+function StaffQr() {
+  const mine = useMyClasses();
   const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
   const [chosen, setChosen] = useState<number | null>(null);
-  const courseId = chosen ?? courses.data?.courses[0]?.id ?? null;
+  // An own class comes first. An HOD can look at the others too.
+  const courseId = chosen ?? mine.classes.find((row) => row.teaches)?.course_id ?? courses.data?.courses[0]?.id ?? null;
+  const own = mine.classes.filter((row) => row.course_id === courseId && row.can_mark);
+  const canRun = own.length > 0;
   const [startOpen, setStartOpen] = useState(false);
   const [activeId, setActiveId] = useState<number | null>(null);
   const sessions = useAsync(
@@ -80,7 +86,7 @@ function StaffQr({ canRun }: { canRun: boolean }) {
   const isOpen = (row: SessionRow) => row.status === 'open' && Date.parse(row.closes_at) > Date.now();
   // Only a class that has begun its day, and is not marked or run already, can start a check-in.
   const today = new Date().toLocaleDateString('en-CA');
-  const available = (classes.data?.sessions ?? []).filter((row) => row.status === 'scheduled' && row.session_date <= today && !rows.some((run) => run.session_date === row.session_date && run.section_name === row.section_name && run.start_time === row.start_time))
+  const available = (classes.data?.sessions ?? []).filter((row) => own.some((item) => item.section_id === row.section_id) && row.status === 'scheduled' && row.session_date <= today && !rows.some((run) => run.session_date === row.session_date && run.section_name === row.section_name && run.start_time === row.start_time))
     .sort((a, b) => b.session_date.localeCompare(a.session_date));
 
   return (
@@ -88,7 +94,7 @@ function StaffQr({ canRun }: { canRun: boolean }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold">QR check-in</h1>
-          <p className="mt-0.5 text-muted">{canRun ? 'Show the code in class. Students scan it or type six characters.' : 'Check-ins run in your department. You can look but not start one.'}</p>
+          <p className="mt-0.5 text-muted">{canRun ? 'Show the code in class. Students scan it or type six characters.' : 'Another teacher runs these check-ins. You can look but not start one.'}</p>
         </div>
         <Select value={courseId ?? ''} onChange={(event) => setChosen(Number(event.target.value))} aria-label="Course" className="sm:w-64">
           {(courses.data?.courses ?? []).map((course) => (
@@ -107,7 +113,7 @@ function StaffQr({ canRun }: { canRun: boolean }) {
             </span>
             <div>
               <p className="text-2xl font-semibold tracking-tight">{available.length ? 'Ready when your class is' : 'No class is waiting'}</p>
-              <p className="text-sm text-on-deep">{available.length ? 'Codes change every minute, so an old photo of one stops working.' : 'Add a class in the attendance register first.'}</p>
+              <p className="text-sm text-on-deep">{available.length ? 'Codes change every minute, so an old photo of one stops working.' : 'Start a class from your timetable first.'}</p>
             </div>
           </div>
           <Button variant="secondary" onClick={() => setStartOpen(true)} disabled={!available.length}>
@@ -213,8 +219,8 @@ function StartSessionModal({
 /** The screen to project: the code on one side, students arriving on the other. */
 function LiveCheckIn({ sessionId, onClose }: { sessionId: number; onClose: () => void }) {
   const monitor = useAsync(() => api.get<MonitorData>(`/attendance-sessions/${sessionId}`), [sessionId]);
-  const { user } = useAuth();
-  const canRun = user?.role !== 'hod';
+  const mine = useMyClasses();
+  const canRun = monitor.data ? mine.canMark(monitor.data.class_session) : false;
   const stage = useRef<HTMLDivElement>(null);
   const [token, setToken] = useState<string | null>(null);
   const [code, setCode] = useState<string | null>(null);

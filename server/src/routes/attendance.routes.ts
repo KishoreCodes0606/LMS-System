@@ -1,25 +1,19 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { db, transaction } from '../db.js';
+import type { SessionUser } from '../auth.js';
+import { db, isDuplicate, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canAccessCourse, canManageClass, canManageCourse, teacherSectionsForCourse } from '../services/access.js';
+import { canAccessCourse, canManageClass, canReadClass, classReach, sameTerm, openSection } from '../services/access.js';
 import { loadSettings } from '../services/settings.js';
 import { buildPdf, sendPdf, type PdfLine } from '../services/pdf.js';
 
 export const attendanceRouter = Router();
 attendanceRouter.use(authenticate);
 
-/** A teacher must own the class; HOD/admin oversee by department scope. */
-async function assertCanMark(userId: number, sectionId: number, courseId: number, role: string): Promise<void> {
-  if (role === 'admin') return;
-  if (role === 'teacher') {
-    const sections = await teacherSectionsForCourse(userId, courseId);
-    if (!sections.includes(sectionId)) throw new HttpError(403, 'This is not your assigned class');
-    return;
-  }
-  throw new HttpError(403, 'Only the assigned teacher can record attendance');
+async function assertCanMark(user: SessionUser, courseId: number, sectionId: number): Promise<void> {
+  if (!(await canManageClass(user, courseId, sectionId))) throw new HttpError(403, 'Only the teacher of this class can record attendance');
 }
 
 attendanceRouter.get(
@@ -28,15 +22,19 @@ attendanceRouter.get(
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
     if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot access this course');
+    const reach =
+      req.user!.role === 'student'
+        ? { sql: 'EXISTS (SELECT 1 FROM enrollments en WHERE en.student_id = ? AND en.course_id = cs.course_id AND en.section_id = cs.section_id)', params: [req.user!.id] }
+        : classReach(req.user!, 'cs');
     const rows = await db.all(
       `SELECT cs.*, c.code, c.title, s.name AS section_name,
               (SELECT COUNT(a.id) FROM attendance a WHERE a.session_id = cs.id) AS marked
          FROM class_sessions cs
          JOIN courses c ON c.id = cs.course_id
          JOIN sections s ON s.id = cs.section_id
-        WHERE cs.course_id = ?
+        WHERE cs.course_id = ? AND ${openSection('s')} AND ${reach.sql}
         ORDER BY cs.session_date DESC, cs.start_time`,
-      [courseId],
+      [courseId, ...reach.params],
     );
     res.json({ sessions: rows });
   }),
@@ -44,7 +42,7 @@ attendanceRouter.get(
 
 attendanceRouter.post(
   '/sessions',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const body = parse(
       z.object({
@@ -56,9 +54,7 @@ attendanceRouter.post(
       }),
       req.body,
     );
-    if (req.user!.role === 'teacher') {
-      await assertCanMark(req.user!.id, body.section_id, body.course_id, req.user!.role);
-    }
+    await assertCanMark(req.user!, body.course_id, body.section_id);
     try {
       const id = await db.insert(
         `INSERT INTO class_sessions (course_id, section_id, teacher_id, session_date, start_time, topic)
@@ -67,7 +63,8 @@ attendanceRouter.post(
       );
       audit(req.user!.id, 'create', 'class_session', id, body.session_date);
       res.status(201).json({ id });
-    } catch {
+    } catch (err) {
+      if (!isDuplicate(err)) throw err;
       throw new HttpError(409, 'A session for this date and time already exists');
     }
   }),
@@ -82,17 +79,13 @@ attendanceRouter.get(
       [id],
     );
     if (!session) throw new HttpError(404, 'Session not found');
-    if (req.user!.role === 'teacher') {
-      await assertCanMark(req.user!.id, session.section_id, session.course_id, req.user!.role);
-    } else if (!(await canManageCourse(req.user!, session.course_id))) {
-      throw new HttpError(403, 'You cannot view this session');
-    }
+    if (!(await canReadClass(req.user!, session.course_id, session.section_id))) throw new HttpError(403, 'You cannot view this session');
     const rows = await db.all(
       `SELECT u.id AS student_id, u.full_name, u.institutional_id, a.status, a.marked_at
          FROM enrollments e
          JOIN users u ON u.id = e.student_id
          LEFT JOIN attendance a ON a.session_id = ? AND a.student_id = u.id
-        WHERE e.course_id = ? AND e.section_id = ? AND e.status = 'active'
+        WHERE e.course_id = ? AND e.section_id = ? AND e.status IN ('active', 'completed') AND (u.status = 'active' OR a.id IS NOT NULL)
         ORDER BY u.full_name`,
       [id, session.course_id, session.section_id],
     );
@@ -102,7 +95,7 @@ attendanceRouter.get(
 
 attendanceRouter.put(
   '/sessions/:id',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const body = parse(
@@ -125,15 +118,13 @@ attendanceRouter.put(
       [id],
     );
     if (!session) throw new HttpError(404, 'Session not found');
-    if (req.user!.role === 'teacher') {
-      await assertCanMark(req.user!.id, session.section_id, session.course_id, req.user!.role);
-    }
+    await assertCanMark(req.user!, session.course_id, session.section_id);
 
     const records = body.records ?? [];
     if (records.length) {
       const enrolled = await db.all<{ student_id: number }>(
         `SELECT student_id FROM enrollments
-          WHERE course_id = ? AND section_id = ? AND status = 'active'`,
+          WHERE course_id = ? AND section_id = ? AND status IN ('active', 'completed')`,
         [session.course_id, session.section_id],
       );
       const allowed = new Set(enrolled.map((e) => e.student_id));
@@ -146,9 +137,11 @@ attendanceRouter.put(
 
     await transaction(async (tx) => {
       if (body.topic !== undefined || body.status !== undefined) {
+        // Only a real change is written: a reopened semester accepts attendance, but not new topics.
         await tx.exec(
-          'UPDATE class_sessions SET topic = COALESCE(?, topic), status = COALESCE(?, status) WHERE id = ?',
-          [body.topic ?? null, body.status ?? null, id],
+          `UPDATE class_sessions SET topic = COALESCE(?::text, topic), status = COALESCE(?::text, status) WHERE id = ?
+              AND (topic, status) IS DISTINCT FROM (COALESCE(?::text, topic), COALESCE(?::text, status))`,
+          [body.topic ?? null, body.status ?? null, id, body.topic ?? null, body.status ?? null],
         );
       }
       for (const record of records) {
@@ -161,7 +154,7 @@ attendanceRouter.put(
         );
       }
       if (records.length && !body.status) {
-        await tx.exec("UPDATE class_sessions SET status = 'completed' WHERE id = ?", [id]);
+        await tx.exec("UPDATE class_sessions SET status = 'completed' WHERE id = ? AND status <> 'completed'", [id]);
       }
     });
     audit(req.user!.id, 'attendance_save', 'class_session', id, `${records.length} records`);
@@ -257,8 +250,7 @@ attendanceRouter.get(
               SUM(CASE WHEN a.status = 'excused' THEN 1 ELSE 0 END) AS excused
          FROM enrollments e
          JOIN courses c ON c.id = e.course_id
-         LEFT JOIN class_sessions cs
-                ON cs.course_id = e.course_id AND cs.section_id = e.section_id AND cs.status = 'completed'
+         LEFT JOIN class_sessions cs ON ${sameTerm('cs', 'e')} AND cs.status = 'completed'
          LEFT JOIN attendance a ON a.session_id = cs.id AND a.student_id = e.student_id
         WHERE e.student_id = ? AND e.status = 'active'
         GROUP BY c.id, c.code, c.title ORDER BY c.code`,
@@ -308,6 +300,10 @@ attendanceRouter.get(
 
     const filters: string[] = ['a.student_id = ?', "cs.status = 'completed'"];
     const params: Array<string | number> = [req.user!.id];
+    // Without dates or a course the report covers the running semester, as every page does.
+    if (!from && !to && !courseId) {
+      filters.push(`EXISTS (SELECT 1 FROM enrollments e WHERE e.student_id = a.student_id AND e.status = 'active' AND ${sameTerm('cs', 'e')})`);
+    }
     if (courseId) {
       filters.push('cs.course_id = ?');
       params.push(courseId);
@@ -388,7 +384,7 @@ attendanceRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = intParam(String(req.query.course_id ?? ''));
     const sectionId = intParam(String(req.query.section_id ?? ''));
-    if (!(await canManageClass(req.user!, courseId, sectionId))) throw new HttpError(403, 'This is not your class');
+    if (!(await canReadClass(req.user!, courseId, sectionId))) throw new HttpError(403, 'This is not your class');
     const sessions = await db.all<{ id: number }>(
       `SELECT * FROM (
          SELECT id, session_date, start_time, topic, status FROM class_sessions
@@ -405,8 +401,8 @@ attendanceRouter.get(
          FROM enrollments e
          JOIN users u ON u.id = e.student_id
          LEFT JOIN (attendance a JOIN class_sessions cs ON cs.id = a.session_id AND cs.status = 'completed')
-                ON a.student_id = u.id AND cs.course_id = e.course_id
-        WHERE e.course_id = ? AND e.section_id = ? AND e.status = 'active'
+                ON a.student_id = u.id AND ${sameTerm('cs', 'e')}
+        WHERE e.course_id = ? AND e.section_id = ? AND e.status IN ('active', 'completed') AND u.status = 'active'
         GROUP BY u.id ORDER BY u.full_name`,
       [courseId, sectionId],
     );
@@ -434,7 +430,8 @@ attendanceRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view this course');
+    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view this course');
+    const reach = classReach(req.user!, 'cs');
     const rows = await db.all(
       `SELECT cs.id, cs.session_date, cs.start_time, cs.topic, cs.status, s.name AS section_name,
               SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present,
@@ -444,9 +441,9 @@ attendanceRouter.get(
          FROM class_sessions cs
          JOIN sections s ON s.id = cs.section_id
          LEFT JOIN attendance a ON a.session_id = cs.id
-        WHERE cs.course_id = ?
+        WHERE cs.course_id = ? AND ${openSection('s')} AND ${reach.sql}
         GROUP BY cs.id, s.name ORDER BY cs.session_date DESC`,
-      [courseId],
+      [courseId, ...reach.params],
     );
     res.json({ history: rows });
   }),

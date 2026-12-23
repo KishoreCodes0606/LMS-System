@@ -5,7 +5,7 @@ import { db } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canAccessCourse, canManageCourse, canReadResource, readableResourceFilter } from '../services/access.js';
+import { canAccessCourse, canManageClass, canManageCourse, canReadResource, readableResourceFilter } from '../services/access.js';
 import { extractText, filePathFor, removeFile, upload } from '../services/files.js';
 import { deleteDocument, indexDocument } from '../services/aiClient.js';
 import { courseStudentIds, enrolledStudentIds, notifyUsers } from '../services/notify.js';
@@ -68,6 +68,7 @@ resourcesRouter.post(
     if (!(await canManageCourse(req.user!, body.course_id))) {
       throw new HttpError(403, 'You can only add materials to your assigned courses');
     }
+    if (body.section_id && !(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'This is not your class');
     if (!req.file && !body.text_content) {
       throw new HttpError(400, 'Attach a PDF/TXT/MD/CSV file or provide note text');
     }
@@ -122,6 +123,34 @@ resourcesRouter.post(
     // Index asynchronously; upload must not fail if the AI service is down.
     void indexResource(resourceId).catch(() => undefined);
     res.status(201).json({ id: resourceId, status: 'pending' });
+  }),
+);
+
+/** Correct the title, the description or who may read a file without uploading it again. */
+resourcesRouter.patch(
+  '/:id',
+  requireRole('teacher', 'hod', 'admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const body = parse(z.object({ title: z.string().trim().min(2).max(200), description: z.string().max(1000).default(''), audience: z.enum(['students', 'faculty', 'all']) }), req.body);
+    const row = await db.one<{ course_id: number; section_id: number | null; title: string; audience: string }>('SELECT course_id, section_id, title, audience FROM resources WHERE id = ?', [id]);
+    if (!row) throw new HttpError(404, 'Resource not found');
+    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    await db.exec('UPDATE resources SET title = ?, description = ?, audience = ? WHERE id = ?', [body.title, body.description, body.audience, id]);
+    audit(req.user!.id, 'update', 'resource', id, `was: ${row.title}, for ${row.audience}`);
+    if (row.audience === 'faculty' && body.audience !== 'faculty') {
+      await notifyUsers(row.section_id ? await enrolledStudentIds(row.course_id, row.section_id) : await courseStudentIds(row.course_id), {
+        type: 'resource_new',
+        title: `New study material: ${body.title}`,
+        body: body.description || 'Your teacher published new material for this course.',
+        link: `/courses/${row.course_id}`,
+        courseId: row.course_id,
+        dedupeKey: `resource-new-${id}`,
+      });
+    }
+    // The tutor names its sources by title.
+    if (body.title !== row.title) void indexResource(id).catch(() => undefined);
+    res.json({ ok: true });
   }),
 );
 

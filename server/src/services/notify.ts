@@ -69,6 +69,7 @@ export async function courseStudentIds(courseId: number): Promise<number[]> {
 export async function courseTeacherIds(courseId: number): Promise<number[]> {
   const rows = await db.all<{ teacher_id: number }>(
     `SELECT DISTINCT fc.teacher_id FROM faculty_courses fc JOIN users u ON u.id = fc.teacher_id
+       JOIN sections s ON s.id = fc.section_id AND s.closed_at IS NULL
       WHERE fc.course_id = ? AND u.status = 'active'`,
     [courseId],
   );

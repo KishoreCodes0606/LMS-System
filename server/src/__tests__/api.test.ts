@@ -7,7 +7,7 @@ import pg from 'pg';
 const baseUrl = process.env.DATABASE_URL ?? 'postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn';
 const adminUrl = new URL(baseUrl);
 adminUrl.pathname = '/postgres';
-const testDatabase = `smartlearn_test_${Date.now()}`;
+const testDatabase = `smartlearn_test_${Date.now()}_${process.pid}`;
 const testUrl = new URL(baseUrl);
 testUrl.pathname = `/${testDatabase}`;
 process.env.DATABASE_URL = testUrl.toString();
@@ -570,7 +570,7 @@ describe("today's classes", () => {
     const request = (await import('supertest')).default;
     const slot = await request(app)
       .post('/api/timetable')
-      .set('authorization', `Bearer ${teacherToken}`)
+      .set('authorization', `Bearer ${adminToken}`)
       .send({
         section_id: sectionId,
         course_id: courseId,
@@ -732,15 +732,17 @@ describe('admin controls', () => {
       end_time: '12:00',
       room: 'Room 101',
     };
+    const byTeacher = await request(app).post('/api/timetable').set('authorization', `Bearer ${teacherToken}`).send(payload);
+    assert.equal(byTeacher.status, 403, 'the timetable belongs to the HOD and the administrator');
     const created = await request(app)
       .post('/api/timetable')
-      .set('authorization', `Bearer ${teacherToken}`)
+      .set('authorization', `Bearer ${adminToken}`)
       .send(payload);
     assert.equal(created.status, 201);
 
     const clash = await request(app)
       .post('/api/timetable')
-      .set('authorization', `Bearer ${teacherToken}`)
+      .set('authorization', `Bearer ${adminToken}`)
       .send({ ...payload, start_time: '11:30', end_time: '12:30', room: 'Room 102' });
     assert.equal(clash.status, 409);
   });
@@ -1567,61 +1569,61 @@ describe('department and draft scope', () => {
     }
   });
 
-  it('limits an HOD to quizzes and assignments of their own department', async () => {
+  it('lets an HOD read classes of the own subjects or own sections, but not mark them', async () => {
     const request = (await import('supertest')).default;
-    const get = (path: string) => request(app).get(`/api${path}`).set('authorization', `Bearer ${hodToken}`);
-    const addQuiz = (course: number) =>
+    const auth = `Bearer ${hodToken}`;
+    const get = (path: string) => request(app).get(`/api${path}`).set('authorization', auth);
+    const own = (await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [sectionId]))!;
+    const department = (await db.one<{ id: number }>("SELECT id FROM departments WHERE code = 'ECE'"))!.id;
+    const programme = await db.insert("INSERT INTO programmes (code, name, department_id) VALUES ('BTEX', 'Other programme', ?)", [department]);
+    const batch = await db.insert("INSERT INTO batches (name, programme_id, start_year, end_year) VALUES ('EX 2023', ?, 2023, 2027)", [programme]);
+    const foreignSection = await db.insert("INSERT INTO sections (name, programme_id, batch_id, semester_id) VALUES ('A', ?, ?, ?)", [programme, batch, own.semester_id]);
+    const addQuiz = (course: number, section: number) =>
       db.insert(
         `INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, start_at, end_at)
-         SELECT ?, id, semester_id, ?, 'Scope quiz', now(), now() + interval '1 day' FROM sections WHERE id = ?`,
-        [course, fixtures.teacherId, sectionId],
+         VALUES (?, ?, ?, ?, 'Scope quiz', now(), now() + interval '1 day')`,
+        [course, section, own.semester_id, fixtures.teacherId],
       );
-    assert.equal((await get(`/quizzes/${await addQuiz(courseId)}`)).status, 200);
-    assert.equal((await get(`/quizzes/${await addQuiz(foreignCourse)}`)).status, 403);
+    const readable = await addQuiz(courseId, sectionId);
+    assert.equal((await get(`/quizzes/${readable}`)).status, 200);
+    assert.equal((await get(`/quizzes/${await addQuiz(foreignCourse, sectionId)}`)).status, 200, 'a subject from elsewhere in an own section');
+    assert.equal((await get(`/quizzes/${await addQuiz(foreignCourse, foreignSection)}`)).status, 403);
+    // Overseeing is not teaching: without a teaching row the HOD changes nothing.
+    const change = await request(app).put(`/api/quizzes/${readable}`).set('authorization', auth).send({ title: 'Changed' });
+    assert.equal(change.status, 403);
 
-    await db.insert(
-      `INSERT INTO assignments (course_id, section_id, teacher_id, title, due_at)
-       VALUES (?, ?, ?, 'Foreign task', now())`,
-      [foreignCourse, sectionId, fixtures.teacherId],
-    );
-    const list = await get('/assignments');
-    const courses = list.body.assignments.map((row: { course_id: number }) => row.course_id);
-    assert.equal(courses.includes(courseId), true);
-    assert.equal(courses.includes(foreignCourse), false);
+    const addTask = (section: number, title: string) =>
+      db.insert('INSERT INTO assignments (course_id, section_id, teacher_id, title, due_at) VALUES (?, ?, ?, ?, now())', [foreignCourse, section, fixtures.teacherId, title]);
+    await addTask(sectionId, 'Own section task');
+    await addTask(foreignSection, 'Foreign task');
+    const titles = (await get('/assignments')).body.assignments.map((row: { title: string }) => row.title);
+    assert.equal(titles.includes('Own section task'), true);
+    assert.equal(titles.includes('Foreign task'), false);
   });
 
   it('stops an HOD changing or removing timetable slots of another department', async () => {
     const request = (await import('supertest')).default;
-    const semester = await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [sectionId]);
-    const slot = {
-      section_id: sectionId,
-      course_id: foreignCourse,
-      teacher_id: fixtures.teacherId,
-      semester_id: semester!.semester_id,
-      day_of_week: 6,
-      start_time: '18:00',
-      end_time: '19:00',
-      room: 'SCOPE-1',
-    };
-    const addSlot = (course: number) =>
+    const own = (await db.one<{ batch_id: number; semester_id: number }>('SELECT batch_id, semester_id FROM sections WHERE id = ?', [sectionId]))!;
+    const programme = await db.insert("INSERT INTO programmes (code, name, department_id) SELECT 'BTEC', 'B.Tech ECE', id FROM departments WHERE code = 'ECE'");
+    const batch = await db.insert("INSERT INTO batches (name, programme_id, start_year, end_year) VALUES ('EC 2023', ?, 2023, 2027)", [programme]);
+    const foreignSection = await db.insert("INSERT INTO sections (name, programme_id, batch_id, semester_id) VALUES ('A', ?, ?, ?)", [programme, batch, own.semester_id]);
+    const addSlot = (section: number) =>
       db.insert(
         `INSERT INTO timetable (section_id, course_id, teacher_id, semester_id, day_of_week, start_time, end_time, room)
          VALUES (?, ?, ?, ?, 6, '18:00', '19:00', 'SCOPE-1')`,
-        [sectionId, course, fixtures.teacherId, slot.semester_id],
+        [section, courseId, fixtures.teacherId, own.semester_id],
       );
-    const foreign = await addSlot(foreignCourse);
+    const slot = { course_id: courseId, teacher_id: fixtures.teacherId, day_of_week: 6, start_time: '18:00', end_time: '19:00', room: 'SCOPE-1' };
+    const foreign = await addSlot(foreignSection);
     const auth = `Bearer ${hodToken}`;
-    // Moving the slot to an own course must not get around the check.
-    const moved = await request(app)
-      .put(`/api/timetable/${foreign}`)
-      .set('authorization', auth)
-      .send({ ...slot, course_id: courseId });
+    // Moving the slot to an own section must not get around the check.
+    const moved = await request(app).put(`/api/timetable/${foreign}`).set('authorization', auth).send({ ...slot, section_id: sectionId });
     assert.equal(moved.status, 403);
     assert.equal((await request(app).delete(`/api/timetable/${foreign}`).set('authorization', auth)).status, 403);
     assert.ok(await db.one('SELECT id FROM timetable WHERE id = ?', [foreign]));
 
-    const own = await addSlot(courseId);
-    assert.equal((await request(app).delete(`/api/timetable/${own}`).set('authorization', auth)).status, 200);
+    const ownSlot = await addSlot(sectionId);
+    assert.equal((await request(app).delete(`/api/timetable/${ownSlot}`).set('authorization', auth)).status, 200);
   });
 });
 

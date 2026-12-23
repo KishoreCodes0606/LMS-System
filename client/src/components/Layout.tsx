@@ -1,5 +1,6 @@
 import {
   Bell,
+  Blocks,
   BookOpen,
   Building2,
   CalendarDays,
@@ -119,6 +120,7 @@ const teaching = [
   item('/assignments', 'Assignments', NotebookPen, 'orange'),
   item('/quiz', 'Quizzes', ListChecks, 'orange'),
   item('/exams', 'Examinations', FileClock, 'pink'),
+  item('/history', 'Finished classes', History, 'sky'),
 ];
 
 const STAFF_NAV: Record<Exclude<Role, 'student'>, NavSection[]> = {
@@ -150,6 +152,7 @@ const STAFF_NAV: Record<Exclude<Role, 'student'>, NavSection[]> = {
       tone: 'blue',
       items: [
         item('/', 'Overview', LayoutList, 'blue'),
+        item('/setup', 'Class setup', Blocks, 'violet'),
         item('/attendance', 'Attendance', ClipboardCheck, 'green'),
         item('/admin/results', 'Results', Trophy, 'amber'),
         item('/reports', 'Reports', Download, 'orange'),
@@ -175,6 +178,7 @@ const STAFF_NAV: Record<Exclude<Role, 'student'>, NavSection[]> = {
         item('/', 'Overview', LayoutList, 'blue'),
         item('/admin/users', 'Users and roles', Users, 'sky'),
         item('/admin/academic', 'Academic setup', Building2, 'pink'),
+        item('/setup', 'Class setup', Blocks, 'violet'),
         item('/admin/results', 'Results', Trophy, 'amber'),
         item('/reports', 'Reports', Download, 'orange'),
         item('/announcements', 'Notices', Megaphone, 'sky'),
@@ -185,7 +189,7 @@ const STAFF_NAV: Record<Exclude<Role, 'student'>, NavSection[]> = {
       icon: BookOpen,
       tone: 'blue',
       items: [
-        ...teaching.filter((entry) => entry.to !== '/assignments'),
+        ...teaching,
         item('/qr-attendance', 'QR check-in', QrCode, 'green'),
         item('/pulse', 'Class question', Radio, 'blue'),
         item('/quizzes', 'Question drafts', PencilRuler, 'violet'),
@@ -247,6 +251,7 @@ export function AppShell() {
     go('c', 'Courses', '/courses'),
     go('n', 'Notifications', '/notifications'),
     ...(role === 'student' ? [go('p', 'Practice', '/practice'), go('w', 'What-if planner', '/planner'), go('f', 'Focus', '/focus')] : []),
+    ...(role === 'hod' || role === 'admin' ? [go('s', 'Class setup', '/setup')] : []),
     ...(role === 'teacher' || role === 'hod' ? [go('a', 'Attendance', '/attendance'), go('u', 'Class question', '/pulse')] : []),
   ]);
 

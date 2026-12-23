@@ -8,6 +8,7 @@
     "setup": "npm run db:seed",
     "db:setup": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-postgres.ps1",
     "db:seed": "npm --prefix server run seed",
+    "create-admin": "npm --prefix server run create-admin --",
     "dev": "concurrently -n api,web,ai -c cyan,green,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\" \"npm run ai\"",
     "ai": "python -m uvicorn app.main:app --app-dir ai-service --host 127.0.0.1 --port 8000",
     "build": "npm --prefix server run build && npm --prefix client run build",

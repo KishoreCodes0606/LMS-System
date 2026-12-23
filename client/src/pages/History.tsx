@@ -4,6 +4,7 @@ import { Meter } from '../components/charts';
 import { Reveal, RevealItem } from '../components/motion';
 import { Alert, EmptyState, LoadingBlock, Stat, useAsync } from '../components/ui';
 import { api } from '../lib/api';
+import type { PastClass } from './PastClasses';
 
 interface HistoryRow {
   code: string;
@@ -18,6 +19,7 @@ interface HistoryRow {
 
 export default function HistoryPage() {
   const { data, loading, error } = useAsync(() => api.get<{ history: HistoryRow[] }>('/reports/my-history'), []);
+  const past = useAsync(() => api.get<{ classes: PastClass[] }>('/history'), []).data?.classes ?? [];
   if (loading) return <LoadingBlock label="Opening your record" />;
   if (error) return <Alert>{error}</Alert>;
   const rows = data?.history ?? [];
@@ -65,6 +67,21 @@ export default function HistoryPage() {
               </RevealItem>
             );
           })}
+          {past.length ? (
+            <RevealItem>
+              <h2 className="text-lg font-semibold">Finished classes</h2>
+              <ul className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                {past.map((row) => (
+                  <li key={`${row.section_id}-${row.course_id}`}>
+                    <Link to={`/history/${row.section_id}/${row.course_id}`} className="sheet lift block p-4">
+                      <span className="block font-medium leading-snug">{row.title}</span>
+                      <span className="text-xs text-muted">{row.section_label}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </RevealItem>
+          ) : null}
           <p className="text-sm text-muted">
             Exam marks are on your{' '}
             <Link to="/results" className="font-medium text-action underline-offset-4 hover:underline">

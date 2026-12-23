@@ -65,3 +65,14 @@ sessions by course and date, attendance by student, resources by course, assignm
 course, submissions by assignment, announcements by date, exams by section and date,
 AI interactions by user. `ai_chunks` has an HNSW index on `embedding` (cosine distance)
 and btree indexes on `document_id` and `course_id`.
+
+## Classes, semesters and the course map
+
+- A class is one course in one section. `classes` lists what a section runs, `faculty_courses` who teaches it, `programme_courses`
+  what a programme takes in each semester.
+- A section belongs to one semester. `sections.closed_at` marks it finished; the triggers `closed_class` and `closed_section`
+  then refuse every change with error `SL001`, which the API returns as 409. `reopened_until` allows corrections of marks and
+  attendance only. A new table with a `section_id` needs the trigger, or a test fails.
+- `enrollments.decided_by` is `rule` or `person`. Only `rule` rows are managed by `services/enrolment.ts`.
+- `semester_moves` and `semester_move_students` record each change, which is what makes undo possible.
+- `concepts`, `course_maps` (draft, approved, replaced) and `question_concepts` hold the course map. It belongs to the subject.

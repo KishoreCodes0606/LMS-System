@@ -1,6 +1,6 @@
-import { Check, Download, Lamp } from 'lucide-react';
+import { Check, Download, Lamp, Pencil, Trash2 } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Avatar } from '../components/Avatar';
 import { Gauge, Meter } from '../components/charts';
 import { Reveal, RevealItem } from '../components/motion';
@@ -9,6 +9,8 @@ import { glow } from '../components/Tile';
 import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Modal, Textarea, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { confirmAction } from '../lib/confirm';
+import { AssignmentModal } from './Assignments';
 import { formatDateTime, relativeDue } from '../lib/format';
 
 interface Assignment {
@@ -40,6 +42,8 @@ interface DetailResponse {
   assignment: Assignment;
   submission?: Submission | null;
   submissions?: Submission[];
+  can_mark?: boolean;
+  can_submit?: boolean;
 }
 
 export default function AssignmentDetailPage() {
@@ -51,6 +55,8 @@ export default function AssignmentDetailPage() {
   const [message, setMessage] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const navigate = useNavigate();
 
   if (loading) return <LoadingBlock />;
   if (error) return <Alert>{error}</Alert>;
@@ -58,6 +64,16 @@ export default function AssignmentDetailPage() {
   const { assignment } = data;
   const isStudent = user?.role === 'student';
   const overdue = Date.parse(assignment.due_at) < Date.now();
+
+  async function remove() {
+    if (!(await confirmAction({ title: 'Delete this assignment?', body: 'Nobody has handed anything in yet. This cannot be undone.', action: 'Delete', danger: true }))) return;
+    try {
+      await api.del(`/assignments/${assignmentId}`);
+      navigate('/assignments');
+    } catch (err) {
+      setMessage({ tone: 'red', text: (err as Error).message });
+    }
+  }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -108,7 +124,21 @@ export default function AssignmentDetailPage() {
             <dd className="mt-0.5 font-medium">{assignment.teacher_name}</dd>
           </div>
         </dl>
-        {isStudent && !submission ? (
+        {data.can_mark ? (
+          <div className="mt-6 flex flex-wrap gap-2">
+            <Button variant="secondary" onClick={() => setEditing(true)}>
+              <Pencil size={16} aria-hidden />
+              Edit
+            </Button>
+            {submissions.length ? null : (
+              <Button variant="secondary" onClick={() => void remove()}>
+                <Trash2 size={16} aria-hidden />
+                Delete
+              </Button>
+            )}
+          </div>
+        ) : null}
+        {isStudent && !submission && data.can_submit ? (
           <Link to={`/focus?assignment=${assignment.id}`} className="btn btn-white mt-6 inline-flex min-h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold">
             <Lamp size={17} aria-hidden />
             Focus on this
@@ -174,7 +204,9 @@ export default function AssignmentDetailPage() {
                 ) : null}
               </section>
             ) : null}
-            {reviewed ? (
+            {!data.can_submit && !reviewed ? (
+              <p className="px-2 text-sm text-muted">This semester is finished, so work can no longer be handed in.</p>
+            ) : reviewed ? (
               <p className="px-2 text-sm text-muted">Marked work cannot be changed. Speak to your teacher about a correction.</p>
             ) : (
               <form onSubmit={submit} className="sheet space-y-4 p-6">
@@ -217,9 +249,11 @@ export default function AssignmentDetailPage() {
                   )}
                   <div className="flex items-center gap-1">
                     {row.file_name ? <IconButton label={`Download ${row.file_name}`} icon={Download} onClick={() => void api.download(`/assignments/submissions/${row.id}/file`, row.file_name ?? 'submission')} /> : null}
-                    <Button size="sm" variant={row.marks === null ? 'primary' : 'secondary'} onClick={() => setGradeTarget(row)}>
-                      {row.marks === null ? 'Mark' : 'Change mark'}
-                    </Button>
+                    {data.can_mark ? (
+                      <Button size="sm" variant={row.marks === null ? 'primary' : 'secondary'} onClick={() => setGradeTarget(row)}>
+                        {row.marks === null ? 'Mark' : 'Change mark'}
+                      </Button>
+                    ) : null}
                   </div>
                 </RevealItem>
               ))}
@@ -227,6 +261,17 @@ export default function AssignmentDetailPage() {
         )}
       </div>
 
+      {editing ? (
+        <AssignmentModal
+          assignment={assignment}
+          onClose={() => setEditing(false)}
+          onSaved={() => {
+            setEditing(false);
+            setMessage({ tone: 'green', text: 'Saved. Students are told when the deadline moves.' });
+            reload();
+          }}
+        />
+      ) : null}
       {gradeTarget ? (
         <GradeModal
           submission={gradeTarget}

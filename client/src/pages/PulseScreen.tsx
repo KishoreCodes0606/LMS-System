@@ -5,7 +5,7 @@ import { useSearchParams } from 'react-router-dom';
 import { PollBars, type Poll } from '../components/PollBars';
 import { Alert, Button, LoadingBlock } from '../components/ui';
 import { api } from '../lib/api';
-import { useAuth } from '../lib/auth';
+import { useMyClasses } from '../lib/classes';
 import { useShortcuts } from '../lib/shortcuts';
 import { usePolling } from '../lib/usePolling';
 
@@ -20,8 +20,8 @@ const LOCAL = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostn
 
 /** The clean window for the projector: no menu, no bell and no names. */
 export default function PulseScreenPage() {
-  const { user } = useAuth();
   const [params] = useSearchParams();
+  const mayRun = useMyClasses().canMark({ course_id: Number(params.get('course_id')), section_id: Number(params.get('section_id')) });
   const query = `course_id=${params.get('course_id')}&section_id=${params.get('section_id')}`;
   const live = usePolling(() => api.get<Report>(`/polls/screen?${query}`), 1000, query);
   const [frozen, setFrozen] = useState<Report | null>(null);
@@ -45,7 +45,7 @@ export default function PulseScreenPage() {
   }, [live.data]);
 
   async function reveal() {
-    if (!poll || poll.final || user?.role === 'hod') return;
+    if (!poll || poll.final || !mayRun) return;
     await api.post(`/polls/${poll.id}/reveal`).catch(() => undefined);
     live.refresh();
   }
@@ -84,7 +84,7 @@ export default function PulseScreenPage() {
                   {frozen ? 'Let the bars move' : 'Freeze the bars'}
                 </Button>
               ) : null}
-              {!poll.final && user?.role !== 'hod' ? <Button onClick={() => void reveal()}>{poll.has_answer ? 'Show the answer' : 'Show the result'}</Button> : null}
+              {!poll.final && mayRun ? <Button onClick={() => void reveal()}>{poll.has_answer ? 'Show the answer' : 'Show the result'}</Button> : null}
             </span>
           </div>
         </>

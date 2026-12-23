@@ -33,7 +33,9 @@ function parseSources(raw: string | null): Source[] {
 export default function TutorPage() {
   const courses = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
   const status = useAsync(() => api.get<{ available: boolean; llm_provider?: string }>('/ai/status'), []);
-  const [chosen, setChosen] = useState<number | null>(null);
+  // A question typed on the Today page or in a course map arrives here, ready to send.
+  const carriedOver = useLocation().state as { question?: string; courseId?: number } | null;
+  const [chosen, setChosen] = useState<number | null>(carriedOver?.courseId ?? null);
   const courseId = chosen ?? courses.data?.courses[0]?.id ?? null;
   const course = courses.data?.courses.find((row) => row.id === courseId);
   const materials = useAsync(
@@ -45,9 +47,7 @@ export default function TutorPage() {
   );
   const history = useAsync(() => api.get<{ history: HistoryRow[] }>('/ai/tutor/history'), []);
   const [asked, setAsked] = useState<Array<Exchange & { courseId: number }>>([]);
-  // A question typed on the Today page arrives here, ready to send.
-  const carried = (useLocation().state as { question?: string } | null)?.question ?? '';
-  const [question, setQuestion] = useState(carried);
+  const [question, setQuestion] = useState(carriedOver?.question ?? '');
   const [pending, setPending] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);

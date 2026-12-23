@@ -1,12 +1,14 @@
 import { ArrowUpRight } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { api } from '../lib/api';
+import { useMyClasses } from '../lib/classes';
 import { formatDate } from '../lib/format';
 import { AreaTrend } from './charts';
 import { Alert, Badge, EmptyState, LoadingBlock, useAsync } from './ui';
 
 /** Attendance of a course, class by class, for staff. */
-export function ClassHistory({ courseId, role }: { courseId: number; role?: string }) {
+export function ClassHistory({ courseId }: { courseId: number }) {
+  const mine = useMyClasses();
   const history = useAsync(
     () => api.get<{ history: Array<{ id: number; session_date: string; topic: string | null; status: string; section_name: string; present: number; late: number; absent: number; marked: number }> }>(`/attendance/class-history?course_id=${courseId}`),
     [courseId],
@@ -25,7 +27,7 @@ export function ClassHistory({ courseId, role }: { courseId: number; role?: stri
             <h2 className="font-semibold">Class by class</h2>
             <p className="text-xs text-muted">Share of each class that attended. The dashed line is 75%.</p>
           </div>
-          {role === 'teacher' ? (
+          {mine.classes.some((row) => row.teaches && row.course_id === courseId) ? (
             <Link to={`/attendance?course=${courseId}`} className="inline-flex min-h-10 items-center gap-1.5 text-sm font-medium text-action">
               Open register
               <ArrowUpRight size={16} aria-hidden />

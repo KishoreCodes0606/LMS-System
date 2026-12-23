@@ -223,6 +223,7 @@ aiRouter.post(
     const stats = await db.all<{ status: string; n: number }>(
       `SELECT a.status, COUNT(*) AS n FROM attendance a
          JOIN class_sessions cs ON cs.id = a.session_id
+         JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL
         WHERE cs.course_id = ? AND cs.status = 'completed' GROUP BY a.status`,
       [body.course_id],
     );
@@ -236,10 +237,10 @@ aiRouter.post(
       average: number | null;
     }>(
       `SELECT COUNT(a.id) AS total,
-              (SELECT COUNT(*) FROM submissions s JOIN assignments a2 ON a2.id = s.assignment_id WHERE a2.course_id = ?) AS submitted,
-              (SELECT COUNT(*) FROM submissions s JOIN assignments a2 ON a2.id = s.assignment_id WHERE a2.course_id = ? AND s.status = 'reviewed') AS graded,
-              (SELECT AVG(s.marks) FROM submissions s JOIN assignments a2 ON a2.id = s.assignment_id WHERE a2.course_id = ? AND s.marks IS NOT NULL) AS average
-         FROM assignments a WHERE a.course_id = ?`,
+              (SELECT COUNT(*) FROM submissions s JOIN assignments a2 ON a2.id = s.assignment_id JOIN sections k ON k.id = a2.section_id AND k.closed_at IS NULL WHERE a2.course_id = ?) AS submitted,
+              (SELECT COUNT(*) FROM submissions s JOIN assignments a2 ON a2.id = s.assignment_id JOIN sections k ON k.id = a2.section_id AND k.closed_at IS NULL WHERE a2.course_id = ? AND s.status = 'reviewed') AS graded,
+              (SELECT AVG(s.marks) FROM submissions s JOIN assignments a2 ON a2.id = s.assignment_id JOIN sections k ON k.id = a2.section_id AND k.closed_at IS NULL WHERE a2.course_id = ? AND s.marks IS NOT NULL) AS average
+         FROM assignments a JOIN sections k ON k.id = a.section_id AND k.closed_at IS NULL WHERE a.course_id = ?`,
       [body.course_id, body.course_id, body.course_id, body.course_id],
     );
     const result = await insights({

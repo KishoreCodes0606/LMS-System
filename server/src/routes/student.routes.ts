@@ -48,7 +48,16 @@ studentRouter.get(
     const dayCount = Math.round((new Date(to).getTime() - new Date(from).getTime()) / 86_400_000);
     if (dayCount > 92) throw new HttpError(400, 'Choose a range of 92 days or less');
 
+    const cancelled = new Set(
+      (
+        await db.all<{ slot: string }>(
+          "SELECT timetable_id || ' ' || session_date AS slot FROM class_sessions WHERE status = 'cancelled' AND timetable_id IS NOT NULL AND session_date BETWEEN ? AND ?",
+          [from, to],
+        )
+      ).map((row) => row.slot),
+    );
     const timetable = await db.all<{
+      id: number;
       course_id: number;
       day_of_week: number;
       start_time: string;
@@ -59,7 +68,7 @@ studentRouter.get(
       section_name: string;
       teacher_name: string;
     }>(
-      `SELECT t.course_id, t.day_of_week, t.start_time, t.end_time, t.room,
+      `SELECT t.id, t.course_id, t.day_of_week, t.start_time, t.end_time, t.room,
               c.code, c.title, s.name AS section_name, u.full_name AS teacher_name
          FROM timetable t
          JOIN enrollments e ON e.course_id = t.course_id AND e.section_id = t.section_id
@@ -130,9 +139,9 @@ studentRouter.get(
          FROM announcements an
         WHERE an.published_at::date BETWEEN ?::date AND ?::date
           AND (
-            an.audience IN ('all', 'students')
+            (an.audience IN ('all', 'students') AND an.course_id IS NULL)
             OR (an.audience = 'department' AND an.department_id = ?)
-            OR an.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ? AND status = 'active')
+            OR (an.audience <> 'faculty' AND an.course_id IN (SELECT course_id FROM enrollments WHERE student_id = ? AND status = 'active'))
           )
         ORDER BY an.published_at DESC`,
       [from, to, req.user!.department_id, studentId],
@@ -145,7 +154,7 @@ studentRouter.get(
       const day = cursor.getDay();
       if (day === 0) continue;
       const date = isoDate(cursor);
-      for (const slot of timetable.filter((row) => Number(row.day_of_week) === day)) {
+      for (const slot of timetable.filter((row) => Number(row.day_of_week) === day && !cancelled.has(`${row.id} ${date}`))) {
         events.push({
           id: `class-${slot.course_id}-${date}-${slot.start_time}`,
           date,

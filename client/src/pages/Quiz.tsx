@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Flag, ListChecks, Plus, Timer, Trash2, X } from 'lucide-react';
+import { ArrowLeft, Check, Flag, ListChecks, Pencil, Plus, Timer, Trash2, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { confirmAction } from '../lib/confirm';
@@ -11,7 +11,9 @@ import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Se
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { usePauseJumps } from '../lib/shortcuts';
-import { formatDateTime } from '../lib/format';
+import { formatDateTime, localInput } from '../lib/format';
+import { ClassSelect, pickClass } from '../components/ClassSelect';
+import { classKey, useMyClasses, type ClassInfo } from '../lib/classes';
 import { clearDraft, readDraft, useQuizAutosave, type SaveState } from '../lib/quizAutosave';
 
 type QuestionType = 'mcq' | 'multiple_select' | 'true_false' | 'short_answer';
@@ -541,19 +543,22 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
 // ---- Staff -----------------------------------------------------------------
 
 function StaffQuizzes() {
-  const { user } = useAuth();
+  const mine = useMyClasses();
   const [courseId, setCourseId] = useState<number | ''>('');
   const [selected, setSelected] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
+  const [fresh, setFresh] = useState(false);
   const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
   const quizzes = useAsync(() => api.get<{ quizzes: Quiz[] }>('/quizzes'), []);
-  const canManage = user?.role === 'teacher' || user?.role === 'admin';
+  const markable = mine.classes.filter((row) => row.can_mark && !row.correcting);
+  const canManage = markable.length > 0;
 
   if (selected) {
     return (
       <QuizManager
         quizId={selected}
-        canManage={canManage}
+        canManage={mine.canMark((quizzes.data?.quizzes ?? []).find((row) => row.id === selected) ?? { course_id: 0, section_id: 0 })}
+        fresh={fresh}
         onBack={() => {
           setSelected(null);
           quizzes.reload();
@@ -601,7 +606,7 @@ function StaffQuizzes() {
           const live = quiz.is_published && now >= Date.parse(quiz.start_at) && now <= Date.parse(quiz.end_at);
           return (
             <RevealItem key={quiz.id}>
-              <button type="button" onClick={() => setSelected(quiz.id)} className={cn('sheet lift flex h-full w-full flex-col p-5 text-left', live && 'glow')} style={live ? glow('violet') : undefined}>
+              <button type="button" onClick={() => { setFresh(false); setSelected(quiz.id); }} className={cn('sheet lift flex h-full w-full flex-col p-5 text-left', live && 'glow')} style={live ? glow('violet') : undefined}>
                 <span className="flex w-full items-start justify-between gap-3">
                   <span className="text-xs text-muted">
                     {quiz.code}, section {quiz.section_name}
@@ -625,10 +630,12 @@ function StaffQuizzes() {
       </Reveal>
 
       {creating ? (
-        <CreateQuizModal
+        <QuizModal
           onClose={() => setCreating(false)}
-          onCreated={(id) => {
+          classes={markable}
+          onSaved={(id) => {
             setCreating(false);
+            setFresh(true);
             setSelected(id);
           }}
         />
@@ -637,94 +644,75 @@ function StaffQuizzes() {
   );
 }
 
-function CreateQuizModal({ onClose, onCreated }: { onClose: () => void; onCreated: (id: number) => void }) {
-  const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
-  const { user } = useAuth();
-  const [courseId, setCourseId] = useState('');
-  const detail = useAsync(
-    () => (courseId ? api.get<{ teachers: Array<{ id: number; section_id: number; section_name: string }> }>(`/courses/${courseId}`) : Promise.resolve(null)),
-    [courseId],
-  );
-  // A teacher sets quizzes for their own classes; an administrator for any of them.
-  const sections = [
-    ...new Map((detail.data?.teachers ?? []).filter((row) => user?.role === 'admin' || row.id === user?.id).map((row) => [row.section_id, row.section_name])),
-  ];
+/** The settings of a quiz, new or existing. The class of a quiz never changes. */
+function QuizModal({ classes = [], quiz, onClose, onSaved }: { classes?: ClassInfo[]; quiz?: Quiz; onClose: () => void; onSaved: (id: number) => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const body = {
+      title: form.get('title'),
+      description: form.get('description'),
+      instructions: form.get('instructions'),
+      start_at: new Date(String(form.get('start_at'))).toISOString(),
+      end_at: new Date(String(form.get('end_at'))).toISOString(),
+      duration_minutes: Number(form.get('duration_minutes')),
+      max_attempts: Number(form.get('max_attempts')),
+      randomize: form.get('randomize') === 'on',
+      result_visibility: form.get('result_visibility'),
+      passing_marks: form.get('passing_marks') ? Number(form.get('passing_marks')) : null,
+    };
     setBusy(true);
     setError(null);
     try {
-      const result = await api.post<{ id: number }>('/quizzes', {
-        course_id: Number(form.get('course_id')),
-        section_id: Number(form.get('section_id')),
-        title: form.get('title'),
-        description: form.get('description'),
-        instructions: form.get('instructions'),
-        start_at: new Date(String(form.get('start_at'))).toISOString(),
-        end_at: new Date(String(form.get('end_at'))).toISOString(),
-        duration_minutes: Number(form.get('duration_minutes')),
-        max_attempts: Number(form.get('max_attempts')),
-        randomize: form.get('randomize') === 'on',
-        result_visibility: form.get('result_visibility'),
-        passing_marks: form.get('passing_marks') ? Number(form.get('passing_marks')) : null,
-      });
-      onCreated(result.id);
+      if (quiz) {
+        await api.put(`/quizzes/${quiz.id}`, body);
+        onSaved(quiz.id);
+      } else {
+        onSaved((await api.post<{ id: number }>('/quizzes', { ...body, ...pickClass(form.get('class')) })).id);
+      }
     } catch (err) {
       setError((err as Error).message);
-    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal open onClose={onClose} title="New quiz" width="max-w-xl">
+    <Modal open onClose={onClose} title={quiz ? 'Quiz settings' : 'New quiz'} width="max-w-xl">
       <form onSubmit={submit} className="space-y-3">
         {error ? <Alert>{error}</Alert> : null}
-        <Field label="Title"><Input name="title" required minLength={2} /></Field>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Course">
-            <Select name="course_id" required value={courseId} onChange={(event) => setCourseId(event.target.value)}>
-              <option value="">Select course</option>
-              {(courses.data?.courses ?? []).map((course) => (
-                <option key={course.id} value={course.id}>{course.title}</option>
-              ))}
-            </Select>
+        <Field label="Title"><Input name="title" required minLength={2} defaultValue={quiz?.title} /></Field>
+        {quiz ? null : (
+          <Field label="Class">
+            <ClassSelect name="class" classes={classes} defaultValue={classes.length === 1 ? classKey(classes[0]) : ''} required />
           </Field>
-          <Field label="Section">
-            <Select name="section_id" required disabled={!sections.length} key={courseId + sections.length}>
-              {sections.map(([id, name]) => (
-                <option key={id} value={id}>{name}</option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-        <Field label="Description"><Input name="description" /></Field>
-        <Field label="Instructions"><Textarea name="instructions" rows={2} /></Field>
+        )}
+        <Field label="Description"><Input name="description" defaultValue={quiz?.description ?? ''} /></Field>
+        <Field label="Instructions"><Textarea name="instructions" rows={2} defaultValue={quiz?.instructions ?? ''} /></Field>
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Opens"><Input name="start_at" type="datetime-local" required /></Field>
-          <Field label="Closes"><Input name="end_at" type="datetime-local" required /></Field>
+          <Field label="Opens"><Input name="start_at" type="datetime-local" required defaultValue={quiz ? localInput(quiz.start_at) : undefined} /></Field>
+          <Field label="Closes"><Input name="end_at" type="datetime-local" required defaultValue={quiz ? localInput(quiz.end_at) : undefined} /></Field>
         </div>
         <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Duration (min)"><Input name="duration_minutes" type="number" min={1} max={300} defaultValue={30} /></Field>
-          <Field label="Attempts"><Input name="max_attempts" type="number" min={1} max={5} defaultValue={1} /></Field>
-          <Field label="Passing marks"><Input name="passing_marks" type="number" min={0} /></Field>
+          <Field label="Duration (min)"><Input name="duration_minutes" type="number" min={1} max={300} defaultValue={quiz?.duration_minutes ?? 30} /></Field>
+          <Field label="Attempts"><Input name="max_attempts" type="number" min={1} max={5} defaultValue={quiz?.max_attempts ?? 1} /></Field>
+          <Field label="Passing marks"><Input name="passing_marks" type="number" min={0} defaultValue={quiz?.passing_marks ?? ''} /></Field>
         </div>
-        <Field label="Result visibility">
-          <Select name="result_visibility" defaultValue="after_release">
+        <Field label="When students see their score">
+          <Select name="result_visibility" defaultValue={quiz?.result_visibility ?? 'after_release'}>
             <option value="after_release">After the teacher releases results</option>
-            <option value="immediate">Show the score at once</option>
+            <option value="immediate">At once</option>
           </Select>
         </Field>
         <label className="flex items-center gap-2 text-sm text-slate-600">
-          <input type="checkbox" name="randomize" className="h-4 w-4" /> Shuffle questions for each student
+          <input type="checkbox" name="randomize" className="h-4 w-4" defaultChecked={quiz?.randomize} /> Shuffle questions for each student
         </label>
+        {quiz ? <p className="text-xs text-muted">A student who is taking the quiz now keeps the time they started with.</p> : null}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={busy}>Create draft</Button>
+          <Button type="submit" loading={busy}>{quiz ? 'Save settings' : 'Create draft'}</Button>
         </div>
       </form>
     </Modal>
@@ -738,14 +726,17 @@ const TYPE_NAME: Record<QuestionType, string> = {
   short_answer: 'Written answer',
 };
 
-function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage: boolean; onBack: () => void }) {
+function QuizManager({ quizId, canManage: known, fresh, onBack }: { quizId: number; canManage: boolean; fresh: boolean; onBack: () => void }) {
+  // A quiz that was just created is always the own one.
+  const canManage = known || fresh;
   const detail = useAsync(() => api.get<QuizDetail>(`/quizzes/${quizId}`), [quizId]);
   const attempts = useAsync(
     () => (canManage ? api.get<{ attempts: Array<Attempt & { full_name: string; institutional_id: string }>; not_attempted: Array<{ id: number; full_name: string; institutional_id: string }>; stats: { participants: number; average: number | null; highest: number | null; lowest: number | null; total_students: number } }>(`/quizzes/${quizId}/attempts`) : Promise.resolve(null)),
     [quizId, canManage],
   );
   const analytics = useAsync(() => api.get<{ questions: Array<{ id: number; answered: number; correct: number }> }>(`/quizzes/${quizId}/analytics`), [quizId]);
-  const [questionOpen, setQuestionOpen] = useState(false);
+  const [questionOpen, setQuestionOpen] = useState<Question | 'new' | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [evaluating, setEvaluating] = useState<number | null>(null);
@@ -771,6 +762,16 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
       setMessage('Results released.');
       detail.reload();
       attempts.reload();
+    } catch (err) {
+      setProblem((err as Error).message);
+    }
+  }
+
+  async function removeQuiz() {
+    if (!(await confirmAction({ title: 'Delete this quiz?', body: 'Its questions go too. This cannot be undone.', action: 'Delete', danger: true }))) return;
+    try {
+      await api.del(`/quizzes/${quizId}`);
+      onBack();
     } catch (err) {
       setProblem((err as Error).message);
     }
@@ -817,6 +818,16 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
           </div>
           {canManage ? (
             <div className="flex flex-wrap gap-2">
+              <Button variant="secondary" onClick={() => setSettingsOpen(true)}>
+                <Pencil size={16} aria-hidden />
+                Settings
+              </Button>
+              {answeredByStudents ? null : (
+                <Button variant="secondary" onClick={() => void removeQuiz()}>
+                  <Trash2 size={16} aria-hidden />
+                  Delete
+                </Button>
+              )}
               <Button variant="secondary" onClick={() => void togglePublish(!quiz.is_published)}>
                 {quiz.is_published ? 'Unpublish' : 'Publish'}
               </Button>
@@ -854,7 +865,7 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">Questions</h2>
             {canManage && !answeredByStudents ? (
-              <Button size="sm" onClick={() => setQuestionOpen(true)}>
+              <Button size="sm" onClick={() => setQuestionOpen('new')}>
                 <Plus size={16} aria-hidden />
                 Add question
               </Button>
@@ -887,7 +898,12 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
                         </div>
                       ) : null}
                     </div>
-                    {canManage && !answeredByStudents ? <IconButton label={`Remove question ${index + 1}`} icon={Trash2} danger onClick={() => void removeQuestion(question.id)} /> : null}
+                    {canManage && !answeredByStudents ? (
+                      <span className="flex">
+                        <IconButton label={`Edit question ${index + 1}`} icon={Pencil} onClick={() => setQuestionOpen(question)} />
+                        <IconButton label={`Remove question ${index + 1}`} icon={Trash2} danger onClick={() => void removeQuestion(question.id)} />
+                      </span>
+                    ) : null}
                   </RevealItem>
                 );
               })}
@@ -907,15 +923,16 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
                     <span className="block truncate text-sm font-medium">{attempt.full_name}</span>
                     <span className="text-xs text-muted">{attempt.submitted_at ? formatDateTime(attempt.submitted_at) : 'Taking it now'}</span>
                   </span>
-                  {attempt.status === 'submitted' ? (
-                    <Button size="sm" onClick={() => setEvaluating(attempt.id)}>
-                      Mark answers
-                    </Button>
-                  ) : (
+                  {attempt.status === 'submitted' ? null : (
                     <span className="font-semibold tabular-nums">
                       {attempt.score ?? '–'}
                       <span className="text-sm font-normal text-muted"> / {attempt.max_marks ?? quiz.total_marks}</span>
                     </span>
+                  )}
+                  {attempt.status === 'in_progress' ? null : (
+                    <Button size="sm" variant={attempt.status === 'submitted' ? 'primary' : 'ghost'} onClick={() => setEvaluating(attempt.id)}>
+                      {attempt.status === 'submitted' ? 'Mark answers' : 'Change'}
+                    </Button>
                   )}
                 </li>
               ))}
@@ -935,10 +952,23 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
       {questionOpen ? (
         <QuestionModal
           quizId={quizId}
-          onClose={() => setQuestionOpen(false)}
+          question={questionOpen === 'new' ? undefined : questionOpen}
+          onClose={() => setQuestionOpen(null)}
           onSaved={() => {
-            setQuestionOpen(false);
-            setMessage('Question added.');
+            setQuestionOpen(null);
+            setMessage('Question saved.');
+            detail.reload();
+          }}
+        />
+      ) : null}
+
+      {settingsOpen ? (
+        <QuizModal
+          quiz={quiz}
+          onClose={() => setSettingsOpen(false)}
+          onSaved={() => {
+            setSettingsOpen(false);
+            setMessage('Settings saved.');
             detail.reload();
           }}
         />
@@ -950,7 +980,7 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
           onClose={() => setEvaluating(null)}
           onSaved={() => {
             setEvaluating(null);
-            setMessage('Attempt evaluated.');
+            setMessage('Marks saved.');
             detail.reload();
             attempts.reload();
           }}
@@ -960,8 +990,9 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
   );
 }
 
-function QuestionModal({ quizId, onClose, onSaved }: { quizId: number; onClose: () => void; onSaved: () => void }) {
-  const [type, setType] = useState<QuestionType>('mcq');
+function QuestionModal({ quizId, question, onClose, onSaved }: { quizId: number; question?: Question; onClose: () => void; onSaved: () => void }) {
+  const [type, setType] = useState<QuestionType>(question?.type ?? 'mcq');
+  const right = question?.correct_answers ?? [];
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -984,14 +1015,16 @@ function QuestionModal({ quizId, onClose, onSaved }: { quizId: number; onClose: 
       } else if (type === 'true_false') {
         correctAnswers = [String(form.get('correct_tf') ?? 'true')];
       }
-      await api.post(`/quizzes/${quizId}/questions`, {
+      const body = {
         type,
         prompt: form.get('prompt'),
         options,
         correct_answers: correctAnswers,
         marks: Number(form.get('marks')),
         negative_marks: Number(form.get('negative_marks')),
-      });
+      };
+      if (question) await api.put(`/quiz-questions/${question.id}`, body);
+      else await api.post(`/quizzes/${quizId}/questions`, body);
       onSaved();
     } catch (err) {
       setError((err as Error).message);
@@ -1001,7 +1034,7 @@ function QuestionModal({ quizId, onClose, onSaved }: { quizId: number; onClose: 
   }
 
   return (
-    <Modal open onClose={onClose} title="Add question" width="max-w-xl">
+    <Modal open onClose={onClose} title={question ? 'Edit question' : 'Add question'} width="max-w-xl">
       <form onSubmit={submit} className="space-y-3">
         {error ? <Alert>{error}</Alert> : null}
         <Field label="Type">
@@ -1012,14 +1045,14 @@ function QuestionModal({ quizId, onClose, onSaved }: { quizId: number; onClose: 
             <option value="short_answer">Short answer</option>
           </Select>
         </Field>
-        <Field label="Question"><Textarea name="prompt" rows={3} required minLength={3} /></Field>
+        <Field label="Question"><Textarea name="prompt" rows={3} required minLength={3} defaultValue={question?.prompt} /></Field>
         {type === 'mcq' || type === 'multiple_select' ? (
           <div className="space-y-2">
             {['a', 'b', 'c', 'd'].map((key) => (
               <div key={key} className="flex items-center gap-2">
-                <input type={type === 'mcq' ? 'radio' : 'checkbox'} name={type === 'mcq' ? 'correct_radio' : `correct_${key}`} value={key} className="h-4 w-4" />
+                <input type={type === 'mcq' ? 'radio' : 'checkbox'} name={type === 'mcq' ? 'correct_radio' : `correct_${key}`} value={key} defaultChecked={right.includes(key)} aria-label={`Option ${key.toUpperCase()} is right`} className="h-4 w-4" />
                 <span className="w-4 text-xs text-slate-500">{key}</span>
-                <Input name={`option_${key}`} placeholder={`Option ${key.toUpperCase()}`} />
+                <Input name={`option_${key}`} placeholder={`Option ${key.toUpperCase()}`} defaultValue={question?.options.find((option) => option.key === key)?.text} />
               </div>
             ))}
             <p className="text-xs text-slate-400">
@@ -1029,7 +1062,7 @@ function QuestionModal({ quizId, onClose, onSaved }: { quizId: number; onClose: 
         ) : null}
         {type === 'true_false' ? (
           <Field label="Correct answer">
-            <Select name="correct_tf" defaultValue="true">
+            <Select name="correct_tf" defaultValue={right[0] ?? 'true'}>
               <option value="true">True</option>
               <option value="false">False</option>
             </Select>
@@ -1039,12 +1072,12 @@ function QuestionModal({ quizId, onClose, onSaved }: { quizId: number; onClose: 
           <p className="text-xs text-slate-500">Short answers are marked by the teacher after submission.</p>
         ) : null}
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Marks"><Input name="marks" type="number" min={0.5} step="0.5" defaultValue={1} required /></Field>
-          <Field label="Negative marks"><Input name="negative_marks" type="number" min={0} step="0.5" defaultValue={0} /></Field>
+          <Field label="Marks"><Input name="marks" type="number" min={0.5} step="0.5" defaultValue={question?.marks ?? 1} required /></Field>
+          <Field label="Negative marks"><Input name="negative_marks" type="number" min={0} step="0.5" defaultValue={question?.negative_marks ?? 0} /></Field>
         </div>
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>Cancel</Button>
-          <Button type="submit" loading={busy}>Add question</Button>
+          <Button type="submit" loading={busy}>{question ? 'Save question' : 'Add question'}</Button>
         </div>
       </form>
     </Modal>
@@ -1066,7 +1099,12 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const shortAnswers = (detail.data?.questions ?? []).filter((question) => question.type === 'short_answer');
+  // Written answers need marks. The others are marked already, and can still be corrected.
+  const all = detail.data?.questions ?? [];
+  const [showAll, setShowAll] = useState(false);
+  const shortAnswers = all.filter((question) => showAll || question.type === 'short_answer');
+  const given = (id: number) => detail.data?.answers.find((row) => row.question_id === id);
+  const award = (id: number) => awards[id] ?? String(given(id)?.awarded_marks ?? '');
 
   async function save() {
     setBusy(true);
@@ -1074,9 +1112,10 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
     try {
       await api.post(`/quiz-attempts/${attemptId}/evaluate`, {
         feedback,
-        answers: shortAnswers.map((question) => ({
+        // Only what a person decided is sent. An automatic mark stays as it is.
+        answers: all.filter((question) => question.type === 'short_answer' || awards[question.id] !== undefined).map((question) => ({
           question_id: question.id,
-          awarded_marks: Number(awards[question.id] ?? 0),
+          awarded_marks: Math.max(0, Number(award(question.id) || 0)),
         })),
       });
       onSaved();
@@ -1088,14 +1127,20 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
   }
 
   return (
-    <Modal open onClose={onClose} title="Evaluate short answers" width="max-w-xl">
+    <Modal open onClose={onClose} title="Marks for this attempt" width="max-w-xl">
       {detail.loading ? <LoadingBlock /> : null}
       {detail.error ? <Alert>{detail.error}</Alert> : null}
       {detail.data ? (
         <div className="space-y-3">
           {error ? <Alert>{error}</Alert> : null}
-          <p className="text-sm text-slate-600">{detail.data.student.full_name} · {detail.data.student.institutional_id}</p>
-          {shortAnswers.length === 0 ? <p className="text-sm text-slate-500">No short-answer questions in this quiz.</p> : null}
+          <p className="text-sm text-slate-600">{detail.data.student.full_name}, {detail.data.student.institutional_id}</p>
+          {all.some((question) => question.type !== 'short_answer') ? (
+            <label className="flex items-center gap-2 text-sm text-muted">
+              <input type="checkbox" className="h-4 w-4" checked={showAll} onChange={(event) => setShowAll(event.target.checked)} />
+              Also correct questions that were marked automatically
+            </label>
+          ) : null}
+          {shortAnswers.length === 0 ? <p className="text-sm text-slate-500">This quiz has no written answers.</p> : null}
           {shortAnswers.map((question) => {
             const answer = detail.data?.answers.find((row) => row.question_id === question.id);
             return (
@@ -1108,7 +1153,7 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
                     min={0}
                     max={question.marks}
                     step="0.5"
-                    value={awards[question.id] ?? ''}
+                    value={award(question.id)}
                     onChange={(event) => setAwards((prev) => ({ ...prev, [question.id]: event.target.value }))}
                     className="w-24"
                     aria-label={`Marks for ${question.prompt}`}
@@ -1121,7 +1166,7 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
           <Field label="Overall feedback"><Textarea rows={2} value={feedback} onChange={(event) => setFeedback(event.target.value)} /></Field>
           <div className="flex justify-end gap-2">
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
-            <Button onClick={() => void save()} loading={busy} disabled={shortAnswers.length === 0}>Save evaluation</Button>
+            <Button onClick={() => void save()} loading={busy} disabled={shortAnswers.length === 0 && !Object.keys(awards).length}>Save marks</Button>
           </div>
         </div>
       ) : null}

@@ -17,14 +17,12 @@ interface UserRow {
   phone: string | null;
   department_id: number | null;
   department_name: string | null;
+  section_id: number | null;
 }
 
 interface Catalog {
   departments: Array<{ id: number; code: string }>;
-  programmes: Array<{ id: number; code: string }>;
-  batches: Array<{ id: number; name: string }>;
-  semesters: Array<{ id: number; number: number }>;
-  sections: Array<{ id: number; name: string }>;
+  sections: Array<{ id: number; label: string; closed_at: string | null }>;
 }
 
 const ROLE_NAME: Record<string, string> = { admin: 'Admin', hod: 'HOD', teacher: 'Teacher', student: 'Student' };
@@ -43,6 +41,17 @@ const ROLE_TONE: Record<string, 'green' | 'blue' | 'purple' | 'slate'> = {
   student: 'slate',
 };
 
+interface Saved {
+  unsettled: string[];
+  needs_teacher: Array<{ code: string; section_label: string }>;
+}
+
+/** What somebody has to settle after a change, in one sentence. */
+function handover({ needs_teacher, unsettled }: Saved): string {
+  const classes = needs_teacher.map((row) => `${row.code} (${row.section_label})`).join(', ');
+  return `${classes ? ` These classes need another teacher: ${classes}. Choose one under class setup.` : ''}${unsettled.length ? ` ${unsettled.join(', ')} stays with the earlier section.` : ''}`;
+}
+
 export default function UsersAdminPage() {
   const [role, setRole] = useState('');
   const [query, setQuery] = useState('');
@@ -58,8 +67,8 @@ export default function UsersAdminPage() {
     const turnOff = user.status === 'active';
     if (turnOff && !(await confirmAction({ title: `Turn off access for ${user.full_name}?`, body: 'They are signed out and cannot sign in again until you turn it back on. Their records stay.', action: 'Turn off', danger: true }))) return;
     try {
-      await api.patch(`/users/${user.id}`, { status: user.status === 'active' ? 'inactive' : 'active' });
-      setMessage({ tone: 'green', text: turnOff ? `${user.full_name} can no longer sign in.` : `${user.full_name} can sign in again.` });
+      const saved = await api.patch<Saved>(`/users/${user.id}`, { status: user.status === 'active' ? 'inactive' : 'active' });
+      setMessage({ tone: 'green', text: `${turnOff ? `${user.full_name} can no longer sign in.` : `${user.full_name} can sign in again.`}${handover(saved)}` });
       reload();
     } catch (err) {
       setMessage({ tone: 'red', text: (err as Error).message });
@@ -164,9 +173,9 @@ export default function UsersAdminPage() {
         <EditUserModal
           user={editUser}
           onClose={() => setEditUser(null)}
-          onSaved={() => {
+          onSaved={(saved) => {
             setEditUser(null);
-            setMessage({ tone: 'green', text: 'Changes saved.' });
+            setMessage({ tone: 'green', text: `Changes saved.${handover(saved)}` });
             reload();
           }}
         />
@@ -195,9 +204,6 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
         password: form.get('password'),
         role,
         department_id: form.get('department_id') ? Number(form.get('department_id')) : null,
-        programme_id: form.get('programme_id') ? Number(form.get('programme_id')) : null,
-        batch_id: form.get('batch_id') ? Number(form.get('batch_id')) : null,
-        semester_id: form.get('semester_id') ? Number(form.get('semester_id')) : null,
         section_id: form.get('section_id') ? Number(form.get('section_id')) : null,
       });
       onCreated();
@@ -247,48 +253,9 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
           </Select>
         </Field>
         {role === 'student' ? (
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Programme">
-              <Select name="programme_id" defaultValue="">
-                <option value="">Not set</option>
-                {(catalog.data?.programmes ?? []).map((programme) => (
-                  <option key={programme.id} value={programme.id}>
-                    {programme.code}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Batch">
-              <Select name="batch_id" defaultValue="">
-                <option value="">Not set</option>
-                {(catalog.data?.batches ?? []).map((batch) => (
-                  <option key={batch.id} value={batch.id}>
-                    {batch.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Semester">
-              <Select name="semester_id" defaultValue="">
-                <option value="">Not set</option>
-                {(catalog.data?.semesters ?? []).map((semester) => (
-                  <option key={semester.id} value={semester.id}>
-                    Semester {semester.number}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <Field label="Section">
-              <Select name="section_id" defaultValue="">
-                <option value="">Not set</option>
-                {(catalog.data?.sections ?? []).map((section) => (
-                  <option key={section.id} value={section.id}>
-                    {section.name}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          </div>
+          <Field label="Section" hint="Programme, batch, semester and compulsory subjects follow the section. To add a whole class, paste a list under class setup.">
+            <SectionSelect sections={catalog.data?.sections ?? []} />
+          </Field>
         ) : null}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
@@ -303,7 +270,24 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
   );
 }
 
-function EditUserModal({ user, onClose, onSaved }: { user: UserRow; onClose: () => void; onSaved: () => void }) {
+function SectionSelect({ sections, value }: { sections: Catalog['sections']; value?: number | null }) {
+  return (
+    <Select name="section_id" defaultValue={value ?? ''} key={sections.length}>
+      <option value="">No section yet</option>
+      {sections
+        .filter((section) => !section.closed_at || section.id === value)
+        .map((section) => (
+          <option key={section.id} value={section.id}>
+            {section.label}
+          </option>
+        ))}
+    </Select>
+  );
+}
+
+function EditUserModal({ user, onClose, onSaved }: { user: UserRow; onClose: () => void; onSaved: (saved: Saved) => void }) {
+  const catalog = useAsync(() => api.get<Catalog>('/catalog'), []);
+  const [role, setRole] = useState(user.role);
   const [busy, setBusy] = useState(false);
   const [fresh, setFresh] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -314,13 +298,19 @@ function EditUserModal({ user, onClose, onSaved }: { user: UserRow; onClose: () 
     setBusy(true);
     setError(null);
     try {
-      await api.patch(`/users/${user.id}`, {
-        full_name: form.get('full_name'),
-        role: form.get('role'),
-        status: form.get('status'),
-        phone: form.get('phone') || null,
-      });
-      onSaved();
+      const number = (name: string) => (form.get(name) ? Number(form.get(name)) : null);
+      onSaved(
+        await api.patch<Saved>(`/users/${user.id}`, {
+          full_name: form.get('full_name'),
+          email: form.get('email'),
+          institutional_id: form.get('institutional_id'),
+          role,
+          status: form.get('status'),
+          phone: form.get('phone') || null,
+          department_id: number('department_id'),
+          ...(role === 'student' ? { section_id: number('section_id') } : {}),
+        }),
+      );
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -357,8 +347,31 @@ function EditUserModal({ user, onClose, onSaved }: { user: UserRow; onClose: () 
           <Input name="full_name" defaultValue={user.full_name} required />
         </Field>
         <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Email">
+            <Input name="email" type="email" defaultValue={user.email} required />
+          </Field>
+          <Field label="College ID">
+            <Input name="institutional_id" defaultValue={user.institutional_id} required minLength={3} />
+          </Field>
+        </div>
+        <Field label="Department">
+          <Select name="department_id" defaultValue={user.department_id ?? ''} key={catalog.data?.departments.length ?? 0}>
+            <option value="">Not set</option>
+            {(catalog.data?.departments ?? []).map((dept) => (
+              <option key={dept.id} value={dept.id}>
+                {dept.code}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {role === 'student' ? (
+          <Field label="Section" hint="Marks and attendance go along. Compulsory subjects follow the section.">
+            <SectionSelect sections={catalog.data?.sections ?? []} value={user.section_id} />
+          </Field>
+        ) : null}
+        <div className="grid gap-3 sm:grid-cols-2">
           <Field label="Role">
-            <Select name="role" defaultValue={user.role}>
+            <Select value={role} onChange={(event) => setRole(event.target.value)}>
               <option value="student">Student</option>
               <option value="teacher">Teacher</option>
               <option value="hod">HOD</option>

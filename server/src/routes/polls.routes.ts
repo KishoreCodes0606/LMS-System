@@ -4,7 +4,7 @@ import type { SessionUser } from '../auth.js';
 import { db, transaction, type Queryable } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
-import { canManageClass, canManageCourse } from '../services/access.js';
+import { canManageClass, canManageCourse, canReadClass } from '../services/access.js';
 import { audit } from '../services/audit.js';
 import { inOpenQuiz } from '../services/practice.js';
 
@@ -33,10 +33,11 @@ interface PollRow {
 const POLL = `SELECT lp.*, lp.closes_at <= now() AS expired, c.code, c.title AS course_title, s.name AS section_name
                 FROM live_polls lp JOIN courses c ON c.id = lp.course_id JOIN sections s ON s.id = lp.section_id`;
 
-async function loadPoll(user: SessionUser, id: number): Promise<PollRow> {
+async function loadPoll(user: SessionUser, id: number, change = true): Promise<PollRow> {
   const poll = await db.one<PollRow>(`${POLL} WHERE lp.id = ?`, [id]);
   if (!poll) throw new HttpError(404, 'Question not found');
-  if (!(await canManageClass(user, poll.course_id, poll.section_id))) throw new HttpError(403, 'This is not your class');
+  const allowed = change ? canManageClass : canReadClass;
+  if (!(await allowed(user, poll.course_id, poll.section_id))) throw new HttpError(403, 'This is not your class');
   return poll;
 }
 
@@ -78,7 +79,9 @@ pollsRouter.get(
     const courseId = intParam(String(req.query.course_id));
     if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
     const questions = await db.all(
-      `SELECT pq.id, pq.prompt, pq.options, pq.section_id FROM practice_questions pq
+      `SELECT pq.id, pq.prompt, pq.options, pq.section_id,
+              (SELECT string_agg(k.name, ', ' ORDER BY k.name) FROM question_concepts qc JOIN concepts k ON k.id = qc.concept_id WHERE qc.question_id = pq.id) AS concept
+         FROM practice_questions pq
          JOIN ai_quizzes aq ON aq.id = pq.ai_quiz_id AND aq.status = 'approved'
         WHERE pq.course_id = ? AND pq.type = 'mcq' AND NOT ${inOpenQuiz('pq')} ORDER BY pq.id`,
       [courseId],
@@ -99,7 +102,7 @@ const newPoll = z.object({
 
 pollsRouter.post(
   '/polls',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const body = parse(newPoll, req.body);
     if (!(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'This is not your class');
@@ -142,7 +145,7 @@ pollsRouter.get(
   asyncHandler(async (req, res) => {
     const course = intParam(String(req.query.course_id));
     const section = intParam(String(req.query.section_id));
-    if (!(await canManageClass(req.user!, course, section))) throw new HttpError(403, 'This is not your class');
+    if (!(await canReadClass(req.user!, course, section))) throw new HttpError(403, 'This is not your class');
     const rows = await db.all<PollRow & { answered: number; right_count: number }>(
       `SELECT p.*, (SELECT COUNT(*) FROM live_poll_answers a WHERE a.poll_id = p.id) AS answered,
               (SELECT COUNT(*) FROM live_poll_answers a WHERE a.poll_id = p.id AND a.option_key = p.correct_key) AS right_count
@@ -201,7 +204,7 @@ pollsRouter.get(
   asyncHandler(async (req, res) => {
     const course = intParam(String(req.query.course_id));
     const section = intParam(String(req.query.section_id));
-    if (!(await canManageClass(req.user!, course, section))) throw new HttpError(403, 'This is not your class');
+    if (!(await canReadClass(req.user!, course, section))) throw new HttpError(403, 'This is not your class');
     const poll = await db.one<PollRow>(`${POLL} WHERE lp.course_id = ? AND lp.section_id = ? ORDER BY lp.opened_at DESC LIMIT 1`, [course, section]);
     res.json(poll ? await report(poll) : { poll: null, counts: {}, answered: 0, enrolled: 0 });
   }),
@@ -211,7 +214,7 @@ pollsRouter.get(
   '/polls/:id',
   staff,
   asyncHandler(async (req, res) => {
-    res.json(await report(await loadPoll(req.user!, intParam(req.params.id))));
+    res.json(await report(await loadPoll(req.user!, intParam(req.params.id), false)));
   }),
 );
 
@@ -244,7 +247,7 @@ pollsRouter.put(
 
 pollsRouter.post(
   '/polls/:id/close',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const poll = await loadPoll(req.user!, intParam(req.params.id));
     await db.exec("UPDATE live_polls SET status = 'closed', closed_at = now() WHERE id = ? AND status = 'open'", [poll.id]);
@@ -255,7 +258,7 @@ pollsRouter.post(
 /** Show the answer. This also closes the question. */
 pollsRouter.post(
   '/polls/:id/reveal',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const poll = await loadPoll(req.user!, intParam(req.params.id));
     await db.exec(
@@ -268,7 +271,7 @@ pollsRouter.post(
 
 pollsRouter.post(
   '/polls/:id/again',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const poll = await loadPoll(req.user!, intParam(req.params.id));
     const id = await transaction((tx) => open(tx, { ...poll, teacher_id: req.user!.id }));

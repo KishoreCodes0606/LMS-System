@@ -82,6 +82,9 @@ export async function transaction<T>(work: (client: Queryable) => Promise<T>): P
   }
 }
 
+/** A unique value that already exists. */
+export const isDuplicate = (err: unknown): boolean => (err as { code?: string })?.code === '23505';
+
 export async function applySchema(): Promise<void> {
   const schemaPath = path.resolve(here, 'db', 'schema.sql');
   const schema = fs.readFileSync(schemaPath, 'utf8');

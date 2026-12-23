@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { db } from '../db.js';
+import { db, isDuplicate, transaction } from '../db.js';
 import { hashPassword } from '../auth.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import fs from 'node:fs';
 import { audit } from '../services/audit.js';
+import { placeStudent, sectionJoins, sectionLabel, syncEnrolments } from '../services/enrolment.js';
 import { filePathFor, imageUpload, removeFile, saveProfilePhoto } from '../services/files.js';
 
 export const usersRouter = Router();
@@ -218,29 +219,33 @@ usersRouter.post(
       body.institutional_id,
     ]);
     if (exists) throw new HttpError(409, 'Email or institutional ID already exists');
+    if (body.section_id && body.role !== 'student') throw new HttpError(400, 'Only a student belongs to a section');
     try {
-      const id = await db.insert(
-        `INSERT INTO users (full_name, email, institutional_id, password_hash, role, department_id,
-          programme_id, batch_id, semester_id, section_id, phone)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          body.full_name,
-          body.email.toLowerCase(),
-          body.institutional_id,
-          hashPassword(body.password),
-          body.role,
-          body.department_id ?? null,
-          body.programme_id ?? null,
-          body.batch_id ?? null,
-          body.semester_id ?? null,
-          body.section_id ?? null,
-          body.phone ?? null,
-        ],
-      );
+      const id = await transaction(async (tx) => {
+        const userId = await tx.insert(
+          `INSERT INTO users (full_name, email, institutional_id, password_hash, role, department_id, programme_id, batch_id, phone)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            body.full_name,
+            body.email.toLowerCase(),
+            body.institutional_id,
+            hashPassword(body.password),
+            body.role,
+            body.department_id ?? null,
+            body.programme_id ?? null,
+            body.batch_id ?? null,
+            body.phone ?? null,
+          ],
+        );
+        // The section decides the programme, batch, semester and compulsory subjects.
+        if (body.section_id) await placeStudent(tx, userId, body.section_id);
+        return userId;
+      });
       audit(req.user!.id, 'create', 'user', id, `${body.role} ${body.email}`);
       res.status(201).json({ id });
-    } catch {
-      throw new HttpError(409, 'Could not create user. Check the role and academic mapping.');
+    } catch (err) {
+      if (!isDuplicate(err)) throw err;
+      throw new HttpError(409, 'Email or institutional ID already exists');
     }
   }),
 );
@@ -258,12 +263,13 @@ usersRouter.patch(
         role: z.enum(['student', 'teacher', 'hod', 'admin']).optional(),
         department_id: z.coerce.number().int().positive().nullable().optional(),
         section_id: z.coerce.number().int().positive().nullable().optional(),
-        semester_id: z.coerce.number().int().positive().nullable().optional(),
+        email: z.string().trim().toLowerCase().email().optional(),
+        institutional_id: z.string().trim().min(3).optional(),
         registration_number: z.string().max(40).nullable().optional(),
       }),
       req.body,
     );
-    const existing = await db.one('SELECT * FROM users WHERE id = ?', [id]);
+    const existing = await db.one<{ role: string; status: string; section_id: number | null; [key: string]: unknown }>('SELECT * FROM users WHERE id = ?', [id]);
     if (!existing) throw new HttpError(404, 'User not found');
     if (body.registration_number) {
       const clash = await db.one('SELECT id FROM users WHERE registration_number = ? AND id <> ?', [
@@ -275,29 +281,53 @@ usersRouter.patch(
     if (id === req.user!.id && body.status === 'inactive') {
       throw new HttpError(400, 'You cannot deactivate your own account');
     }
-    const merged = { ...existing, ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)) };
-    await db.exec(
-      `UPDATE users SET full_name = ?, phone = ?, status = ?, role = ?, department_id = ?, section_id = ?,
-              semester_id = ?, registration_number = ?
-        WHERE id = ?`,
-      [
-        String(merged.full_name),
-        (merged.phone ?? null) as string | null,
-        String(merged.status),
-        String(merged.role),
-        (merged.department_id ?? null) as number | null,
-        (merged.section_id ?? null) as number | null,
-        (merged.semester_id ?? null) as number | null,
-        body.registration_number !== undefined
-          ? body.registration_number
-            ? body.registration_number.trim()
-            : null
-          : ((existing as { registration_number?: string | null }).registration_number ?? null),
-        id,
-      ],
+    const merged = { ...existing, ...Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)) } as typeof existing;
+    const leaves = merged.role !== existing.role || merged.status !== 'active';
+    if (existing.role === 'admin' && leaves && !(await db.one("SELECT 1 AS ok FROM users WHERE role = 'admin' AND status = 'active' AND id <> ?", [id]))) {
+      throw new HttpError(409, 'This is the last administrator. Make somebody else an administrator first.');
+    }
+    for (const field of ['email', 'institutional_id'] as const) {
+      if (body[field] && (await db.one(`SELECT 1 AS ok FROM users WHERE lower(${field}) = lower(?) AND id <> ?`, [body[field], id]))) {
+        throw new HttpError(409, field === 'email' ? 'That email address is already in use' : 'That college ID is already in use');
+      }
+    }
+    // Classes that are left without this teacher. Never a reason to refuse: people do leave.
+    const teaches = await db.all<{ section_id: number; course_id: number; code: string; section_label: string }>(
+      `SELECT fc.section_id, fc.course_id, c.code, ${sectionLabel()} AS section_label FROM faculty_courses fc JOIN courses c ON c.id = fc.course_id
+         JOIN sections s ON s.id = fc.section_id AND s.closed_at IS NULL ${sectionJoins()} WHERE fc.teacher_id = ? ORDER BY c.code`,
+      [id],
     );
+    const staff = (role: string) => role === 'teacher' || role === 'hod';
+    if (teaches.length && staff(existing.role) && !staff(merged.role)) throw new HttpError(409, `Give ${teaches[0].code} to another teacher first`);
+    if (merged.role !== 'student' && body.section_id) throw new HttpError(400, 'Only a student belongs to a section');
+    const unsettled = await transaction(async (tx) => {
+      await tx.exec(
+        `UPDATE users SET full_name = ?, email = ?, institutional_id = ?, phone = ?, status = ?, role = ?, department_id = ?, registration_number = ? WHERE id = ?`,
+        [
+          merged.full_name,
+          merged.email,
+          merged.institutional_id,
+          merged.phone ?? null,
+          merged.status,
+          merged.role,
+          merged.department_id ?? null,
+          body.registration_number !== undefined ? body.registration_number?.trim() || null : (existing.registration_number ?? null),
+          id,
+        ],
+      );
+      if (merged.role !== 'student') {
+        if (existing.role === 'student') {
+          await tx.exec('UPDATE users SET section_id = NULL, semester_id = NULL, batch_id = NULL, programme_id = NULL WHERE id = ?', [id]);
+          await syncEnrolments(tx, null, id);
+        }
+        return [];
+      }
+      if (body.section_id !== undefined && body.section_id !== existing.section_id) return placeStudent(tx, id, body.section_id);
+      if (existing.status !== 'active' && merged.status === 'active' && existing.section_id) await syncEnrolments(tx, existing.section_id, id);
+      return [];
+    });
     audit(req.user!.id, 'update', 'user', id, Object.keys(body).join(','));
-    res.json({ ok: true });
+    res.json({ ok: true, unsettled, needs_teacher: merged.status === 'active' ? [] : teaches });
   }),
 );
 

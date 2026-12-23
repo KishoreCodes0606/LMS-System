@@ -8,6 +8,7 @@ import { PollBars, type Poll } from '../components/PollBars';
 import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Select, Textarea, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { useMyClasses } from '../lib/classes';
 import { formatDateTime } from '../lib/format';
 import { usePolling } from '../lib/usePolling';
 
@@ -133,22 +134,6 @@ function StudentPulse() {
 
 // ---- Teacher ---------------------------------------------------------------
 
-interface ClassOption {
-  course_id: number;
-  section_id: number;
-  label: string;
-}
-
-/** The classes this person may ask. An administrator may ask any class with a teacher. */
-async function loadClasses(userId: number, role: string): Promise<ClassOption[]> {
-  const { courses } = await api.get<{ courses: Array<{ id: number; title: string }> }>('/courses');
-  const details = await Promise.all(courses.map((course) => api.get<{ teachers: Array<{ id: number; section_id: number; section_name: string }> }>(`/courses/${course.id}`)));
-  return courses.flatMap((course, index) => {
-    const sections = new Map(details[index].teachers.filter((row) => role !== 'teacher' || row.id === userId).map((row) => [row.section_id, row.section_name]));
-    return [...sections].map(([section_id, name]) => ({ course_id: course.id, section_id, label: `${course.title}, section ${name}` }));
-  });
-}
-
 interface Report {
   poll: Poll | null;
   counts: Record<string, number> | null;
@@ -157,13 +142,12 @@ interface Report {
 }
 
 function TeacherPulse() {
-  const { user } = useAuth();
-  const classes = useAsync(() => loadClasses(user!.id, user!.role), [user?.id]);
+  const classes = useMyClasses();
   const [chosen, setChosen] = useState<string | null>(null);
-  const canAsk = user?.role !== 'hod';
   if (classes.loading) return <LoadingBlock label="Opening your classes" />;
   if (classes.error) return <Alert>{classes.error}</Alert>;
-  const list = classes.data ?? [];
+  // Classes to ask come first. An HOD can also watch the other classes of the department.
+  const list = classes.classes.filter((row) => !row.correcting).sort((a, b) => Number(b.can_mark) - Number(a.can_mark));
   const current = list.find((row) => `${row.course_id}-${row.section_id}` === chosen) ?? list[0];
   return (
     <div>
@@ -176,17 +160,17 @@ function TeacherPulse() {
           <Select value={`${current.course_id}-${current.section_id}`} onChange={(event) => setChosen(event.target.value)} aria-label="Class" className="sm:w-80">
             {list.map((row) => (
               <option key={`${row.course_id}-${row.section_id}`} value={`${row.course_id}-${row.section_id}`}>
-                {row.label}
+                {row.title}, {row.section_label}
               </option>
             ))}
           </Select>
         ) : null}
       </div>
       {current ? (
-        <ClassPulse key={`${current.course_id}-${current.section_id}`} course={current.course_id} section={current.section_id} canAsk={canAsk} />
+        <ClassPulse key={`${current.course_id}-${current.section_id}`} course={current.course_id} section={current.section_id} canAsk={current.can_mark} />
       ) : (
         <div className="sheet mt-5">
-          <EmptyState title="You have no classes assigned yet" description="The administrator assigns classes in academic setup." />
+          <EmptyState title="You have no classes assigned yet" description="Your HOD assigns classes under class setup." />
         </div>
       )}
     </div>
@@ -294,7 +278,7 @@ function ClassPulse({ course, section, canAsk }: { course: number; section: numb
 
 function Ask({ course, section, onAsked, onCancel }: { course: number; section: number; onAsked: () => void; onCancel?: () => void }) {
   const [mode, setMode] = useState<'approved' | 'own'>('approved');
-  const approved = useAsync(() => api.get<{ questions: Array<{ id: number; prompt: string; options: Array<{ key: string; text: string }>; section_id: number | null }> }>(`/polls/questions?course_id=${course}`), [course]);
+  const approved = useAsync(() => api.get<{ questions: Array<{ id: number; prompt: string; options: Array<{ key: string; text: string }>; section_id: number | null; concept: string | null }> }>(`/polls/questions?course_id=${course}`), [course]);
   const [chosen, setChosen] = useState<number | null>(null);
   const [prompt, setPrompt] = useState('');
   const [options, setOptions] = useState(['', '']);

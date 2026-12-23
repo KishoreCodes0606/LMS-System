@@ -5,6 +5,8 @@ import { Meter } from '../components/charts';
 import { Reveal, RevealItem } from '../components/motion';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { ClassSelect, pickClass } from '../components/ClassSelect';
+import { classKey, type ClassInfo } from '../lib/classes';
 import {
   Alert,
   Button,
@@ -13,12 +15,11 @@ import {
   Input,
   LoadingBlock,
   Modal,
-  Select,
   Textarea,
   cn,
   useAsync,
 } from '../components/ui';
-import { relativeDue } from '../lib/format';
+import { localInput, relativeDue } from '../lib/format';
 
 interface Assignment {
   id: number;
@@ -38,19 +39,15 @@ interface Assignment {
   class_size?: number;
 }
 
-interface Course {
-  id: number;
-  code: string;
-  title: string;
-}
-
 const DAY = 86_400_000;
 
 export default function AssignmentsPage() {
   const { user } = useAuth();
   const { data, loading, error, reload } = useAsync(() => api.get<{ assignments: Assignment[] }>('/assignments'), []);
   const [createOpen, setCreateOpen] = useState(false);
-  const isTeacher = user?.role === 'teacher';
+  const mine = useAsync(() => (user && user.role !== 'student' ? api.get<{ classes: ClassInfo[] }>('/my-classes') : Promise.resolve({ classes: [] })), [user?.role]);
+  const classes = (mine.data?.classes ?? []).filter((row) => row.can_mark && !row.correcting);
+  const isTeacher = classes.length > 0;
   const assignments = data?.assignments ?? [];
 
   return (
@@ -80,9 +77,9 @@ export default function AssignmentsPage() {
       {data && assignments.length ? user?.role === 'student' ? <StudentBoard assignments={assignments} /> : <StaffBoard assignments={assignments} /> : null}
 
       {createOpen ? (
-        <CreateAssignmentModal
+        <AssignmentModal classes={classes}
           onClose={() => setCreateOpen(false)}
-          onCreated={() => {
+          onSaved={() => {
             setCreateOpen(false);
             reload();
           }}
@@ -184,75 +181,69 @@ function StaffBoard({ assignments }: { assignments: Assignment[] }) {
   );
 }
 
-function CreateAssignmentModal({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
-  const courses = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
-  const [courseId, setCourseId] = useState('');
+interface Editable {
+  id: number;
+  title: string;
+  description: string | null;
+  due_at: string;
+  max_marks: number;
+}
+
+/** New work for a class, or changes to work that is already set. */
+export function AssignmentModal({ classes = [], assignment, onClose, onSaved }: { classes?: ClassInfo[]; assignment?: Editable; onClose: () => void; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const form = new FormData(event.currentTarget);
+    const body = {
+      title: form.get('title'),
+      description: form.get('description'),
+      due_at: new Date(String(form.get('due_at'))).toISOString(),
+      max_marks: Number(form.get('max_marks')),
+    };
     setBusy(true);
     setError(null);
-    const dueLocal = String(form.get('due_at'));
     try {
-      await api.post('/assignments', {
-        course_id: Number(courseId),
-        section_id: Number(form.get('section_id')),
-        title: form.get('title'),
-        description: form.get('description'),
-        due_at: new Date(dueLocal).toISOString(),
-        max_marks: Number(form.get('max_marks')),
-      });
-      onCreated();
+      if (assignment) await api.put(`/assignments/${assignment.id}`, body);
+      else await api.post('/assignments', { ...body, ...pickClass(form.get('class')) });
+      onSaved();
     } catch (err) {
       setError((err as Error).message);
-    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal open onClose={onClose} title="New assignment">
-      <form onSubmit={submit} className="space-y-3">
+    <Modal open onClose={onClose} title={assignment ? 'Edit assignment' : 'New assignment'}>
+      <form onSubmit={submit} className="space-y-4">
         {error ? <Alert>{error}</Alert> : null}
-        <Field label="Course">
-          <Select value={courseId} onChange={(e) => setCourseId(e.target.value)} required>
-            <option value="">Select course</option>
-            {(courses.data?.courses ?? []).map((course) => (
-              <option key={course.id} value={course.id}>
-                {course.code} — {course.title}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Section">
-            <Input name="section_id" type="number" min={1} required placeholder="Section id" />
+        {assignment ? null : (
+          <Field label="Class">
+            <ClassSelect name="class" classes={classes} defaultValue={classes.length === 1 ? classKey(classes[0]) : ''} required />
           </Field>
-          <Field label="Maximum marks">
-            <Input name="max_marks" type="number" min={1} max={100} defaultValue={20} required />
-          </Field>
-        </div>
+        )}
         <Field label="Title">
-          <Input name="title" required minLength={2} placeholder="Unit 4 worksheet" />
+          <Input name="title" required minLength={2} maxLength={200} defaultValue={assignment?.title} />
         </Field>
         <Field label="Instructions">
-          <Textarea name="description" placeholder="What should students submit?" />
+          <Textarea name="description" rows={4} maxLength={3000} defaultValue={assignment?.description ?? ''} placeholder="What should students hand in?" />
         </Field>
-        <Field label="Due date and time">
-          <Input name="due_at" type="datetime-local" required />
-        </Field>
-        <p className="text-xs text-slate-500">
-          The section list is small in the prototype. Use the roster tab of the course to check section ids.
-        </p>
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Due">
+            <Input name="due_at" type="datetime-local" required defaultValue={assignment ? localInput(assignment.due_at) : undefined} />
+          </Field>
+          <Field label="Maximum marks">
+            <Input name="max_marks" type="number" min={1} max={100} defaultValue={assignment?.max_marks ?? 20} required />
+          </Field>
+        </div>
+        <div className="flex justify-end gap-2">
           <Button type="button" variant="secondary" onClick={onClose}>
             Cancel
           </Button>
           <Button type="submit" loading={busy}>
-            Publish assignment
+            {assignment ? 'Save changes' : 'Set assignment'}
           </Button>
         </div>
       </form>

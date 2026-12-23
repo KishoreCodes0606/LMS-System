@@ -80,6 +80,28 @@ audit log, reports.
 requesting user's permitted resources only, ordered by cosine distance in PostgreSQL. Every answer carries source references and an advisory notice.
 Generated quizzes stay in `draft` until a teacher approves or rejects them.
 
+## From an empty college to a running class
+
+1. `npm run create-admin -- "Full Name" name@college.edu ADM-001` makes the first administrator. It refuses once there is one.
+2. The administrator adds departments, programmes, batches, semesters, sections and accounts (Academic setup, Users and roles).
+3. The HOD, or the administrator, does the rest under **Class setup**: subjects, the programme plan, and for each section its
+   subjects, teachers, students and timetable. The page says what is still missing.
+
+| Who | May change |
+|---|---|
+| Administrator | Everything, and only they finish a semester or reopen a finished section |
+| HOD of the students' programme | Subjects, teachers, timetable, placement and electives of its sections |
+| HOD of the subject | The subject itself, its notes for all sections and its course map |
+| Teacher of the class, HODs included | Attendance, assignments, quizzes, class questions and marks |
+
+- Students get the compulsory subjects of their section by themselves. Electives, repeated and dropped subjects are a person's
+  decision, and the automatic enrolment never undoes one.
+- **Finish this semester** moves a batch to new sections. The old records are locked by the database itself, stay readable under
+  Finished classes, and can be undone until the new semester has records. The administrator can open one finished section for up to
+  14 days, with a written reason, to correct marks and attendance.
+- **Course map**: a teacher lists units and concepts, says what builds on what, and publishes it. Students see their own state of
+  each concept and practise it on its own.
+
 ## Institutional branding
 
 The official BCET crest lives in one place, `client/public/assets/bcet-logo.png`, and

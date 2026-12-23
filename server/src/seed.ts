@@ -3,6 +3,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import { db, closePool, resetDatabase } from './db.js';
 import { hashPassword } from './auth.js';
+import { seedCourseMap, seedFinishedSemester, seedStructure } from './seedCollege.js';
 import { EXTRA_STUDENTS, seedPractice } from './seedPractice.js';
 
 const PASSWORD = 'Passw0rd!';
@@ -224,7 +225,7 @@ async function run(): Promise<void> {
     2023,
     2027,
   );
-  await id(
+  const juniorBatch = await id(
     'INSERT INTO batches (name, programme_id, start_year, end_year) VALUES (?, ?, ?, ?)',
     '2024-2028',
     btcse,
@@ -234,12 +235,8 @@ async function run(): Promise<void> {
 
   const semesterIds: number[] = [];
   for (let n = 1; n <= 8; n += 1) {
-    semesterIds[n] = await id(
-      'INSERT INTO semesters (number, academic_year, is_active) VALUES (?, ?, ?)',
-      n,
-      '2026-27',
-      n === 7,
-    );
+    // Semesters 5 and 7 run this year. Semester 6 is the one that ended before.
+    semesterIds[n] = await id('INSERT INTO semesters (number, academic_year) VALUES (?, ?)', n, n === 6 ? '2025-26' : '2026-27');
   }
   const currentSemester = semesterIds[7];
 
@@ -287,7 +284,7 @@ async function run(): Promise<void> {
       sectionId,
     );
 
-  await insertUser('Dr. Anil Banerjee', 'admin@smartlearn.edu', 'ADM-001', 'admin', cse, null, null, null, null);
+  const admin = await insertUser('Dr. Anil Banerjee', 'admin@smartlearn.edu', 'ADM-001', 'admin', cse, null, null, null, null);
   const hodCse = await insertUser('Dr. Sujata Roy', 'hod.cse@smartlearn.edu', 'HOD-CSE-01', 'hod', cse, null, null, null, null);
   const teacherBarun = await insertUser('Mr. Barun Maity', 'teacher@smartlearn.edu', 'FAC-CSE-011', 'teacher', cse, null, null, null, null);
   const teacherSwarup = await insertUser('Mr. Swarup K. Hazra Choudhury', 'swarup.hazra@smartlearn.edu', 'FAC-CSE-012', 'teacher', cse, null, null, null, null);
@@ -338,7 +335,6 @@ async function run(): Promise<void> {
     [teacherBarun, courseIds['CS702']],
     [teacherSwarup, courseIds['CS703']],
     [teacherRita, courseIds['CS704']],
-    [teacherSwarup, courseIds['CS501']],
   ];
   for (const [teacherId, courseId] of facultyAssignments) {
     for (const sectionId of [sectionA, sectionB]) {
@@ -365,6 +361,22 @@ async function run(): Promise<void> {
       );
     }
   }
+
+  const college = {
+    admin,
+    hod: hodCse,
+    teachers: { barun: teacherBarun, swarup: teacherSwarup, rita: teacherRita },
+    cse,
+    programme: btcse,
+    batch: batch23,
+    juniorBatch,
+    semesters: semesterIds,
+    sections: [sectionA, sectionB],
+    courses: courseIds,
+    passwordHash,
+  };
+  await seedStructure(college);
+  await seedFinishedSemester(college);
 
   // ---- Timetable -----------------------------------------------------------
   const slots = [
@@ -719,6 +731,8 @@ async function run(): Promise<void> {
     classA: students.filter((s) => s.section === sectionA).map((s) => s.id),
   });
 
+  await seedCourseMap(courseIds['CS701'], teacherBarun);
+
   // ---- Audit trail --------------------------------------------------------
   await id(
     'INSERT INTO audit_logs (actor_id, action, target_type, target_id, summary) VALUES (?, ?, ?, ?, ?)',
@@ -738,7 +752,8 @@ async function run(): Promise<void> {
   );
 
   console.log('Seed complete:');
-  console.log(`  ${students.length} students, 5 staff accounts, ${Object.keys(courseIds).length} courses`);
+  const people = await db.one<{ students: number; staff: number }>("SELECT COUNT(*) FILTER (WHERE role = 'student') AS students, COUNT(*) FILTER (WHERE role <> 'student') AS staff FROM users");
+  console.log(`  ${people?.students} students, ${people?.staff} staff accounts, ${Object.keys(courseIds).length} courses`);
   console.log(`  ${attendanceCount} attendance records, ${resourceIds.length} resources`);
   console.log(`  Login with admin@smartlearn.edu / ${PASSWORD}`);
 

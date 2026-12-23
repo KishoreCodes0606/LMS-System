@@ -1,11 +1,12 @@
 import { Router } from 'express';
 import fs from 'node:fs';
 import { z } from 'zod';
-import { db } from '../db.js';
+import type { SessionUser } from '../auth.js';
+import { db, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canAccessCourse, canManageClass, canManageCourse, isEnrolled, teacherSectionsForCourse } from '../services/access.js';
+import { canAccessCourse, canManageClass, canReadClass, classReach, isActiveInClass, isEnrolled, openSection } from '../services/access.js';
 import { filePathFor, upload } from '../services/files.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
@@ -38,46 +39,19 @@ assignmentsRouter.get(
       return;
     }
 
-    if (req.user!.role === 'teacher') {
-      const ids = await db.all<{ course_id: number }>(
-        'SELECT DISTINCT course_id FROM faculty_courses WHERE teacher_id = ?',
-        [req.user!.id],
-      );
-      const courseIds = ids.map((r) => r.course_id);
-      if (!courseIds.length) {
-        res.json({ assignments: [] });
-        return;
-      }
-      const rows = await db.all(
-        `SELECT a.*, c.code, c.title AS course_title, s.name AS section_name,
-                (SELECT COUNT(*) FROM submissions s2 WHERE s2.assignment_id = a.id) AS submission_count,
-                (SELECT COUNT(*) FROM submissions s2 WHERE s2.assignment_id = a.id AND s2.status = 'reviewed') AS reviewed_count,
-                (SELECT COUNT(*) FROM enrollments e WHERE e.course_id = a.course_id AND e.section_id = a.section_id AND e.status = 'active') AS class_size
-           FROM assignments a
-           JOIN courses c ON c.id = a.course_id
-           JOIN sections s ON s.id = a.section_id
-          WHERE a.course_id IN (${courseIds.map(() => '?').join(',')})
-            AND a.teacher_id = ? AND (?::int IS NULL OR a.course_id = ?::int)
-          ORDER BY a.due_at DESC`,
-        [...courseIds, req.user!.id, courseId, courseId],
-      );
-      res.json({ assignments: rows });
-      return;
-    }
-
-    // An administrator sees every department; an HOD sees only their own.
-    const departmentId = req.user!.role === 'admin' ? null : (req.user!.department_id ?? -1);
+    // Everyone who teaches the class sees its work, whoever set it.
+    const reach = classReach(req.user!, 'a');
     const rows = await db.all(
       `SELECT a.*, c.code, c.title AS course_title, s.name AS section_name,
               (SELECT COUNT(*) FROM submissions s2 WHERE s2.assignment_id = a.id) AS submission_count,
+              (SELECT COUNT(*) FROM submissions s2 WHERE s2.assignment_id = a.id AND s2.status = 'reviewed') AS reviewed_count,
               (SELECT COUNT(*) FROM enrollments e WHERE e.course_id = a.course_id AND e.section_id = a.section_id AND e.status = 'active') AS class_size
          FROM assignments a
          JOIN courses c ON c.id = a.course_id
          JOIN sections s ON s.id = a.section_id
-        WHERE (?::int IS NULL OR a.course_id = ?::int)
-          AND (?::int IS NULL OR c.department_id = ?::int)
+        WHERE ${reach.sql} AND ${openSection('s')} AND (?::int IS NULL OR a.course_id = ?::int)
         ORDER BY a.due_at DESC`,
-      [courseId, courseId, departmentId, departmentId],
+      [...reach.params, courseId, courseId],
     );
     res.json({ assignments: rows });
   }),
@@ -85,7 +59,7 @@ assignmentsRouter.get(
 
 assignmentsRouter.post(
   '/',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const body = parse(
       z.object({
@@ -98,13 +72,7 @@ assignmentsRouter.post(
       }),
       req.body,
     );
-    if (!(await canManageCourse(req.user!, body.course_id))) throw new HttpError(403, 'Not your course');
-    if (
-      req.user!.role === 'teacher' &&
-      !(await teacherSectionsForCourse(req.user!.id, body.course_id)).includes(body.section_id)
-    ) {
-      throw new HttpError(403, 'Not your section');
-    }
+    if (!(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'This is not your class');
     if (Number.isNaN(Date.parse(body.due_at))) throw new HttpError(400, 'Invalid due date');
     const id = await db.insert(
       'INSERT INTO assignments (course_id, section_id, teacher_id, title, description, due_at, max_marks) VALUES (?, ?, ?, ?, ?, ?, ?)',
@@ -135,7 +103,6 @@ assignmentsRouter.get(
       [id],
     );
     if (!assignment) throw new HttpError(404, 'Assignment not found');
-    if (!(await canAccessCourse(req.user!, Number(assignment.course_id)))) throw new HttpError(403, 'Not allowed');
 
     if (req.user!.role === 'student') {
       if (!(await isEnrolled(req.user!.id, Number(assignment.course_id), Number(assignment.section_id)))) {
@@ -145,11 +112,12 @@ assignmentsRouter.get(
         id,
         req.user!.id,
       ]);
-      res.json({ assignment, submission: submission ?? null });
+      const can_submit = await isActiveInClass(req.user!.id, Number(assignment.course_id), Number(assignment.section_id));
+      res.json({ assignment, submission: submission ?? null, can_submit });
       return;
     }
 
-    if (!(await canManageClass(req.user!, Number(assignment.course_id), Number(assignment.section_id)))) {
+    if (!(await canReadClass(req.user!, Number(assignment.course_id), Number(assignment.section_id)))) {
       throw new HttpError(403, 'Not your class');
     }
     const submissions = await db.all(
@@ -158,7 +126,64 @@ assignmentsRouter.get(
         WHERE s.assignment_id = ? ORDER BY s.submitted_at`,
       [id],
     );
-    res.json({ assignment, submissions });
+    res.json({ assignment, submissions, can_mark: await canManageClass(req.user!, Number(assignment.course_id), Number(assignment.section_id)) });
+  }),
+);
+
+async function ownAssignment(user: SessionUser, id: number) {
+  const row = await db.one<{ id: number; course_id: number; section_id: number; title: string; description: string | null; due_at: string; max_marks: number }>('SELECT * FROM assignments WHERE id = ?', [id]);
+  if (!row) throw new HttpError(404, 'Assignment not found');
+  if (!(await canManageClass(user, row.course_id, row.section_id))) throw new HttpError(403, 'Not your class');
+  return row;
+}
+
+assignmentsRouter.put(
+  '/:id',
+  requireRole('teacher', 'hod', 'admin'),
+  asyncHandler(async (req, res) => {
+    const row = await ownAssignment(req.user!, intParam(req.params.id));
+    const body = parse(
+      z.object({
+        title: z.string().trim().min(2).max(200),
+        description: z.string().max(3000).default(''),
+        due_at: z.string().refine((value) => !Number.isNaN(Date.parse(value)), 'Enter a valid date'),
+        max_marks: z.coerce.number().int().min(1).max(100),
+      }),
+      req.body,
+    );
+    if (body.max_marks !== row.max_marks && (await db.one('SELECT 1 AS ok FROM submissions WHERE assignment_id = ? AND marks IS NOT NULL', [row.id]))) {
+      throw new HttpError(409, 'Some work is already marked, so the maximum marks stay as they are');
+    }
+    const moved = new Date(body.due_at).getTime() !== new Date(row.due_at).getTime();
+    await transaction(async (tx) => {
+      await tx.exec('UPDATE assignments SET title = ?, description = ?, due_at = ?, max_marks = ? WHERE id = ?', [body.title, body.description, new Date(body.due_at).toISOString(), body.max_marks, row.id]);
+      // Late means later than the deadline that counts now. Marked work keeps its status.
+      if (moved) await tx.exec("UPDATE submissions SET status = CASE WHEN submitted_at > ? THEN 'late' ELSE 'submitted' END WHERE assignment_id = ? AND status <> 'reviewed'", [new Date(body.due_at).toISOString(), row.id]);
+    });
+    audit(req.user!.id, 'update', 'assignment', row.id, `was: ${row.title}, due ${new Date(row.due_at).toISOString()}, ${row.max_marks} marks`);
+    if (moved) {
+      await notifyUsers(await enrolledStudentIds(row.course_id, row.section_id), {
+        type: 'assignment_changed',
+        title: `New deadline: ${body.title}`,
+        body: `It is now due ${new Date(body.due_at).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })}.`,
+        link: `/assignments/${row.id}`,
+        courseId: row.course_id,
+        dedupeKey: `assignment-due-${row.id}-${new Date(body.due_at).getTime()}`,
+      });
+    }
+    res.json({ ok: true });
+  }),
+);
+
+assignmentsRouter.delete(
+  '/:id',
+  requireRole('teacher', 'hod', 'admin'),
+  asyncHandler(async (req, res) => {
+    const row = await ownAssignment(req.user!, intParam(req.params.id));
+    if (await db.one('SELECT 1 AS ok FROM submissions WHERE assignment_id = ? LIMIT 1', [row.id])) throw new HttpError(409, 'Students have handed in work, so this assignment is part of the record');
+    await db.exec('DELETE FROM assignments WHERE id = ?', [row.id]);
+    audit(req.user!.id, 'delete', 'assignment', row.id, row.title);
+    res.json({ ok: true });
   }),
 );
 
@@ -173,7 +198,7 @@ assignmentsRouter.post(
       [id],
     );
     if (!assignment) throw new HttpError(404, 'Assignment not found');
-    if (!(await isEnrolled(req.user!.id, assignment.course_id, assignment.section_id))) {
+    if (!(await isActiveInClass(req.user!.id, assignment.course_id, assignment.section_id))) {
       throw new HttpError(403, 'You are not enrolled in this class');
     }
     if (!req.file && !req.body.note) throw new HttpError(400, 'Attach a file or write a note');
@@ -229,7 +254,7 @@ assignmentsRouter.get(
     );
     if (!row) throw new HttpError(404, 'Submission not found');
     const isOwner = Number(row.student_id) === req.user!.id;
-    if (!isOwner && !(await canManageClass(req.user!, Number(row.course_id), Number(row.section_id)))) {
+    if (!isOwner && !(await canReadClass(req.user!, Number(row.course_id), Number(row.section_id)))) {
       throw new HttpError(403, 'Not allowed');
     }
     if (!row.stored_name) throw new HttpError(404, 'No file attached');
@@ -241,7 +266,7 @@ assignmentsRouter.get(
 
 assignmentsRouter.post(
   '/submissions/:id/grade',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const body = parse(
@@ -258,9 +283,10 @@ assignmentsRouter.post(
       section_id: number;
       max_marks: number;
       student_id: number;
+      marks: number | null;
       title: string;
     }>(
-      `SELECT s.id, s.assignment_id, s.student_id, a.course_id, a.section_id, a.max_marks, a.title FROM submissions s
+      `SELECT s.id, s.assignment_id, s.student_id, s.marks, a.course_id, a.section_id, a.max_marks, a.title FROM submissions s
          JOIN assignments a ON a.id = s.assignment_id WHERE s.id = ?`,
       [id],
     );
@@ -279,7 +305,8 @@ assignmentsRouter.post(
       body: `Marks: ${body.marks} / ${row.max_marks}.${body.feedback ? ` Feedback: ${body.feedback}` : ''}`,
       link: `/assignments/${row.assignment_id}`,
       courseId: row.course_id,
-      dedupeKey: `submission-graded-${id}`,
+      // A changed mark is news again; saving the same mark twice is not.
+      dedupeKey: `submission-graded-${id}${row.marks === null || Number(row.marks) === body.marks ? '' : `-${Date.now()}`}`,
     });
     res.json({ ok: true });
   }),

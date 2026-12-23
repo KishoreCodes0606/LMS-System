@@ -6,7 +6,8 @@ import { db, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canManageCourse, teacherSectionsForCourse } from '../services/access.js';
+import type { SessionUser } from '../auth.js';
+import { canAccessCourse, canManageClass, canReadClass, classReach, openSection } from '../services/access.js';
 
 export const qrAttendanceRouter = Router();
 qrAttendanceRouter.use(authenticate);
@@ -96,26 +97,13 @@ async function loadClassSession(id: number): Promise<ClassSession> {
   return row;
 }
 
-/** Only the assigned teacher or an admin may run the session. */
-async function assertSessionOwner(user: { id: number; role: string }, session: ClassSession): Promise<void> {
-  if (user.role === 'admin') return;
-  if (user.role !== 'teacher') throw new HttpError(403, 'Only staff can run an attendance session');
-  const sections = await teacherSectionsForCourse(user.id, session.course_id);
-  if (Number(session.teacher_id) !== user.id && !sections.includes(Number(session.section_id))) {
-    throw new HttpError(403, 'This is not your class');
-  }
+/** Whoever teaches the class now may run the session. A teacher who was replaced may not. */
+async function assertSessionOwner(user: SessionUser, session: ClassSession): Promise<void> {
+  if (!(await canManageClass(user, session.course_id, Number(session.section_id)))) throw new HttpError(403, 'This is not your class');
 }
 
-/** Read access for monitoring: assigned teacher, department HOD, admin. */
-async function assertMonitor(user: { id: number; role: string; department_id: number | null }, session: ClassSession): Promise<void> {
-  if (user.role === 'admin') return;
-  if (user.role === 'hod') {
-    if (!(await canManageCourse(user as never, session.course_id))) {
-      throw new HttpError(403, 'This course is outside your department');
-    }
-    return;
-  }
-  await assertSessionOwner(user, session);
+async function assertMonitor(user: SessionUser, session: ClassSession): Promise<void> {
+  if (!(await canReadClass(user, session.course_id, Number(session.section_id)))) throw new HttpError(403, 'This class is outside your department');
 }
 
 async function issueToken(attendanceSessionId: number, closesAt: string): Promise<{ token: string; code: string; expires_at: string }> {
@@ -138,7 +126,7 @@ async function issueToken(attendanceSessionId: number, closesAt: string): Promis
 
 qrAttendanceRouter.post(
   '/attendance-sessions',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const body = parse(
       z.object({
@@ -179,7 +167,8 @@ qrAttendanceRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id) || null;
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view this course');
+    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view this course');
+    const reach = classReach(req.user!, 'cs');
     const rows = await db.all(
       `SELECT qs.*, cs.session_date, cs.start_time, cs.topic, c.code, c.title, s.name AS section_name,
               (SELECT COUNT(*) FROM attendance a WHERE a.session_id = qs.class_session_id) AS checked_in
@@ -187,9 +176,9 @@ qrAttendanceRouter.get(
          JOIN class_sessions cs ON cs.id = qs.class_session_id
          JOIN courses c ON c.id = cs.course_id
          JOIN sections s ON s.id = cs.section_id
-        WHERE cs.course_id = ?
+        WHERE cs.course_id = ? AND ${openSection('s')} AND ${reach.sql}
         ORDER BY qs.opened_at DESC LIMIT 50`,
-      [courseId],
+      [courseId, ...reach.params],
     );
     res.json({ sessions: rows });
   }),
@@ -240,7 +229,7 @@ qrAttendanceRouter.get(
 
 qrAttendanceRouter.post(
   '/attendance-sessions/:id/token',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const session = await db.one<QrSession>('SELECT * FROM attendance_sessions WHERE id = ?', [id]);
@@ -256,7 +245,7 @@ qrAttendanceRouter.post(
 
 qrAttendanceRouter.post(
   '/attendance-sessions/:id/close',
-  requireRole('teacher', 'admin'),
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const session = await db.one<QrSession>('SELECT * FROM attendance_sessions WHERE id = ?', [id]);

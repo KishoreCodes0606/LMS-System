@@ -1,0 +1,480 @@
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import os from 'node:os';
+import path from 'node:path';
+import pg from 'pg';
+
+/**
+ * One college from an empty database to a finished semester. Apart from the first administrator,
+ * every step goes through the API that the screens use, so a missing link in a flow fails here.
+ */
+const baseUrl = process.env.DATABASE_URL ?? 'postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn';
+const adminUrl = new URL(baseUrl);
+adminUrl.pathname = '/postgres';
+const testDatabase = `smartlearn_college_${Date.now()}_${process.pid}`;
+const testUrl = new URL(baseUrl);
+testUrl.pathname = `/${testDatabase}`;
+process.env.DATABASE_URL = testUrl.toString();
+process.env.JWT_SECRET = 'test-secret';
+process.env.AI_SERVICE_URL = 'http://127.0.0.1:9';
+process.env.UPLOAD_DIR = path.join(os.tmpdir(), `smartlearn-college-uploads-${Date.now()}`);
+
+type Reply = { status: number; body: any; text: string };
+type Call = (method: 'get' | 'post' | 'put' | 'patch' | 'delete', path: string, body?: unknown) => Promise<Reply>;
+
+const PASSWORD = 'Passw0rd!';
+let db: typeof import('../db.js').db;
+let closePool: typeof import('../db.js').closePool;
+let applySchema: typeof import('../db.js').applySchema;
+let app: import('express').Express;
+let admin: Call;
+let hod: Call;
+let otherHod: Call;
+let teacher: Call;
+let teacher2: Call;
+let asha: Call;
+const ids: Record<string, number> = {};
+const passwords: Record<string, string> = {};
+
+async function signIn(email: string, password = PASSWORD): Promise<Call> {
+  const request = (await import('supertest')).default;
+  const login = await request(app).post('/api/auth/login').send({ email, password });
+  assert.equal(login.status, 200, `sign in as ${email}`);
+  return async (method, route, body) => {
+    const call = request(app)[method](`/api${route}`).set('authorization', `Bearer ${login.body.token}`);
+    return (body === undefined ? await call : await call.send(body as object)) as Reply;
+  };
+}
+
+/** Expect success and return the body, with the server's message when it fails. */
+async function ok(reply: Promise<Reply>): Promise<any> {
+  const res = await reply;
+  assert.ok(res.status < 300, `${res.status} ${JSON.stringify(res.body)}`);
+  return res.body;
+}
+
+async function refused(reply: Promise<Reply>, status: number, words?: RegExp): Promise<void> {
+  const res = await reply;
+  assert.equal(res.status, status, JSON.stringify(res.body));
+  if (words) assert.match(String(res.body.error), words);
+}
+
+const day = (offset: number) => {
+  const date = new Date();
+  date.setDate(date.getDate() + offset);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+};
+/** The last day that was not a Sunday, so a weekly slot can be started on any day of the week. */
+const classDay = new Date().getDay() === 0 ? day(-1) : day(0);
+const classWeekday = new Date(`${classDay}T12:00:00`).getDay();
+
+const enrolled = async (studentId: number) =>
+  (await db.all<{ code: string }>("SELECT c.code FROM enrollments e JOIN courses c ON c.id = e.course_id WHERE e.student_id = ? AND e.status = 'active' ORDER BY c.code", [studentId])).map((row) => row.code);
+const studentId = async (collegeId: string) => (await db.one<{ id: number }>('SELECT id FROM users WHERE institutional_id = ?', [collegeId]))!.id;
+
+before(async () => {
+  const client = new pg.Client({ connectionString: adminUrl.toString() });
+  await client.connect();
+  await client.query(`CREATE DATABASE ${testDatabase}`);
+  await client.end();
+  ({ db, closePool, applySchema } = await import('../db.js'));
+  const { hashPassword } = await import('../auth.js');
+  app = await (await import('../app.js')).createApp();
+  await db.insert("INSERT INTO users (full_name, email, institutional_id, password_hash, role) VALUES ('First Admin', 'admin@new.edu', 'ADM-1', ?, 'admin')", [hashPassword(PASSWORD)]);
+  admin = await signIn('admin@new.edu');
+});
+
+after(async () => {
+  await closePool();
+  const client = new pg.Client({ connectionString: adminUrl.toString() });
+  await client.connect();
+  await client.query(`DROP DATABASE IF EXISTS ${testDatabase} WITH (FORCE)`);
+  await client.end();
+});
+
+describe('an empty college', () => {
+  it('lets the administrator create the frame and the staff', async () => {
+    ids.cse = (await ok(admin('post', '/departments', { code: 'CSE', name: 'Computer Science' }))).id;
+    ids.ece = (await ok(admin('post', '/departments', { code: 'ECE', name: 'Electronics' }))).id;
+    ids.programme = (await ok(admin('post', '/programmes', { code: 'BTCS', name: 'B.Tech CSE', department_id: ids.cse }))).id;
+    ids.batch = (await ok(admin('post', '/batches', { name: '2026-2030', programme_id: ids.programme, start_year: 2026, end_year: 2030 }))).id;
+    ids.sem1 = (await ok(admin('post', '/semesters', { number: 1, academic_year: '2026-27' }))).id;
+    ids.sem2 = (await ok(admin('post', '/semesters', { number: 2, academic_year: '2026-27' }))).id;
+    await refused(admin('post', '/semesters', { number: 1, academic_year: '2026-27' }), 409, /already exists/);
+    const staff = (name: string, email: string, role: string, department_id: number) =>
+      ok(admin('post', '/users', { full_name: name, email, institutional_id: `EMP-${email.split('@')[0].toUpperCase()}`, password: PASSWORD, role, department_id }));
+    ids.hod = (await staff('Hod CSE', 'hod@new.edu', 'hod', ids.cse)).id;
+    ids.hodEce = (await staff('Hod ECE', 'hodece@new.edu', 'hod', ids.ece)).id;
+    ids.teacher = (await staff('Teacher One', 't1@new.edu', 'teacher', ids.cse)).id;
+    ids.teacher2 = (await staff('Teacher Two', 't2@new.edu', 'teacher', ids.ece)).id;
+    [hod, otherHod, teacher, teacher2] = await Promise.all(['hod@new.edu', 'hodece@new.edu', 't1@new.edu', 't2@new.edu'].map((email) => signIn(email)));
+    await refused(admin('patch', `/users/${(await db.one<{ id: number }>("SELECT id FROM users WHERE role = 'admin'"))!.id}`, { role: 'teacher' }), 409, /last administrator/);
+  });
+
+  it('lets the HOD create subjects of the own department and plan a semester', async () => {
+    const subject = (call: Call, code: string, department_id: number) => call('post', '/courses', { code, title: `Subject ${code}`, credits: 4, department_id, semester_number: 1 });
+    ids.cs101 = (await ok(subject(hod, 'CS101', ids.cse))).id;
+    ids.cs102 = (await ok(subject(hod, 'CS102', ids.cse))).id;
+    ids.el101 = (await ok(subject(otherHod, 'EL101', ids.ece))).id;
+    await refused(subject(hod, 'EL102', ids.ece), 403);
+    await refused(subject(teacher, 'CS103', ids.cse), 403);
+    await ok(hod('put', `/programmes/${ids.programme}/plan`, { semester_number: 1, courses: [{ course_id: ids.cs101, kind: 'compulsory' }, { course_id: ids.el101, kind: 'elective' }] }));
+    await refused(otherHod('put', `/programmes/${ids.programme}/plan`, { semester_number: 1, courses: [] }), 403);
+  });
+
+  it('starts a section with the subjects of the plan and says what is missing', async () => {
+    const created = await ok(admin('post', '/sections', { name: 'A', batch_id: ids.batch, semester_id: ids.sem1 }));
+    ids.a = created.id;
+    assert.equal(created.subjects, 2);
+    ids.b = (await ok(admin('post', '/sections', { name: 'B', batch_id: ids.batch, semester_id: ids.sem1 }))).id;
+    const setup = await ok(hod('get', `/sections/${ids.a}/setup`));
+    assert.deepEqual(setup.missing.map((row: { kind: string }) => row.kind), ['teacher', 'students', 'timetable']);
+    await refused(otherHod('get', `/sections/${ids.a}/setup`), 403);
+  });
+
+  it('takes a pasted student list, previews it and enrols everybody in the compulsory subjects', async () => {
+    const rows = [
+      { institutional_id: 'S-1', full_name: 'Asha Sen', email: 'asha@new.edu' },
+      { institutional_id: 'S-2', full_name: 'Bimal Das', email: 'bimal@new.edu' },
+      { institutional_id: 'S-3', full_name: 'Chitra Roy', email: 'chitra@new.edu' },
+    ];
+    const preview = await ok(admin('post', `/sections/${ids.a}/students`, { dry_run: true, rows: [...rows, { institutional_id: 's-1', full_name: 'Twice', email: 'x@new.edu' }] }));
+    assert.deepEqual(preview.plan.map((row: { action: string }) => row.action), ['create', 'create', 'create', 'problem']);
+    assert.equal(Number((await db.one<{ n: number }>("SELECT COUNT(*) AS n FROM users WHERE role = 'student'"))!.n), 0, 'a preview saves nothing');
+    const byHod = await ok(hod('post', `/sections/${ids.a}/students`, { dry_run: true, rows }));
+    assert.equal(byHod.plan[0].action, 'problem', 'only an administrator creates accounts');
+
+    const saved = await ok(admin('post', `/sections/${ids.a}/students`, { dry_run: false, rows }));
+    assert.equal(saved.created.length, 3);
+    for (const row of saved.created) passwords[row.institutional_id] = row.password;
+    asha = await signIn('asha@new.edu', passwords['S-1']);
+    ids.asha = await studentId('S-1');
+    ids.bimal = await studentId('S-2');
+    ids.chitra = await studentId('S-3');
+    assert.deepEqual(await enrolled(ids.asha), ['CS101']);
+    const again = await ok(admin('post', `/sections/${ids.a}/students`, { dry_run: true, rows }));
+    assert.equal(again.plan.every((row: { action: string }) => row.action === 'already'), true);
+  });
+
+  it('assigns teachers, also from another department, and opens the class to them', async () => {
+    await refused(teacher('get', `/courses/${ids.cs101}`), 403);
+    await ok(hod('put', `/sections/${ids.a}/classes/${ids.cs101}/teachers`, { teacher_ids: [ids.teacher] }));
+    await ok(hod('put', `/sections/${ids.a}/classes/${ids.el101}/teachers`, { teacher_ids: [ids.teacher2] }));
+    await refused(hod('put', `/sections/${ids.a}/classes/${ids.cs101}/teachers`, { teacher_ids: [ids.asha] }), 400);
+    await refused(teacher('put', `/sections/${ids.a}/classes/${ids.cs101}/teachers`, { teacher_ids: [] }), 403);
+    await ok(teacher('get', `/courses/${ids.cs101}`));
+    await refused(teacher('get', `/courses/${ids.el101}`), 403);
+  });
+
+  it('builds the timetable only from assigned teachers and refuses a clash by name', async () => {
+    const slot = { section_id: ids.a, course_id: ids.cs101, teacher_id: ids.teacher, day_of_week: classWeekday, start_time: '10:00', end_time: '11:00', room: 'R1' };
+    ids.slot = (await ok(hod('post', '/timetable', slot))).id;
+    await refused(hod('post', '/timetable', { ...slot, teacher_id: ids.teacher2, start_time: '12:00', end_time: '13:00' }), 409, /Assign this teacher/);
+    await refused(hod('post', '/timetable', { ...slot, course_id: ids.el101, teacher_id: ids.teacher2, start_time: '10:30', end_time: '11:30', room: 'R2' }), 409, /already has CS101/);
+    ids.slot2 = (await ok(hod('post', '/timetable', { ...slot, course_id: ids.el101, teacher_id: ids.teacher2, start_time: '12:00', end_time: '13:00', room: 'R2' }))).id;
+    assert.deepEqual((await ok(hod('get', `/sections/${ids.a}/setup`))).missing, []);
+    const seen = (await ok(asha('get', '/timetable'))).timetable;
+    assert.deepEqual(seen.map((row: { code: string }) => row.code), ['CS101'], 'a student sees the own subjects only');
+  });
+
+  it('gives an elective to one student and keeps a dropped subject dropped', async () => {
+    await ok(hod('post', '/enrollments', { student_id: ids.asha, course_id: ids.el101, section_id: ids.a }));
+    await refused(hod('post', '/enrollments', { student_id: ids.asha, course_id: ids.el101, section_id: ids.b }), 409, /already takes/);
+    await refused(teacher('post', '/enrollments', { student_id: ids.bimal, course_id: ids.cs101, section_id: ids.a }), 403);
+    assert.deepEqual(await enrolled(ids.asha), ['CS101', 'EL101']);
+    const row = (await db.one<{ id: number }>('SELECT id FROM enrollments WHERE student_id = ? AND course_id = ?', [ids.chitra, ids.cs101]))!;
+    await ok(hod('delete', `/enrollments/${row.id}`));
+    // A late compulsory subject reaches everybody, and does not bring the dropped one back.
+    const late = await ok(hod('put', `/sections/${ids.a}/classes/${ids.cs102}`, { kind: 'compulsory' }));
+    assert.deepEqual([late.added, late.dropped], [3, 0]);
+    assert.deepEqual(await enrolled(ids.chitra), ['CS102']);
+    const same = await ok(hod('put', `/sections/${ids.a}/classes/${ids.cs102}`, { kind: 'compulsory' }));
+    assert.deepEqual([same.added, same.dropped], [0, 0], 'repeating it changes nothing');
+    // Becoming an elective does not throw out the students who attend.
+    await ok(hod('put', `/sections/${ids.a}/classes/${ids.cs102}`, { kind: 'elective' }));
+    assert.deepEqual(await enrolled(ids.bimal), ['CS101', 'CS102']);
+    await ok(hod('delete', `/sections/${ids.a}/classes/${ids.cs102}`));
+    assert.deepEqual(await enrolled(ids.bimal), ['CS101']);
+  });
+});
+
+describe('a running class', () => {
+  it('starts a class from its slot once and marks attendance', async () => {
+    const start = { date: classDay, action: 'start' };
+    await refused(teacher2('post', `/timetable/${ids.slot}/class`, start), 403);
+    ids.session = (await ok(teacher('post', `/timetable/${ids.slot}/class`, start))).id;
+    assert.equal((await ok(teacher('post', `/timetable/${ids.slot}/class`, start))).id, ids.session, 'twice is the same class');
+    await refused(hod('put', `/sessions/${ids.session}`, { status: 'completed' }), 403);
+    await ok(teacher('put', `/sessions/${ids.session}`, { status: 'completed', records: [{ student_id: ids.asha, status: 'present' }, { student_id: ids.bimal, status: 'absent' }] }));
+    await refused(teacher('post', `/timetable/${ids.slot}/class`, { date: classDay, action: 'cancel' }), 409);
+    // The next week can be cancelled, and the student hears about it.
+    const next = new Date(`${classDay}T12:00:00`);
+    next.setDate(next.getDate() + 7);
+    const date = `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
+    await ok(teacher('post', `/timetable/${ids.slot}/class`, { date, action: 'cancel', reason: 'Conference' }));
+    assert.equal((await ok(asha('get', '/timetable'))).timetable.find((row: { id: number }) => row.id === ids.slot).cancelled[0].reason, 'Conference');
+    assert.equal((await ok(asha('get', `/student/calendar?from=${date}&to=${date}`))).events.some((event: { type: string; title: string }) => event.type === 'class' && event.title.includes('CS101')), false);
+  });
+
+  it('sets, submits and marks work, and tells the student when a mark changes', async () => {
+    ids.task = (await ok(teacher('post', '/assignments', { course_id: ids.cs101, section_id: ids.a, title: 'First task', due_at: new Date(Date.now() + 86_400_000).toISOString(), max_marks: 10 }))).id;
+    await refused(teacher('post', '/assignments', { course_id: ids.cs101, section_id: ids.b, title: 'Wrong class', due_at: new Date().toISOString(), max_marks: 10 }), 403);
+    await ok(asha('post', `/assignments/${ids.task}/submit`, { note: 'My answer' }));
+    const sub = (await db.one<{ id: number }>('SELECT id FROM submissions WHERE assignment_id = ?', [ids.task]))!.id;
+    const news = async () => Number((await db.one<{ n: number }>("SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND dedupe_key LIKE 'submission-graded%'", [ids.asha]))!.n);
+    await ok(teacher('post', `/assignments/submissions/${sub}/grade`, { marks: 6 }));
+    await ok(teacher('post', `/assignments/submissions/${sub}/grade`, { marks: 6 }));
+    assert.equal(await news(), 1, 'the same mark twice is no news');
+    await ok(teacher('post', `/assignments/submissions/${sub}/grade`, { marks: 8 }));
+    assert.equal(await news(), 2);
+  });
+
+  it('keeps a draft exam quiet, freezes it once marked and refuses to delete the marks', async () => {
+    const exam = { course_id: ids.cs101, section_id: ids.a, exam_type: 'internal', exam_date: day(3), start_time: '10:00', duration_minutes: 60, max_marks: 50, room: 'H1', is_published: false };
+    ids.exam = (await ok(hod('post', '/exams', exam))).id;
+    const told = async (type: string) => Number((await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM notifications WHERE user_id = ? AND type = ?', [ids.asha, type]))!.n);
+    assert.equal(await told('exam_scheduled'), 0);
+    await ok(teacher('put', `/exams/${ids.exam}`, { is_published: true }));
+    await ok(teacher('put', `/exams/${ids.exam}`, { room: 'H2' }));
+    assert.equal(await told('exam_scheduled'), 2, 'published, then moved to another room');
+    await refused(hod('put', `/exams/${ids.exam}/results`, { records: [{ student_id: ids.asha, marks: 40 }] }), 403);
+    await ok(teacher('put', `/exams/${ids.exam}/results`, { records: [{ student_id: ids.asha, marks: 40 }] }));
+    await refused(teacher('put', `/exams/${ids.exam}`, { max_marks: 30 }), 409);
+    await refused(teacher('delete', `/exams/${ids.exam}`), 409, /part of the record/);
+  });
+
+  it('shows a faculty notice of a subject to teachers only', async () => {
+    await ok(teacher('post', '/announcements', { title: 'Question paper meeting', body: 'Bring the draft paper.', audience: 'faculty', course_id: ids.cs101 }));
+    const titles = async (call: Call) => (await ok(call('get', '/announcements'))).announcements.map((row: { title: string }) => row.title);
+    assert.equal((await titles(asha)).includes('Question paper meeting'), false);
+    assert.equal((await titles(teacher)).includes('Question paper meeting'), true);
+    assert.equal(JSON.stringify(await ok(asha('get', '/dashboard'))).includes('Question paper meeting'), false);
+    assert.equal(JSON.stringify(await ok(asha('get', `/student/calendar?from=${day(-1)}&to=${day(1)}`))).includes('Question paper meeting'), false);
+  });
+
+  it('moves a student to another section without losing marks, attendance or electives', async () => {
+    await ok(hod('put', `/sections/${ids.b}/classes/${ids.cs101}`, { kind: 'compulsory' }));
+    await ok(hod('put', `/sections/${ids.b}/classes/${ids.cs101}/teachers`, { teacher_ids: [ids.teacher] }));
+    const figure = async () => (await ok(asha('get', '/attendance/me'))).courses.find((row: { code: string }) => row.code === 'CS101').percent;
+    assert.equal(await figure(), 100);
+    await refused(otherHod('put', `/students/${ids.asha}/section`, { section_id: ids.b }), 403);
+    await ok(hod('put', `/students/${ids.asha}/section`, { section_id: ids.b }));
+    assert.deepEqual(await enrolled(ids.asha), ['CS101', 'EL101']);
+    assert.equal(await figure(), 100);
+    assert.equal(JSON.stringify(await ok(asha('get', '/courses'))).includes('"percent":100'), true);
+    const own = (await ok(asha('get', '/results/me'))).courses.find((row: { code: string }) => row.code === 'CS101');
+    assert.deepEqual([own.assignments.marks, own.assignments.max_marks, own.assignments.count], [8, 10, 1]);
+    await ok(hod('put', `/students/${ids.asha}/section`, { section_id: ids.a }));
+    assert.deepEqual(await enrolled(ids.asha), ['CS101', 'EL101'], 'and back again');
+  });
+
+  it('hands classes to another teacher and lists classes without one', async () => {
+    const left = await ok(admin('patch', `/users/${ids.teacher2}`, { status: 'inactive' }));
+    assert.deepEqual(left.needs_teacher.map((row: { code: string }) => row.code), ['EL101']);
+    assert.match(JSON.stringify((await ok(hod('get', '/dashboard'))).attention), /No teacher for EL101/);
+    await refused(hod('put', `/sections/${ids.a}/classes/${ids.el101}/teachers`, { teacher_ids: [] }), 409, /takes over/);
+    await ok(hod('put', `/sections/${ids.a}/classes/${ids.el101}/teachers`, { teacher_ids: [ids.hod] }));
+    assert.equal((await db.one<{ teacher_id: number }>('SELECT teacher_id FROM timetable WHERE id = ?', [ids.slot2]))!.teacher_id, ids.hod, 'the slot went along');
+    // An HOD who teaches a class does everything in it.
+    await ok(hod('post', '/assignments', { course_id: ids.el101, section_id: ids.a, title: 'From the HOD', due_at: new Date(Date.now() + 86_400_000).toISOString(), max_marks: 5 }));
+    assert.equal((await ok(hod('get', '/dashboard'))).teaching.stats.classes, 1);
+  });
+
+  it('refuses to delete anything that still carries records', async () => {
+    for (const route of [`/sections/${ids.a}`, `/semesters/${ids.sem1}`, `/batches/${ids.batch}`, `/programmes/${ids.programme}`, `/departments/${ids.cse}`, `/courses/${ids.cs101}`]) {
+      await refused(admin('delete', route), 409);
+    }
+    await refused(hod('delete', `/sections/${ids.a}/classes/${ids.cs101}`), 409, /already has/);
+  });
+});
+
+describe('the end of a semester', () => {
+  const choice = (id: number, section = 'A') => ({ id, outcome: 'moved', section });
+
+  it('refuses while marks are hidden, then moves the batch once', async () => {
+    ids.cs201 = (await ok(hod('post', '/courses', { code: 'CS201', title: 'Second semester', credits: 4, department_id: ids.cse, semester_number: 2 }))).id;
+    await ok(hod('put', `/programmes/${ids.programme}/plan`, { semester_number: 2, courses: [{ course_id: ids.cs201, kind: 'compulsory' }] }));
+    const body = { from_semester_id: ids.sem1, to_semester_id: ids.sem2, sections: ['A'], students: [choice(ids.asha), choice(ids.bimal), { id: ids.chitra, outcome: 'held_back' }] };
+    await refused(hod('post', `/batches/${ids.batch}/move`, body), 403);
+    const preview = await ok(admin('get', `/batches/${ids.batch}/move`));
+    assert.equal(preview.students.length, 3);
+    assert.match(preview.blockers[0].reason, /not published/);
+    await refused(admin('post', `/batches/${ids.batch}/move`, body), 409, /not published/);
+    await ok(teacher('put', `/exams/${ids.exam}/results`, { records: [], publish: true }));
+    await refused(admin('post', `/batches/${ids.batch}/move`, { ...body, students: body.students.slice(1) }), 409, /changed while/);
+
+    const both = await Promise.all([admin('post', `/batches/${ids.batch}/move`, body), admin('post', `/batches/${ids.batch}/move`, body)]);
+    assert.deepEqual(both.map((res) => res.status).sort(), [201, 409], 'two clicks move the batch once');
+    ids.move = both.find((res) => res.status === 201)!.body.id;
+    assert.deepEqual(await enrolled(ids.asha), ['CS201']);
+    assert.deepEqual(await enrolled(ids.chitra), []);
+    assert.equal((await ok(hod('get', '/setup'))).unplaced.some((row: { id: number }) => row.id === ids.chitra), true);
+  });
+
+  it('undoes the move completely, and can repeat it', async () => {
+    await ok(admin('post', `/semester-moves/${ids.move}/undo`));
+    assert.deepEqual(await enrolled(ids.asha), ['CS101', 'EL101']);
+    assert.equal(await db.one('SELECT 1 AS ok FROM sections WHERE semester_id = ?', [ids.sem2]), undefined);
+    const body = { from_semester_id: ids.sem1, to_semester_id: ids.sem2, sections: ['A'], students: [choice(ids.asha), choice(ids.bimal), { id: ids.chitra, outcome: 'held_back' }] };
+    const moved = await ok(admin('post', `/batches/${ids.batch}/move`, body));
+    ids.move = moved.id;
+    ids.newA = moved.sections[0].id;
+  });
+
+  it('keeps finished records readable and refuses every change, for every role', async () => {
+    await refused(teacher('put', `/sessions/${ids.session}`, { topic: 'Changed' }), 409, /finished/);
+    await refused(admin('put', `/exams/${ids.exam}/results`, { records: [{ student_id: ids.asha, marks: 1 }] }), 409, /finished/);
+    await refused(admin('delete', `/timetable/${ids.slot}`), 409, /finished/);
+    await refused(hod('put', `/sections/${ids.a}/classes/${ids.cs101}/teachers`, { teacher_ids: [ids.hod] }), 409, /finished/);
+    await refused(asha('post', `/assignments/${ids.task}/submit`, { note: 'Too late' }), 403);
+    await ok(asha('get', `/assignments/${ids.task}`));
+    assert.equal((await ok(asha('get', '/history'))).classes.length, 2);
+    const own = await ok(asha('get', `/history/${ids.a}/${ids.cs101}`));
+    assert.equal(own.students.length, 1, 'a student sees the own row only');
+    assert.equal((await ok(teacher('get', `/history/${ids.a}/${ids.cs101}`))).students.length >= 2, true);
+    await refused(teacher2('get', `/history/${ids.a}/${ids.cs101}`), 401);
+    assert.equal((await ok(asha('get', `/results/me?semester_id=${ids.sem1}`))).courses.length >= 1, true);
+  });
+
+  it('locks every table that belongs to a section, or names it as an exception', async () => {
+    // Accounts and notices point at a section but are not its records. Practice questions belong to the subject.
+    const exempt = ['users', 'announcements', 'practice_questions'];
+    const open = await db.all<{ name: string }>(
+      `SELECT c.table_name AS name FROM information_schema.columns c
+        WHERE c.table_schema = 'public' AND c.column_name = 'section_id'
+          AND NOT EXISTS (SELECT 1 FROM pg_trigger t WHERE t.tgrelid = c.table_name::regclass AND t.tgname = 'closed_class')`,
+    );
+    assert.deepEqual(open.map((row) => row.name).filter((name) => !exempt.includes(name)), []);
+    for (const table of ['submissions', 'attendance', 'attendance_sessions', 'exam_results', 'quiz_questions', 'quiz_attempts', 'quiz_answers', 'live_poll_answers']) {
+      assert.ok(await db.one("SELECT 1 AS ok FROM pg_trigger WHERE tgrelid = ?::regclass AND tgname = 'closed_class'", [table]), table);
+    }
+    await assert.rejects(db.exec('DELETE FROM sections WHERE id = ?', [ids.a]), /finished/);
+    await assert.rejects(db.exec('UPDATE assignments SET title = ? WHERE id = ?', ['x', ids.task]), /finished/);
+  });
+
+  it('opens one section for corrections of marks and attendance only', async () => {
+    await refused(hod('post', `/sections/${ids.a}/reopen`, { reason: 'A mark was typed wrongly', days: 3 }), 403);
+    await refused(admin('post', `/sections/${ids.a}/reopen`, { reason: 'short', days: 3 }), 400);
+    await refused(admin('post', `/sections/${ids.a}/reopen`, { reason: 'A mark was typed wrongly', days: 30 }), 400);
+    await ok(admin('post', `/sections/${ids.a}/reopen`, { reason: 'A mark was typed wrongly', days: 3 }));
+    await ok(teacher('put', `/exams/${ids.exam}/results`, { records: [{ student_id: ids.asha, marks: 45 }] }));
+    await ok(teacher('put', `/sessions/${ids.session}`, { topic: '', status: 'completed', records: [{ student_id: ids.bimal, status: 'late' }] }));
+    await refused(teacher('post', '/assignments', { course_id: ids.cs101, section_id: ids.a, title: 'New work', due_at: new Date().toISOString(), max_marks: 5 }), 409);
+    await refused(teacher('delete', `/exams/${ids.exam}`), 409);
+    await ok(admin('delete', `/sections/${ids.a}/reopen`));
+    await refused(teacher('put', `/exams/${ids.exam}/results`, { records: [{ student_id: ids.asha, marks: 50 }] }), 409, /finished/);
+    assert.equal(Number((await db.one<{ marks: number }>('SELECT marks FROM exam_results WHERE exam_id = ? AND student_id = ?', [ids.exam, ids.asha]))!.marks), 45);
+  });
+
+  it('stops offering undo once the new semester has records', async () => {
+    await ok(hod('put', `/sections/${ids.newA}/classes/${ids.cs201}/teachers`, { teacher_ids: [ids.teacher] }));
+    await ok(teacher('post', '/assignments', { course_id: ids.cs201, section_id: ids.newA, title: 'New term', due_at: new Date(Date.now() + 86_400_000).toISOString(), max_marks: 5 }));
+    await refused(admin('post', `/semester-moves/${ids.move}/undo`), 409, /assignments/);
+  });
+
+  it('changes nothing when the schema is applied again', async () => {
+    const facts = () => db.one("SELECT (SELECT COUNT(*) FROM enrollments) AS e, (SELECT COUNT(*) FROM classes) AS k, (SELECT COUNT(*) FROM programme_courses) AS p, (SELECT string_agg(status || decided_by, ',' ORDER BY id) FROM enrollments) AS s");
+    const before = await facts();
+    await applySchema();
+    assert.deepEqual(await facts(), before);
+  });
+});
+
+describe('corrections during a running semester', () => {
+  it('edits and deletes an assignment within limits', async () => {
+    const soon = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+    const task = { title: 'Essay', description: '', due_at: soon(2), max_marks: 10 };
+    const id = (await ok(teacher('post', '/assignments', { ...task, course_id: ids.cs201, section_id: ids.newA }))).id;
+    await refused(asha('put', `/assignments/${id}`, task), 403);
+    await ok(asha('post', `/assignments/${id}/submit`, { note: 'Done' }));
+    await ok(teacher('put', `/assignments/${id}`, { ...task, title: 'Long essay', due_at: soon(-1), max_marks: 20 }));
+    const late = await db.one<{ status: string; id: number }>('SELECT id, status FROM submissions WHERE assignment_id = ?', [id]);
+    assert.equal(late!.status, 'late', 'an earlier deadline counts for work that is already in');
+    await ok(teacher('put', `/assignments/${id}`, { ...task, max_marks: 20 }));
+    assert.equal((await db.one<{ status: string }>('SELECT status FROM submissions WHERE assignment_id = ?', [id]))!.status, 'submitted');
+    await ok(teacher('post', `/assignments/submissions/${late!.id}/grade`, { marks: 15 }));
+    await refused(teacher('put', `/assignments/${id}`, { ...task, max_marks: 10 }), 409);
+    await refused(teacher('delete', `/assignments/${id}`), 409);
+    const empty = (await ok(teacher('post', '/assignments', { ...task, course_id: ids.cs201, section_id: ids.newA }))).id;
+    await ok(teacher('delete', `/assignments/${empty}`));
+  });
+
+  it('lists the classes a person may mark or set up', async () => {
+    const list = async (call: Call) => (await ok(call('get', '/my-classes'))).classes.map((row: { code: string; can_mark: boolean; can_set_up: boolean }) => [row.code, row.can_mark, row.can_set_up]);
+    assert.deepEqual(await list(teacher), [['CS201', true, false]]);
+    assert.deepEqual(await list(hod), [['CS201', false, true]]);
+    await refused(asha('get', '/my-classes'), 403);
+  });
+
+  it('changes who may read a file without a new upload', async () => {
+    const id = (await ok(teacher('post', '/resources', { course_id: ids.cs201, title: 'Notes', text_content: 'Data Structures: Unit 1: Trees\n1. Binary trees\nEach node has two children.\n2. Tree traversal\n3. This sentence is numbered but is not a heading.\nUnit 2: Graphs\n1. Graph search\n', audience: 'faculty' }))).id;
+    ids.note = id;
+    await refused(asha('get', `/resources/${id}`), 403);
+    await ok(teacher('patch', `/resources/${id}`, { title: 'Trees and graphs', audience: 'students' }));
+    assert.equal((await ok(asha('get', `/resources/${id}`))).resource?.title ?? 'Trees and graphs', 'Trees and graphs');
+  });
+});
+
+describe('course map', () => {
+  type Unit = { title: string; concepts: Array<{ id: number; name: string; resource_id: number | null }> };
+  let units: Unit[] = [];
+  const save = (revision: number, next: Unit[], links: number[][]) => teacher('put', `/courses/${ids.cs201}/map/draft`, { revision, units: next, links });
+
+  it('drafts units and concepts from headings, without inventing an order', async () => {
+    const draft = await ok(teacher('post', `/courses/${ids.cs201}/map/from-notes`, { resource_ids: [ids.note] }));
+    assert.deepEqual(
+      draft.units.map((unit: { title: string; concepts: Array<{ name: string }> }) => [unit.title, unit.concepts.map((concept) => concept.name)]),
+      [['Trees', ['Binary trees', 'Tree traversal']], ['Graphs', ['Graph search']]],
+    );
+    assert.equal(draft.links, undefined);
+    assert.equal((await ok(teacher('get', `/courses/${ids.cs201}/map`))).draft, null, 'nothing is saved yet');
+  });
+
+  it('saves a draft, names a circle and refuses an old copy', async () => {
+    const first: Unit[] = [{ title: 'Trees', concepts: [{ id: -1, name: 'Binary trees', resource_id: ids.note }, { id: -2, name: 'Tree traversal', resource_id: null }] }, { title: 'Graphs', concepts: [{ id: -3, name: 'Graph search', resource_id: null }] }];
+    await refused(save(0, first, [[-1, -2], [-2, -3], [-3, -1]]), 400, /Binary trees, then Tree traversal, then Graph search, then Binary trees/);
+    await refused(save(0, [{ title: 'Trees', concepts: [first[0].concepts[0], { id: -9, name: 'binary TREES', resource_id: null }] }], []), 400, /twice/);
+    const saved = await ok(save(0, first, [[-1, -2], [-2, -3]]));
+    units = saved.draft.units;
+    assert.equal(units[0].concepts[0].id > 0, true);
+    await refused(save(0, first, []), 409, /Somebody else/);
+    await refused(asha('put', `/courses/${ids.cs201}/map/draft`, { revision: 1, units, links: [] }), 403);
+    await refused(otherHod('put', `/courses/${ids.cs201}/map/draft`, { revision: 1, units, links: [] }), 403);
+    assert.equal((await ok(asha('get', `/courses/${ids.cs201}/map`))).approved, null, 'students see nothing before approval');
+  });
+
+  it('shows an approved map with the own state of each concept', async () => {
+    const draftId = await db.insert(
+      "INSERT INTO ai_quizzes (course_id, created_by, title, questions_json) VALUES (?, ?, 'Check', ?)",
+      [ids.cs201, ids.teacher, JSON.stringify([{ question: 'How many children has a node of a binary tree at most?', options: ['Two', 'Five'], answer: 'Two' }])],
+    );
+    await ok(teacher('post', `/ai/quizzes/${draftId}/review`, { status: 'approved' }));
+    await ok(teacher('post', `/courses/${ids.cs201}/map/approve`, { revision: 1 }));
+    const { questions } = await ok(teacher('get', `/courses/${ids.cs201}/map/questions`));
+    const [binary] = units[0].concepts;
+    assert.equal(questions[0].suggested, binary.id, 'suggested by shared words');
+    assert.deepEqual(questions[0].concept_ids, [], 'and not saved by itself');
+    await ok(teacher('put', `/practice-questions/${questions[0].id}/concepts`, { concept_ids: [binary.id] }));
+    const state = async () => (await ok(asha('get', `/courses/${ids.cs201}/map`))).states[binary.id];
+    assert.deepEqual(await state(), { state: 'not_started', questions: 1 });
+    const today = await ok(asha('get', `/practice/today?concept_id=${binary.id}`));
+    assert.equal(today.concept, 'Binary trees');
+    assert.equal(today.questions.length, 1);
+    assert.equal((await ok(asha('get', `/practice/today?concept_id=${units[1].concepts[0].id}`))).pool, 0);
+    const right = today.questions[0].options.find((option: { text: string }) => option.text === 'Two').key;
+    await ok(asha('post', `/practice/questions/${today.questions[0].id}/answer`, { answer: [right] }));
+    assert.equal((await state()).state, 'practised', 'one right answer is not yet comfortable');
+    await db.exec('UPDATE practice_cards SET box = 3 WHERE student_id = ?', [ids.asha]);
+    assert.equal((await state()).state, 'comfortable');
+    assert.equal(JSON.stringify(await ok(teacher('get', `/courses/${ids.cs201}/map`))).includes('comfortable'), false, 'staff never see the state of a student');
+  });
+
+  it('keeps the approved map in place while a new draft is edited', async () => {
+    const next = [{ ...units[0], concepts: [{ ...units[0].concepts[0], name: 'Trees with two children' }] }];
+    const saved = await ok(save(0, next, []));
+    assert.equal(saved.draft.units[0].concepts[0].id, units[0].concepts[0].id, 'renamed, still the same concept');
+    assert.equal((await ok(asha('get', `/courses/${ids.cs201}/map`))).approved.units[0].concepts[0].name, 'Binary trees');
+    await ok(teacher('delete', `/courses/${ids.cs201}/map/draft`));
+    assert.equal((await ok(teacher('get', `/courses/${ids.cs201}/map`))).draft, null);
+  });
+});

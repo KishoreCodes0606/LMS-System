@@ -29,6 +29,9 @@ import { pollsRouter } from './routes/polls.routes.js';
 import { focusRouter } from './routes/focus.routes.js';
 import { backfillPractice } from './services/practice.js';
 import { studentRouter } from './routes/student.routes.js';
+import { setupRouter } from './routes/setup.routes.js';
+import { courseMapRouter } from './routes/courseMap.routes.js';
+import { semesterRouter } from './routes/semester.routes.js';
 
 export async function createApp() {
   await applySchema();
@@ -65,6 +68,9 @@ export async function createApp() {
   app.use('/api', practiceRouter);
   app.use('/api', pollsRouter);
   app.use('/api', focusRouter);
+  app.use('/api', setupRouter);
+  app.use('/api', semesterRouter);
+  app.use('/api', courseMapRouter);
 
   // After `npm run build` the API also serves the web app, so one address is enough.
   const index = path.join(config.webDir, 'index.html');
@@ -97,6 +103,17 @@ export async function createApp() {
       // The profile photo has its own 2 MB limit; study material allows 10 MB.
       const limit = req.path.includes('/users/me/photo') ? '2 MB' : '10 MB';
       res.status(400).json({ error: err.code === 'LIMIT_FILE_SIZE' ? `File is larger than ${limit}` : err.message });
+      return;
+    }
+    // Rules the database itself keeps. SL001 is the lock on a finished semester.
+    const code = (err as { code?: string })?.code;
+    if (code === 'SL001') {
+      res.status(409).json({ error: (err as Error).message });
+      return;
+    }
+    if (code === '23505' || code === '23503') {
+      console.error(err);
+      res.status(409).json({ error: code === '23505' ? 'That already exists.' : 'Something this depends on was changed or removed. Reload the page and try again.' });
       return;
     }
     if (err instanceof SyntaxError) {

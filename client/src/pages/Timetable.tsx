@@ -1,7 +1,7 @@
-import { MapPin, Pencil, Plus, Trash2 } from 'lucide-react';
+import { MapPin, Pencil, Trash2 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useState, type FormEvent } from 'react';
-import { confirmAction } from '../lib/confirm';
+import { useEffect, useState } from 'react';
+import { Link, useNavigate } from 'react-router-dom';
 import { EASE, Segmented } from '../components/motion';
 import { api } from '../lib/api';
 import {
@@ -18,8 +18,9 @@ import {
 } from '../components/ui';
 import { DAY_NAMES } from '../lib/format';
 import { useAuth } from '../lib/auth';
+import { dateThisWeek } from '../lib/classes';
 
-interface Slot {
+export interface Slot {
   id: number;
   section_id: number;
   course_id: number;
@@ -33,65 +34,72 @@ interface Slot {
   title: string;
   teacher_name: string;
   section_name: string;
+  section_label?: string;
+  /** Dates on which this weekly class does not take place. */
+  cancelled?: Array<{ date: string; reason: string | null }>;
 }
 
 export default function TimetablePage() {
   const { user } = useAuth();
+  const staff = user?.role !== 'student';
   const { data, loading, error, reload } = useAsync(() => api.get<{ timetable: Slot[] }>('/timetable'), []);
-  const [open, setOpen] = useState(false);
-  const [editing, setEditing] = useState<Slot | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const slots = data?.timetable ?? [];
-  const canManage = user?.role === 'admin';
-
-  async function remove(slot: Slot) {
-    if (!(await confirmAction({ title: `Remove ${slot.code}?`, body: `${DAY_NAMES[slot.day_of_week - 1]} at ${slot.start_time} becomes free in the weekly timetable.`, action: 'Remove', danger: true }))) return;
-    try {
-      await api.del(`/timetable/${slot.id}`);
-      setProblem(null);
-      reload();
-    } catch (err) {
-      setProblem((err as Error).message);
-    }
-  }
+  const [chosen, setChosen] = useState<Slot | null>(null);
+  const [message, setMessage] = useState<string | null>(null);
+  const [section, setSection] = useState('');
+  const [mine, setMine] = useState(user?.role === 'teacher');
+  const all = data?.timetable ?? [];
+  const teaches = all.some((slot) => slot.teacher_id === user?.id);
+  const sections = [...new Map(all.map((slot) => [slot.section_id, slot.section_label ?? slot.section_name])).entries()];
+  const slots = all.filter((slot) => (mine ? slot.teacher_id === user?.id : !section || slot.section_id === Number(section)));
+  const canSetUp = user?.role === 'admin' || user?.role === 'hod';
 
   return (
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold">Timetable</h1>
-          <p className="mt-0.5 text-muted">
-            {user?.role === 'student' ? 'Your classes this week.' : user?.role === 'teacher' ? 'The classes you teach each week.' : 'Weekly classes across sections.'}
-          </p>
+          <p className="mt-0.5 text-muted">{!staff ? 'Your classes this week.' : teaches ? 'Choose one of your classes to start or cancel it.' : 'Weekly classes of the running sections.'}</p>
         </div>
-        {canManage ? (
-          <Button onClick={() => setOpen(true)}>
-            <Plus size={18} aria-hidden />
-            Add class
-          </Button>
+        {staff ? (
+          <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            {teaches && user?.role !== 'teacher' ? (
+              <Segmented id="whose-week" label="Whose week" value={mine ? 'mine' : 'all'} onChange={(value) => setMine(value === 'mine')} options={[{ id: 'mine', label: 'My classes' }, { id: 'all', label: 'All sections' }]} />
+            ) : null}
+            {!mine && sections.length > 1 ? (
+              <Select aria-label="Section" value={section} onChange={(event) => setSection(event.target.value)} className="w-full sm:w-80">
+                <option value="">Every section</option>
+                {sections.map(([id, label]) => (
+                  <option key={id} value={id}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            ) : null}
+            {canSetUp ? (
+              <Link to={section ? `/setup/sections/${section}?view=timetable` : '/setup'} className="btn btn-plain inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-sm font-medium">
+                <Pencil size={16} aria-hidden />
+                Change the timetable
+              </Link>
+            ) : null}
+          </div>
         ) : null}
       </div>
-      {problem ? <div className="mt-4"><Alert>{problem}</Alert></div> : null}
-      {loading ? <LoadingBlock /> : null}
+      {message ? <div className="mt-4"><Alert tone="green">{message}</Alert></div> : null}
+      {loading && !data ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
       {data && slots.length === 0 ? (
         <div className="sheet mt-5">
-          <EmptyState title="The timetable is empty" description={canManage ? 'Add the first class.' : 'Classes appear here once the office publishes them.'} />
+          <EmptyState title="The timetable is empty" description={canSetUp ? 'Weekly classes are added for each section under class setup.' : 'Classes appear here once your department publishes them.'} />
         </div>
       ) : null}
-      {slots.length ? <Week slots={slots} showSection={user?.role !== 'student'} onEdit={canManage ? setEditing : undefined} onRemove={canManage ? (slot) => void remove(slot) : undefined} /> : null}
-
-      {open || editing ? (
-        <SlotModal
-          slot={editing ?? undefined}
-          onClose={() => {
-            setOpen(false);
-            setEditing(null);
-          }}
-          onSaved={() => {
-            setOpen(false);
-            setEditing(null);
-            setProblem(null);
+      {slots.length ? <Week slots={slots} showSection={staff} onOpen={(slot) => (user?.role === 'admin' || slot.teacher_id === user?.id ? () => setChosen(slot) : undefined)} /> : null}
+      {chosen ? (
+        <ClassModal
+          slot={chosen}
+          onClose={() => setChosen(null)}
+          onSaved={(text) => {
+            setChosen(null);
+            setMessage(text);
             reload();
           }}
         />
@@ -111,6 +119,8 @@ interface WeekProps {
   showSection: boolean;
   onEdit?: (slot: Slot) => void;
   onRemove?: (slot: Slot) => void;
+  /** What a click on the class does, if anything. */
+  onOpen?: (slot: Slot) => (() => void) | undefined;
 }
 
 /** Classes that overlap share the width of the day, each in its own lane. */
@@ -140,7 +150,7 @@ function lanes(slots: Slot[]): Array<{ slot: Slot; lane: number; of: number }> {
   return result;
 }
 
-function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
+export function Week({ slots, showSection, onEdit, onRemove, onOpen }: WeekProps) {
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
     const timer = window.setInterval(() => setNow(new Date()), 60_000);
@@ -154,7 +164,8 @@ function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
   const top = (time: number) => ((time - first * 60) / 60) * HOUR;
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
   const showNow = nowMinutes >= first * 60 && nowMinutes <= last * 60;
-  const sections = [...new Set(slots.map((slot) => slot.section_name))].sort();
+  const sectionName = (slot: Slot) => slot.section_label ?? slot.section_name;
+  const sections = [...new Set(slots.map(sectionName))].sort();
 
   return (
     <>
@@ -193,7 +204,9 @@ function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
               ) : null}
               {lanes(slots.filter((slot) => slot.day_of_week === index + 1)).map(({ slot, lane, of }, order) => {
                 const live = index + 1 === today && nowMinutes >= minutesOf(slot.start_time) && nowMinutes < minutesOf(slot.end_time);
-                const second = showSection && sections.indexOf(slot.section_name) % 2 === 1;
+                const second = showSection && sections.indexOf(sectionName(slot)) % 2 === 1;
+                const off = slot.cancelled?.some((row) => row.date === dateThisWeek(slot.day_of_week)) ?? false;
+                const open = onOpen?.(slot);
                 return (
                   <motion.div
                     key={slot.id}
@@ -204,7 +217,9 @@ function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
                     title={`${slot.title}, ${slot.start_time} to ${slot.end_time}, ${slot.room}, ${slot.teacher_name}, section ${slot.section_name}`}
                     className={cn(
                       'group absolute overflow-hidden rounded-xl p-2.5 text-xs transition-shadow hover:z-10 hover:shadow-float',
-                      live
+                      off
+                        ? 'border border-dashed border-edge/70 bg-sheet text-muted'
+                        : live
                         ? 'deep absolute! shadow-float'
                         : second
                           ? 'border border-violet-mark/25 bg-violet-soft shadow-lift text-violet-ink'
@@ -217,15 +232,16 @@ function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
                       width: `calc(${100 / of}% - 6px)`,
                     }}
                   >
-                    <p className="truncate font-semibold leading-tight">{of > 1 ? slot.code : slot.title}</p>
-                    <p className="mt-0.5 truncate tabular-nums opacity-85">{live ? 'On now' : slot.start_time}</p>
+                    {open ? <button type="button" onClick={open} aria-label={`Open ${slot.code}, ${name} ${slot.start_time}`} className="absolute inset-0 z-[1] rounded-xl" /> : null}
+                    <p className={cn('truncate font-semibold leading-tight', off && 'line-through')}>{of > 1 ? slot.code : slot.title}</p>
+                    <p className="mt-0.5 truncate tabular-nums opacity-85">{off ? 'Cancelled this week' : live ? 'On now' : slot.start_time}</p>
                     <p className="mt-0.5 flex items-center gap-1 truncate opacity-85">
                       <MapPin size={12} className="shrink-0" aria-hidden />
                       {slot.room}
                       {showSection ? `, ${slot.section_name}` : ''}
                     </p>
                     {onEdit && onRemove ? (
-                      <span className="absolute right-1 top-1 flex rounded-lg bg-sheet opacity-0 shadow-lift transition-opacity focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
+                      <span className="absolute right-1 top-1 z-[2] flex rounded-lg bg-sheet opacity-0 shadow-lift transition-opacity focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100">
                         <button type="button" aria-label={`Edit ${slot.code}`} onClick={() => onEdit(slot)} className="grid h-8 w-8 place-items-center text-action">
                           <Pencil size={14} aria-hidden />
                         </button>
@@ -246,7 +262,7 @@ function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
           {sections.map((name, index) => (
             <span key={name} className="flex items-center gap-2">
               <span className={cn('h-2.5 w-2.5 rounded-sm', index % 2 ? 'bg-violet-solid' : 'bg-blue-solid')} aria-hidden />
-              Section {name}
+              {slots[0].section_label ? name : `Section ${name}`}
             </span>
           ))}
         </p>
@@ -255,117 +271,70 @@ function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
   );
 }
 
-function SlotModal({ slot, onClose, onSaved }: { slot?: Slot; onClose: () => void; onSaved: () => void }) {
-  const catalog = useAsync(
-    () =>
-      api.get<{
-        courses: Array<{ id: number; code: string }>;
-        sections: Array<{ id: number; name: string; semester_id: number }>;
-        semesters: Array<{ id: number; number: number; academic_year: string }>;
-      }>('/catalog'),
-    [],
-  );
-  const teachers = useAsync(
-    () => api.get<{ users: Array<{ id: number; full_name: string; department_name: string | null }> }>('/users?role=teacher'),
-    [],
-  );
-  const [busy, setBusy] = useState(false);
+/** Start this week's class of a slot, or call it off. */
+function ClassModal({ slot, onClose, onSaved }: { slot: Slot; onClose: () => void; onSaved: (text: string) => void }) {
+  const navigate = useNavigate();
+  const dates = [-1, 0, 1, 2].map((weeks) => dateThisWeek(slot.day_of_week, weeks));
+  const today = new Date().toLocaleDateString('en-CA');
+  const [date, setDate] = useState(dates.find((value) => value >= today) ?? dates[1]);
+  const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const off = slot.cancelled?.find((row) => row.date === date);
+  const spoken = new Date(`${date}T00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    const sectionId = Number(form.get('section_id'));
-    const section = (catalog.data?.sections ?? []).find((row) => row.id === sectionId);
-    const payload = {
-      section_id: sectionId,
-      course_id: Number(form.get('course_id')),
-      teacher_id: Number(form.get('teacher_id')),
-      semester_id: section?.semester_id ?? Number(form.get('semester_id')),
-      day_of_week: Number(form.get('day_of_week')),
-      start_time: form.get('start_time'),
-      end_time: form.get('end_time'),
-      room: form.get('room'),
-    };
+  async function act(action: 'start' | 'cancel' | 'restore') {
     setBusy(true);
     setError(null);
     try {
-      if (slot) await api.put(`/timetable/${slot.id}`, payload);
-      else await api.post('/timetable', payload);
-      onSaved();
+      const { id } = await api.post<{ id: number }>(`/timetable/${slot.id}/class`, { date, action, reason });
+      if (action === 'start') navigate(`/attendance?course=${slot.course_id}&section=${slot.section_id}&session=${id}`);
+      else onSaved(action === 'cancel' ? `${slot.code} on ${spoken} is cancelled. The students were told.` : `${slot.code} on ${spoken} takes place. The students were told.`);
     } catch (err) {
       setError((err as Error).message);
-    } finally {
       setBusy(false);
     }
   }
 
   return (
-    <Modal open onClose={onClose} title={slot ? 'Edit class slot' : 'Add class slot'} width="max-w-xl">
-      <form onSubmit={submit} className="space-y-3">
+    <Modal open onClose={onClose} title={slot.title}>
+      <div className="space-y-4">
         {error ? <Alert>{error}</Alert> : null}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Course">
-            <Select name="course_id" required defaultValue={slot ? String(slot.course_id) : ''}>
-              <option value="">Select course</option>
-              {(catalog.data?.courses ?? []).map((course) => (
-                <option key={course.id} value={course.id}>
-                  {course.code}
-                </option>
-              ))}
-            </Select>
-          </Field>
-          <Field label="Section">
-            <Select name="section_id" required defaultValue={slot ? String(slot.section_id) : ''}>
-              <option value="">Select section</option>
-              {(catalog.data?.sections ?? []).map((section) => (
-                <option key={section.id} value={section.id}>
-                  {section.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        </div>
-        <Field label="Teacher">
-          <Select name="teacher_id" required defaultValue={slot ? String(slot.teacher_id) : ''}>
-            <option value="">Select teacher</option>
-            {(teachers.data?.users ?? []).map((teacher) => (
-              <option key={teacher.id} value={teacher.id}>
-                {teacher.full_name}
-                {teacher.department_name ? ` · ${teacher.department_name}` : ''}
+        <p className="text-sm text-muted">
+          {slot.section_label}. {slot.start_time} to {slot.end_time}, {slot.room}
+        </p>
+        <Field label="Date">
+          <Select value={date} onChange={(event) => setDate(event.target.value)}>
+            {dates.map((value) => (
+              <option key={value} value={value}>
+                {new Date(`${value}T00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' })}
+                {value === today ? ' (today)' : ''}
               </option>
             ))}
           </Select>
         </Field>
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Day">
-            <Select name="day_of_week" defaultValue={String(slot?.day_of_week ?? 1)} required>
-              {DAY_NAMES.map((day, index) => (
-                <option key={day} value={index + 1}>
-                  {day}
-                </option>
-              ))}
-            </Select>
+        {off ? (
+          <Alert tone="amber">This class is cancelled.{off.reason ? ` ${off.reason}` : ''}</Alert>
+        ) : (
+          <Field label="Reason, if you cancel (optional)">
+            <Input value={reason} onChange={(event) => setReason(event.target.value)} maxLength={200} />
           </Field>
-          <Field label="Start time">
-            <Input name="start_time" type="time" defaultValue={slot?.start_time ?? '09:00'} required />
-          </Field>
-          <Field label="End time">
-            <Input name="end_time" type="time" defaultValue={slot?.end_time ?? '10:00'} required />
-          </Field>
-        </div>
-        <Field label="Room" hint="Rooms cannot double-book, and neither can a teacher or a section.">
-          <Input name="room" required defaultValue={slot?.room ?? ''} placeholder="Room 204" />
-        </Field>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={busy}>
-            {slot ? 'Save changes' : 'Add slot'}
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          {off ? (
+            <Button variant="secondary" loading={busy} onClick={() => void act('restore')}>
+              It takes place after all
+            </Button>
+          ) : (
+            <Button variant="secondary" loading={busy} onClick={() => void act('cancel')} disabled={date < today}>
+              Cancel this class
+            </Button>
+          )}
+          <Button loading={busy} onClick={() => void act('start')} disabled={date > today || Boolean(off)}>
+            {date === today ? 'Start class' : 'Open the register'}
           </Button>
         </div>
-      </form>
+      </div>
     </Modal>
   );
 }

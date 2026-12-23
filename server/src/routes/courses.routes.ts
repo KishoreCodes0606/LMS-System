@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { db } from '../db.js';
 import { asyncHandler, HttpError, intParam } from '../http.js';
 import { authenticate } from '../middleware/auth.js';
-import { canAccessCourse, canManageCourse, readableResourceFilter, scopeFor, teacherScope } from '../services/access.js';
+import { canAccessCourse, canManageCourse, classReach, readableResourceFilter, sameTerm, scopeFor, teacherScope } from '../services/access.js';
 
 export const coursesRouter = Router();
 coursesRouter.use(authenticate);
@@ -55,11 +55,12 @@ coursesRouter.get(
     const attendanceByCourse = new Map(
       (req.user!.role === 'student'
         ? await db.all<{ course_id: number; eligible: number; attended: number }>(
-            `SELECT cs.course_id, COUNT(a.id) AS eligible,
+            `SELECT e.course_id, COUNT(a.id) AS eligible,
                     SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
-               FROM attendance a
-               JOIN class_sessions cs ON cs.id = a.session_id
-              WHERE a.student_id = ? AND cs.status = 'completed' GROUP BY cs.course_id`,
+               FROM enrollments e
+               JOIN class_sessions cs ON ${sameTerm('cs', 'e')} AND cs.status = 'completed'
+               JOIN attendance a ON a.session_id = cs.id AND a.student_id = e.student_id
+              WHERE e.student_id = ? AND e.status = 'active' GROUP BY e.course_id`,
             [req.user!.id],
           )
         : []
@@ -100,7 +101,7 @@ coursesRouter.get(
     const teachers = await db.all(
       `SELECT u.id, u.full_name, u.email, s.name AS section_name, s.id AS section_id
          FROM faculty_courses fc JOIN users u ON u.id = fc.teacher_id
-         JOIN sections s ON s.id = fc.section_id WHERE fc.course_id = ?`,
+         JOIN sections s ON s.id = fc.section_id AND s.closed_at IS NULL WHERE fc.course_id = ?`,
       [id],
     );
     res.json({ course, teachers, canManage: await canManageCourse(req.user!, id) });
@@ -111,22 +112,23 @@ coursesRouter.get(
   '/:id/roster',
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
-    if (!(await canManageCourse(req.user!, id))) {
+    if (req.user!.role === 'student' || !(await canAccessCourse(req.user!, id))) {
       throw new HttpError(403, 'Only the assigned teacher can view the roster');
     }
+    const reach = classReach(req.user!, 'e');
     const students = await db.all<Record<string, number>>(
       `SELECT u.id, u.full_name, u.email, u.institutional_id, e.section_id, sec.name AS section_name,
               (SELECT COUNT(a.id) FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
-                WHERE a.student_id = u.id AND cs.course_id = ? AND cs.status = 'completed'
+                WHERE a.student_id = u.id AND ${sameTerm('cs', 'e')} AND cs.status = 'completed'
                   AND a.status IN ('present','late')) AS attended,
               (SELECT COUNT(a.id) FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
-                WHERE a.student_id = u.id AND cs.course_id = ? AND cs.status = 'completed') AS marked
+                WHERE a.student_id = u.id AND ${sameTerm('cs', 'e')} AND cs.status = 'completed') AS marked
          FROM enrollments e
          JOIN users u ON u.id = e.student_id
          JOIN sections sec ON sec.id = e.section_id
-        WHERE e.course_id = ? AND e.status = 'active'
+        WHERE e.course_id = ? AND e.status = 'active' AND u.status = 'active' AND ${reach.sql}
         ORDER BY u.full_name`,
-      [id, id, id],
+      [id, ...reach.params],
     );
     // Each section has its own classes, so a student is measured on the classes
     // marked for them, as on the student's own attendance page.
@@ -144,17 +146,25 @@ coursesRouter.get(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     if (!(await canAccessCourse(req.user!, id))) throw new HttpError(403, 'You cannot access this course');
+    // A student sees the figures of their own class, staff those of the classes they may read.
+    const own = (x: string) =>
+      req.user!.role === 'student'
+        ? { sql: `EXISTS (SELECT 1 FROM enrollments en WHERE en.student_id = ? AND en.course_id = ${x}.course_id AND en.section_id = ${x}.section_id AND en.status = 'active')`, params: [req.user!.id] as unknown[] }
+        : classReach(req.user!, x);
+    const reach = own('cs');
     const sessions = await db.one(
       `SELECT COUNT(*) AS total,
-              SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed
-         FROM class_sessions WHERE course_id = ?`,
-      [id],
+              SUM(CASE WHEN cs.status = 'completed' THEN 1 ELSE 0 END) AS completed
+         FROM class_sessions cs JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL
+        WHERE cs.course_id = ? AND ${reach.sql}`,
+      [id, ...reach.params],
     );
     const assignments = await db.all(
       `SELECT a.id, a.title, a.due_at, a.max_marks,
               (SELECT COUNT(*) FROM submissions s WHERE s.assignment_id = a.id) AS submissions
-         FROM assignments a WHERE a.course_id = ? ORDER BY a.due_at DESC`,
-      [id],
+         FROM assignments a JOIN sections s ON s.id = a.section_id AND s.closed_at IS NULL
+        WHERE a.course_id = ? AND ${own('a').sql} ORDER BY a.due_at DESC`,
+      [id, ...reach.params],
     );
     const readable = readableResourceFilter(req.user!, 'r');
     const resources = await db.all(

@@ -19,6 +19,9 @@ export function hashPassword(plain: string): string {
   return bcrypt.hashSync(plain, 10);
 }
 
+/** For many passwords in a row: other requests are served in between. */
+export const hashPasswordAsync = (plain: string): Promise<string> => bcrypt.hash(plain, 10);
+
 export function verifyPassword(plain: string, hash: string): Promise<boolean> {
   return bcrypt.compare(plain, hash);
 }
