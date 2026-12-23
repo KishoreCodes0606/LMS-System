@@ -49,8 +49,8 @@ reportsRouter.get(
          JOIN users u ON u.id = e.student_id
          JOIN courses c ON c.id = e.course_id
          JOIN sections s ON s.id = e.section_id
-         LEFT JOIN attendance a ON a.student_id = u.id
-         LEFT JOIN class_sessions cs ON cs.id = a.session_id AND cs.course_id = e.course_id AND cs.status = 'completed'
+         LEFT JOIN (attendance a JOIN class_sessions cs ON cs.id = a.session_id AND cs.status = 'completed')
+                ON a.student_id = u.id AND cs.course_id = e.course_id
         WHERE e.course_id = ? AND (?::int IS NULL OR e.section_id = ?::int) AND e.status = 'active'
         GROUP BY e.id, u.institutional_id, u.full_name, c.code, s.name
         ORDER BY u.full_name`,

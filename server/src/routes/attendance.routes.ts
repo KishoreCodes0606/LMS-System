@@ -4,7 +4,7 @@ import { db, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { canManageCourse, teacherSectionsForCourse } from '../services/access.js';
+import { canAccessCourse, canManageCourse, teacherSectionsForCourse } from '../services/access.js';
 import { buildPdf, sendPdf, type PdfLine } from '../services/pdf.js';
 
 export const attendanceRouter = Router();
@@ -26,6 +26,7 @@ attendanceRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
+    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot access this course');
     const rows = await db.all(
       `SELECT cs.*, c.code, c.title, s.name AS section_name,
               (SELECT COUNT(a.id) FROM attendance a WHERE a.session_id = cs.id) AS marked
@@ -394,7 +395,7 @@ attendanceRouter.get(
          JOIN sections s ON s.id = cs.section_id
          LEFT JOIN attendance a ON a.session_id = cs.id
         WHERE cs.course_id = ?
-        GROUP BY cs.id ORDER BY cs.session_date DESC`,
+        GROUP BY cs.id, s.name ORDER BY cs.session_date DESC`,
       [courseId],
     );
     res.json({ history: rows });

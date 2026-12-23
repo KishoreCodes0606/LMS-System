@@ -56,7 +56,8 @@ export async function canAccessCourse(user: SessionUser, courseId: number): Prom
 }
 
 export async function canManageCourse(user: SessionUser, courseId: number): Promise<boolean> {
-  if (user.role === 'admin' || user.role === 'hod') return true;
+  if (user.role === 'admin') return true;
+  if (user.role === 'hod') return (await departmentCourseIds(user.department_id)).includes(courseId);
   if (user.role !== 'teacher') return false;
   return (await teacherScope(user.id)).courseIds.includes(courseId);
 }

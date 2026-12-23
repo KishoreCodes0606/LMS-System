@@ -108,10 +108,6 @@ coursesRouter.get(
     if (!(await canManageCourse(req.user!, id))) {
       throw new HttpError(403, 'Only the assigned teacher can view the roster');
     }
-    const classStats = await db.one<{ eligible: number }>(
-      "SELECT COUNT(*) AS eligible FROM class_sessions WHERE course_id = ? AND status = 'completed'",
-      [id],
-    );
     const students = await db.all<Record<string, number>>(
       `SELECT u.id, u.full_name, u.email, u.institutional_id, e.section_id, sec.name AS section_name,
               (SELECT COUNT(a.id) FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
@@ -126,13 +122,13 @@ coursesRouter.get(
         ORDER BY u.full_name`,
       [id, id, id],
     );
-    const eligible = classStats?.eligible ?? 0;
+    // Each section has its own classes, so a student is measured on the classes
+    // marked for them, as on the student's own attendance page.
     res.json({
       students: students.map((s) => ({
         ...s,
-        percent: eligible ? Math.round((Number(s.attended) / eligible) * 1000) / 10 : null,
+        percent: Number(s.marked) ? Math.round((Number(s.attended) / Number(s.marked)) * 1000) / 10 : null,
       })),
-      eligibleSessions: eligible,
     });
   }),
 );

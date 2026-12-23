@@ -68,6 +68,7 @@ interface RosterStudent {
   email: string;
   section_name: string;
   attended: number;
+  marked: number;
   percent: number | null;
 }
 
@@ -401,7 +402,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
 
 function StudentsTab({ courseId }: { courseId: number }) {
   const { data, loading, error } = useAsync(
-    () => api.get<{ students: RosterStudent[]; eligibleSessions: number }>(`/courses/${courseId}/roster`),
+    () => api.get<{ students: RosterStudent[] }>(`/courses/${courseId}/roster`),
     [courseId],
   );
   if (loading) return <LoadingBlock />;
@@ -410,7 +411,7 @@ function StudentsTab({ courseId }: { courseId: number }) {
   return (
     <div>
       <p className="mb-3 text-xs text-slate-500">
-        {data.students.length} students · {data.eligibleSessions} completed sessions used for the percentage
+        {data.students.length} students · attendance is measured on the classes marked for each student
       </p>
       <Table>
         <thead>
@@ -428,7 +429,9 @@ function StudentsTab({ courseId }: { courseId: number }) {
               <Td className="font-medium text-slate-800">{student.full_name}</Td>
               <Td className="text-xs">{student.institutional_id}</Td>
               <Td className="text-xs">{student.section_name}</Td>
-              <Td className="text-xs">{student.attended}</Td>
+              <Td className="text-xs">
+                {student.attended} / {student.marked}
+              </Td>
               <Td>
                 <span className={`font-semibold ${percentTone(student.percent)}`}>
                   {student.percent === null ? '—' : `${student.percent}%`}

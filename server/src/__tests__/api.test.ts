@@ -203,6 +203,16 @@ describe('role-based access control', () => {
     assert.equal(res.status, 403);
   });
 
+  it('shows the enrolment list to the course teacher but not to a student', async () => {
+    const request = (await import('supertest')).default;
+    const list = (token: string) =>
+      request(app).get(`/api/enrollments?course_id=${courseId}`).set('authorization', `Bearer ${token}`);
+    assert.equal((await list(studentToken)).status, 403);
+    const staff = await list(teacherToken);
+    assert.equal(staff.status, 200);
+    assert.equal(staff.body.enrollments.length, 1);
+  });
+
   it('lets the assigned teacher see the roster', async () => {
     const request = (await import('supertest')).default;
     const res = await request(app)
@@ -1424,5 +1434,220 @@ describe('assignment detail rules', () => {
       .get('/api/assignments/submissions/999999/file')
       .set('authorization', `Bearer ${studentToken}`);
     assert.equal(ownMissing.status, 404);
+  });
+});
+
+describe('course attendance figures', () => {
+  it('counts only the classes marked for the student in that course', async () => {
+    const request = (await import('supertest')).default;
+    const base = await db.one<{ department_id: number; semester_id: number }>(
+      `SELECT c.department_id, s.semester_id FROM courses c, sections s WHERE c.id = ? AND s.id = ?`,
+      [courseId, sectionId],
+    );
+    const newCourse = (code: string) =>
+      db.insert('INSERT INTO courses (code, title, department_id, semester_number) VALUES (?, ?, ?, 7)', [
+        code,
+        'Attendance figures',
+        base!.department_id,
+      ]);
+    const course = await newCourse('ATT1');
+    const otherCourse = await newCourse('ATT2');
+    const otherSection = await db.insert(
+      `INSERT INTO sections (name, programme_id, batch_id, semester_id)
+       SELECT 'ATT-B', programme_id, batch_id, semester_id FROM sections WHERE id = ?`,
+      [sectionId],
+    );
+    await db.insert('INSERT INTO enrollments (student_id, course_id, section_id, semester_id) VALUES (?, ?, ?, ?)', [
+      fixtures.studentId,
+      course,
+      sectionId,
+      base!.semester_id,
+    ]);
+    const addClass = async (inCourse: number, inSection: number, date: string, status: string | null) => {
+      const id = await db.insert(
+        `INSERT INTO class_sessions (course_id, section_id, teacher_id, session_date, start_time, status)
+         VALUES (?, ?, ?, ?, '08:00', 'completed')`,
+        [inCourse, inSection, fixtures.teacherId, date],
+      );
+      if (status) {
+        await db.insert('INSERT INTO attendance (session_id, student_id, status, marked_by) VALUES (?, ?, ?, ?)', [
+          id,
+          fixtures.studentId,
+          status,
+          fixtures.teacherId,
+        ]);
+      }
+    };
+    await addClass(course, sectionId, '2026-10-01', 'present');
+    await addClass(course, sectionId, '2026-10-02', 'absent');
+    // Neither the other section's class nor another course may change the figures.
+    await addClass(course, otherSection, '2026-10-03', null);
+    await addClass(otherCourse, sectionId, '2026-10-04', 'present');
+
+    const roster = await request(app)
+      .get(`/api/courses/${course}/roster`)
+      .set('authorization', `Bearer ${adminToken}`);
+    assert.equal(roster.status, 200);
+    assert.equal(roster.body.students[0].attended, 1);
+    assert.equal(roster.body.students[0].marked, 2);
+    assert.equal(roster.body.students[0].percent, 50);
+
+    const csv = await request(app)
+      .get(`/api/reports/attendancereport?course_id=${course}`)
+      .set('authorization', `Bearer ${adminToken}`);
+    assert.equal(csv.status, 200);
+    const [header, line] = csv.text.trim().split(/\r?\n/).map((row) => row.replace(/"/g, '').split(','));
+    const cell = (name: string) => Number(line[header.indexOf(name)]);
+    assert.equal(cell('sessions_marked'), 2);
+    assert.equal(cell('present'), 1);
+    assert.equal(cell('absent'), 1);
+    assert.equal(cell('percent'), 50);
+  });
+});
+
+describe('department and draft scope', () => {
+  let hodToken = '';
+  let foreignCourse = 0;
+  let foreignDraft = 0;
+  let ownDraft = 0;
+
+  before(async () => {
+    const request = (await import('supertest')).default;
+    const department = await db.insert('INSERT INTO departments (code, name) VALUES (?, ?)', ['ECE', 'Electronics']);
+    foreignCourse = await db.insert(
+      'INSERT INTO courses (code, title, department_id, semester_number) VALUES (?, ?, ?, 7)',
+      ['EC701', 'Signals', department],
+    );
+    await db.exec(
+      `INSERT INTO users (full_name, email, institutional_id, password_hash, role, department_id)
+       SELECT 'Hod One', 'hod@test.edu', 'H1', ?, 'hod', department_id FROM courses WHERE id = ?`,
+      [hashPassword('Passw0rd!'), courseId],
+    );
+    const login = await request(app).post('/api/auth/login').send({ email: 'hod@test.edu', password: 'Passw0rd!' });
+    hodToken = login.body.token;
+    const draft = (course: number) =>
+      db.insert(
+        `INSERT INTO ai_quizzes (course_id, created_by, title, questions_json) VALUES (?, ?, 'Draft', '[]')`,
+        [course, fixtures.teacherId],
+      );
+    ownDraft = await draft(courseId);
+    foreignDraft = await draft(foreignCourse);
+  });
+
+  it('shows AI quiz drafts only to staff, inside their own courses', async () => {
+    const request = (await import('supertest')).default;
+    const list = (token: string, query = '') =>
+      request(app).get(`/api/ai/quizzes${query}`).set('authorization', `Bearer ${token}`);
+    assert.equal((await list(studentToken)).status, 403);
+    assert.equal((await list(studentToken, `?course_id=${courseId}`)).status, 403);
+    for (const [token, seesForeign] of [[teacherToken, false], [hodToken, false], [adminToken, true]] as const) {
+      const res = await list(token);
+      assert.equal(res.status, 200);
+      const ids = res.body.quizzes.map((quiz: { id: number }) => quiz.id);
+      assert.equal(ids.includes(ownDraft), true);
+      assert.equal(ids.includes(foreignDraft), seesForeign);
+    }
+  });
+
+  it('limits an HOD to courses of their own department', async () => {
+    const request = (await import('supertest')).default;
+    const get = (path: string) => request(app).get(`/api${path}`).set('authorization', `Bearer ${hodToken}`);
+    for (const path of [
+      (id: number) => `/courses/${id}/roster`,
+      (id: number) => `/sessions?course_id=${id}`,
+      (id: number) => `/enrollments?course_id=${id}`,
+      (id: number) => `/attendance/class-history?course_id=${id}`,
+      (id: number) => `/attendance-sessions?course_id=${id}`,
+      (id: number) => `/reports/attendancereport?course_id=${id}`,
+      (id: number) => `/reports/course-report?course_id=${id}`,
+    ]) {
+      assert.equal((await get(path(courseId))).status, 200, path(courseId));
+      assert.equal((await get(path(foreignCourse))).status, 403, path(foreignCourse));
+    }
+  });
+
+  it('limits an HOD to quizzes and assignments of their own department', async () => {
+    const request = (await import('supertest')).default;
+    const get = (path: string) => request(app).get(`/api${path}`).set('authorization', `Bearer ${hodToken}`);
+    const addQuiz = (course: number) =>
+      db.insert(
+        `INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, start_at, end_at)
+         SELECT ?, id, semester_id, ?, 'Scope quiz', now(), now() + interval '1 day' FROM sections WHERE id = ?`,
+        [course, fixtures.teacherId, sectionId],
+      );
+    assert.equal((await get(`/quizzes/${await addQuiz(courseId)}`)).status, 200);
+    assert.equal((await get(`/quizzes/${await addQuiz(foreignCourse)}`)).status, 403);
+
+    await db.insert(
+      `INSERT INTO assignments (course_id, section_id, teacher_id, title, due_at)
+       VALUES (?, ?, ?, 'Foreign task', now())`,
+      [foreignCourse, sectionId, fixtures.teacherId],
+    );
+    const list = await get('/assignments');
+    const courses = list.body.assignments.map((row: { course_id: number }) => row.course_id);
+    assert.equal(courses.includes(courseId), true);
+    assert.equal(courses.includes(foreignCourse), false);
+  });
+
+  it('stops an HOD changing or removing timetable slots of another department', async () => {
+    const request = (await import('supertest')).default;
+    const semester = await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [sectionId]);
+    const slot = {
+      section_id: sectionId,
+      course_id: foreignCourse,
+      teacher_id: fixtures.teacherId,
+      semester_id: semester!.semester_id,
+      day_of_week: 6,
+      start_time: '18:00',
+      end_time: '19:00',
+      room: 'SCOPE-1',
+    };
+    const addSlot = (course: number) =>
+      db.insert(
+        `INSERT INTO timetable (section_id, course_id, teacher_id, semester_id, day_of_week, start_time, end_time, room)
+         VALUES (?, ?, ?, ?, 6, '18:00', '19:00', 'SCOPE-1')`,
+        [sectionId, course, fixtures.teacherId, slot.semester_id],
+      );
+    const foreign = await addSlot(foreignCourse);
+    const auth = `Bearer ${hodToken}`;
+    // Moving the slot to an own course must not get around the check.
+    const moved = await request(app)
+      .put(`/api/timetable/${foreign}`)
+      .set('authorization', auth)
+      .send({ ...slot, course_id: courseId });
+    assert.equal(moved.status, 403);
+    assert.equal((await request(app).delete(`/api/timetable/${foreign}`).set('authorization', auth)).status, 403);
+    assert.ok(await db.one('SELECT id FROM timetable WHERE id = ?', [foreign]));
+
+    const own = await addSlot(courseId);
+    assert.equal((await request(app).delete(`/api/timetable/${own}`).set('authorization', auth)).status, 200);
+  });
+});
+
+describe('graded work notification', () => {
+  it('links to the assignment, not to the submission number', async () => {
+    const request = (await import('supertest')).default;
+    const assignmentId = await db.insert(
+      `INSERT INTO assignments (course_id, section_id, teacher_id, title, due_at, max_marks)
+       VALUES (?, ?, ?, 'Link task', now() + interval '1 day', 10)`,
+      [courseId, sectionId, fixtures.teacherId],
+    );
+    // A distinct id, so a mixed-up link cannot pass by coincidence.
+    const submissionId = assignmentId + 1000;
+    await db.exec('INSERT INTO submissions (id, assignment_id, student_id) VALUES (?, ?, ?)', [
+      submissionId,
+      assignmentId,
+      fixtures.studentId,
+    ]);
+    const graded = await request(app)
+      .post(`/api/assignments/submissions/${submissionId}/grade`)
+      .set('authorization', `Bearer ${teacherToken}`)
+      .send({ marks: 7 });
+    assert.equal(graded.status, 200);
+    const row = await db.one<{ link: string }>('SELECT link FROM notifications WHERE user_id = ? AND dedupe_key = ?', [
+      fixtures.studentId,
+      `submission-graded-${submissionId}`,
+    ]);
+    assert.equal(row?.link, `/assignments/${assignmentId}`);
   });
 });

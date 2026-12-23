@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { db } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
-import { canAccessCourse, canManageCourse } from '../services/access.js';
+import { canAccessCourse, canManageCourse, scopeFor } from '../services/access.js';
 import {
   aiHealth,
   askTutor,
@@ -172,15 +172,19 @@ aiRouter.post(
 
 aiRouter.get(
   '/quizzes',
+  // Drafts contain the answers, so students must not read them.
+  requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id) || null;
     if (courseId && !(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'Not allowed');
+    const scope = await scopeFor(req.user!);
     const rows = await db.all(
       `SELECT q.*, c.code, c.title AS course_title, u.full_name AS created_by_name
          FROM ai_quizzes q JOIN courses c ON c.id = q.course_id JOIN users u ON u.id = q.created_by
         WHERE (?::int IS NULL OR q.course_id = ?::int)
+          AND (?::boolean OR q.course_id = ANY(?::int[]))
         ORDER BY q.created_at DESC`,
-      [courseId, courseId],
+      [courseId, courseId, scope.all, scope.courseIds],
     );
     res.json({ quizzes: rows });
   }),

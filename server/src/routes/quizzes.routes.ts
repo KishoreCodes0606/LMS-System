@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { db, transaction } from '../db.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
+import type { SessionUser } from '../auth.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { canManageCourse, scopeFor } from '../services/access.js';
@@ -101,12 +102,8 @@ async function loadQuiz(id: number): Promise<QuizRow> {
   return quiz;
 }
 
-async function assertCanManage(userId: number, role: string, quiz: QuizRow): Promise<void> {
-  const allowed = await canManageCourse(
-    { id: userId, role } as never,
-    quiz.course_id,
-  );
-  if (!allowed) throw new HttpError(403, 'This is not your quiz');
+async function assertCanManage(user: SessionUser, quiz: QuizRow): Promise<void> {
+  if (!(await canManageCourse(user, quiz.course_id))) throw new HttpError(403, 'This is not your quiz');
 }
 
 async function questionsFor(quizId: number): Promise<QuestionRow[]> {
@@ -350,7 +347,7 @@ quizzesRouter.get(
       );
       if (!enrolled || !quiz.is_published) throw new HttpError(403, 'This quiz is not open to you');
     } else {
-      await assertCanManage(req.user!.id, req.user!.role, quiz);
+      await assertCanManage(req.user!, quiz);
     }
 
     const attempt = await db.one<AttemptRow>(
@@ -435,7 +432,7 @@ quizzesRouter.put(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const body = parse(
       z.object({
         title: z.string().min(2).max(200).optional(),
@@ -519,7 +516,7 @@ quizzesRouter.delete(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const attempts = Number(
       (await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM quiz_attempts WHERE quiz_id = ?', [id]))?.n ?? 0,
     );
@@ -536,7 +533,7 @@ quizzesRouter.post(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const body = parse(questionSchema, req.body);
     const last = await db.one<{ position: number }>(
       'SELECT COALESCE(MAX(position), -1) AS position FROM quiz_questions WHERE quiz_id = ?',
@@ -570,7 +567,7 @@ quizzesRouter.put(
     const existing = await db.one<QuestionRow>('SELECT * FROM quiz_questions WHERE id = ?', [questionId]);
     if (!existing) throw new HttpError(404, 'Question not found');
     const quiz = await loadQuiz(existing.quiz_id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const body = parse(questionSchema, req.body);
     await db.exec(
       `UPDATE quiz_questions SET type = ?, prompt = ?, options = ?::jsonb, correct_answers = ?::jsonb,
@@ -600,7 +597,7 @@ quizzesRouter.delete(
     const existing = await db.one<QuestionRow>('SELECT * FROM quiz_questions WHERE id = ?', [questionId]);
     if (!existing) throw new HttpError(404, 'Question not found');
     const quiz = await loadQuiz(existing.quiz_id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const answered = Number(
       (await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM quiz_answers WHERE question_id = ?', [questionId]))?.n ?? 0,
     );
@@ -767,7 +764,7 @@ quizzesRouter.get(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const attempts = await db.all(
       `SELECT a.*, u.full_name, u.institutional_id
          FROM quiz_attempts a JOIN users u ON u.id = a.student_id
@@ -805,7 +802,7 @@ quizzesRouter.get(
     const attempt = await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [intParam(req.params.id)]);
     if (!attempt) throw new HttpError(404, 'Attempt not found');
     const quiz = await loadQuiz(attempt.quiz_id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const student = await db.one('SELECT full_name, institutional_id FROM users WHERE id = ?', [attempt.student_id]);
     const questions = await questionsFor(quiz.id);
     const answers = await db.all<{ question_id: number; answer: string[]; awarded_marks: number | null; is_correct: boolean | null; feedback: string | null }>(
@@ -824,7 +821,7 @@ quizzesRouter.post(
     const attempt = await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [attemptId]);
     if (!attempt) throw new HttpError(404, 'Attempt not found');
     const quiz = await loadQuiz(attempt.quiz_id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const body = parse(
       z.object({
         feedback: z.string().max(2000).optional(),
@@ -880,7 +877,7 @@ quizzesRouter.get(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const quiz = await loadQuiz(id);
-    await assertCanManage(req.user!.id, req.user!.role, quiz);
+    await assertCanManage(req.user!, quiz);
     const questions = await questionsFor(id);
     const perQuestion = await db.all(
       `SELECT qq.id, qq.prompt, qq.marks,

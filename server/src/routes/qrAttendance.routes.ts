@@ -44,9 +44,9 @@ async function loadClassSession(id: number): Promise<ClassSession> {
   return row;
 }
 
-/** Only the assigned teacher, an HOD for that department, or an admin may run the session. */
+/** Only the assigned teacher or an admin may run the session. */
 async function assertSessionOwner(user: { id: number; role: string }, session: ClassSession): Promise<void> {
-  if (user.role === 'admin' || user.role === 'hod') return;
+  if (user.role === 'admin') return;
   if (user.role !== 'teacher') throw new HttpError(403, 'Only staff can run an attendance session');
   const sections = await teacherSectionsForCourse(user.id, session.course_id);
   if (Number(session.teacher_id) !== user.id && !sections.includes(Number(session.section_id))) {

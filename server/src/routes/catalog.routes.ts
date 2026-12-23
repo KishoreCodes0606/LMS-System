@@ -453,7 +453,7 @@ catalogRouter.get(
     const courseId = Number(req.query.course_id);
     const sectionId = Number(req.query.section_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (!(await canManageCourse(req.user!, courseId)) && req.user!.role !== 'student') {
+    if (!(await canManageCourse(req.user!, courseId))) {
       throw new HttpError(403, 'You cannot view enrolments for this course');
     }
     const rows = await db.all(
@@ -649,7 +649,12 @@ catalogRouter.put(
     if (req.user!.role === 'teacher' && Number(existing.teacher_id) !== req.user!.id) {
       throw new HttpError(403, 'This is not your class slot');
     }
-    if (!(await canManageCourse(req.user!, body.course_id))) throw new HttpError(403, 'Not your course');
+    if (
+      !(await canManageCourse(req.user!, existing.course_id)) ||
+      !(await canManageCourse(req.user!, body.course_id))
+    ) {
+      throw new HttpError(403, 'Not your course');
+    }
     await assertSlotFree(id, body);
     await db.exec(
       `UPDATE timetable SET section_id = ?, course_id = ?, teacher_id = ?, semester_id = ?, day_of_week = ?,
@@ -682,6 +687,9 @@ catalogRouter.delete(
   requireRole('admin', 'hod'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
+    const slot = await db.one<{ course_id: number }>('SELECT course_id FROM timetable WHERE id = ?', [id]);
+    if (!slot) throw new HttpError(404, 'Timetable slot not found');
+    if (!(await canManageCourse(req.user!, slot.course_id))) throw new HttpError(403, 'Not your course');
     await db.exec('DELETE FROM timetable WHERE id = ?', [id]);
     res.json({ ok: true });
   }),

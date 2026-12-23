@@ -65,6 +65,8 @@ assignmentsRouter.get(
       return;
     }
 
+    // An administrator sees every department; an HOD sees only their own.
+    const departmentId = req.user!.role === 'admin' ? null : (req.user!.department_id ?? -1);
     const rows = await db.all(
       `SELECT a.*, c.code, c.title AS course_title, s.name AS section_name,
               (SELECT COUNT(*) FROM submissions s2 WHERE s2.assignment_id = a.id) AS submission_count,
@@ -73,8 +75,9 @@ assignmentsRouter.get(
          JOIN courses c ON c.id = a.course_id
          JOIN sections s ON s.id = a.section_id
         WHERE (?::int IS NULL OR a.course_id = ?::int)
+          AND (?::int IS NULL OR c.department_id = ?::int)
         ORDER BY a.due_at DESC`,
-      [courseId, courseId],
+      [courseId, courseId, departmentId, departmentId],
     );
     res.json({ assignments: rows });
   }),
@@ -248,8 +251,15 @@ assignmentsRouter.post(
       }),
       req.body,
     );
-    const row = await db.one<{ id: number; course_id: number; max_marks: number; student_id: number; title: string }>(
-      `SELECT s.id, s.student_id, a.course_id, a.max_marks, a.title FROM submissions s
+    const row = await db.one<{
+      id: number;
+      assignment_id: number;
+      course_id: number;
+      max_marks: number;
+      student_id: number;
+      title: string;
+    }>(
+      `SELECT s.id, s.assignment_id, s.student_id, a.course_id, a.max_marks, a.title FROM submissions s
          JOIN assignments a ON a.id = s.assignment_id WHERE s.id = ?`,
       [id],
     );
@@ -266,7 +276,7 @@ assignmentsRouter.post(
       type: 'assignment_graded',
       title: `Your work was evaluated: ${row.title}`,
       body: `Marks: ${body.marks} / ${row.max_marks}.${body.feedback ? ` Feedback: ${body.feedback}` : ''}`,
-      link: `/assignments/${id}`,
+      link: `/assignments/${row.assignment_id}`,
       courseId: row.course_id,
       dedupeKey: `submission-graded-${id}`,
     });
