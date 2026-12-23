@@ -8,19 +8,26 @@ import {
   FileClock,
   FileText,
   History,
+  Keyboard,
+  Lamp,
   LayoutList,
   LineChart,
   ListChecks,
   LogOut,
   Megaphone,
   Menu,
+  Moon,
   MessageCircleQuestion,
   NotebookPen,
   NotebookTabs,
   PencilRuler,
   QrCode,
+  Radio,
+  Repeat2,
   Search,
   Settings,
+  SlidersHorizontal,
+  Sun,
   Table2,
   Trophy,
   Users,
@@ -28,7 +35,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { Suspense, useEffect, useState, type ReactNode } from 'react';
+import { Suspense, lazy, useEffect, useState, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { confirmAction } from '../lib/confirm';
 import { ROLE_LABEL, useAuth, type Role } from '../lib/auth';
@@ -36,10 +43,16 @@ import type { Tone } from '../lib/tones';
 import { api } from '../lib/api';
 import { clearAllDrafts, hasUnsentAnswers } from '../lib/quizAutosave';
 import { Avatar } from './Avatar';
-import { CommandPalette } from './CommandPalette';
+import type { PaletteAction } from './CommandPalette';
+import { GoHint, ShortcutHelp } from './ShortcutHelp';
+import { useShortcuts, type Shortcut } from '../lib/shortcuts';
+import { ErrorBoundary } from './ErrorBoundary';
 import { EASE, SPRING } from './motion';
 import { LoadingBlock, cn } from './ui';
+import { toggleTheme, useTheme } from '../lib/theme';
 import { BCETLogo, INSTITUTION_SHORT } from './BCETLogo';
+
+const CommandPalette = lazy(() => import('./CommandPalette'));
 
 interface NavItem {
   to: string;
@@ -67,6 +80,7 @@ const STUDENT_NAV: NavSection[] = [
       item('/', 'Today', LayoutList, 'blue'),
       item('/timetable', 'Timetable', Table2, 'blue'),
       item('/calendar', 'Calendar', CalendarDays, 'blue'),
+      item('/focus', 'Focus', Lamp, 'amber'),
       item('/qr-attendance', 'Check in', QrCode, 'green'),
       item('/announcements', 'Notices', Megaphone, 'sky'),
     ],
@@ -77,6 +91,7 @@ const STUDENT_NAV: NavSection[] = [
     tone: 'orange',
     items: [
       item('/courses', 'All courses', BookOpen, 'blue'),
+      item('/practice', 'Practice', Repeat2, 'violet'),
       item('/assignments', 'Assignments', NotebookPen, 'orange'),
       item('/quiz', 'Quizzes', ListChecks, 'orange'),
       item('/exams', 'Examinations', FileClock, 'pink'),
@@ -90,6 +105,7 @@ const STUDENT_NAV: NavSection[] = [
     items: [
       item('/attendance', 'Attendance', ClipboardCheck, 'green'),
       item('/results', 'Result sheet', Trophy, 'amber'),
+      item('/planner', 'Planner', SlidersHorizontal, 'green'),
       item('/insights', 'Insights', LineChart, 'violet'),
       item('/history', 'Academic history', History, 'sky'),
       item('/documents', 'Documents', Download, 'sky'),
@@ -115,6 +131,7 @@ const STAFF_NAV: Record<Exclude<Role, 'student'>, NavSection[]> = {
         item('/', 'Today', LayoutList, 'blue'),
         item('/attendance', 'Attendance register', ClipboardCheck, 'green'),
         item('/qr-attendance', 'QR check-in', QrCode, 'green'),
+        item('/pulse', 'Class question', Radio, 'blue'),
         item('/announcements', 'Notices', Megaphone, 'sky'),
       ],
     },
@@ -138,6 +155,7 @@ const STAFF_NAV: Record<Exclude<Role, 'student'>, NavSection[]> = {
         item('/reports', 'Reports', Download, 'orange'),
         item('/announcements', 'Notices', Megaphone, 'sky'),
         item('/qr-attendance', 'QR check-in', QrCode, 'green'),
+        item('/pulse', 'Class question', Radio, 'blue'),
       ],
     },
     { label: 'Teaching', icon: BookOpen, tone: 'blue', items: teaching },
@@ -169,6 +187,7 @@ const STAFF_NAV: Record<Exclude<Role, 'student'>, NavSection[]> = {
       items: [
         ...teaching.filter((entry) => entry.to !== '/assignments'),
         item('/qr-attendance', 'QR check-in', QrCode, 'green'),
+        item('/pulse', 'Class question', Radio, 'blue'),
         item('/quizzes', 'Question drafts', PencilRuler, 'violet'),
       ],
     },
@@ -189,6 +208,8 @@ export function AppShell() {
   const { pathname } = useLocation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const { dark } = useTheme();
   const [institution, setInstitution] = useState(INSTITUTION_SHORT);
 
   useEffect(() => {
@@ -205,6 +226,30 @@ export function AppShell() {
 
   useEffect(() => setMenuOpen(false), [pathname]);
 
+  const role = user?.role;
+  const go = (key: string, label: string, to: string): Shortcut => ({
+    keys: `g ${key}`,
+    label,
+    group: 'go',
+    run: () => {
+      navigate(to);
+      // Move the keyboard with the page, so the next Tab starts at its top.
+      window.setTimeout(() => document.getElementById('main')?.focus({ preventScroll: true }), 60);
+    },
+  });
+  useShortcuts([
+    { keys: 'ctrl+k', label: 'Search or do something', group: 'everywhere', run: () => setPaletteOpen((now) => !now) },
+    { keys: '/', label: 'Search', group: 'everywhere', run: () => setPaletteOpen(true) },
+    { keys: 'ctrl+/', label: 'This list', group: 'everywhere', run: () => setHelpOpen((now) => !now) },
+    { keys: '?', label: 'This list', group: 'everywhere', run: () => setHelpOpen(true) },
+    { keys: 'esc', label: 'Close what is open', group: 'everywhere' },
+    go('t', role === 'student' || role === 'teacher' ? 'Today' : 'Overview', '/'),
+    go('c', 'Courses', '/courses'),
+    go('n', 'Notifications', '/notifications'),
+    ...(role === 'student' ? [go('p', 'Practice', '/practice'), go('w', 'What-if planner', '/planner'), go('f', 'Focus', '/focus')] : []),
+    ...(role === 'teacher' || role === 'hod' ? [go('a', 'Attendance', '/attendance'), go('u', 'Class question', '/pulse')] : []),
+  ]);
+
   if (!user) return null;
 
   const isStudent = user.role === 'student';
@@ -220,6 +265,19 @@ export function AppShell() {
   }
 
   const pages = [...sections.flatMap((section) => section.items), { to: '/profile', label: 'Profile', icon: Users }];
+  const actions: PaletteAction[] = [
+    ...(isStudent
+      ? [
+          { label: 'Start practice', icon: Repeat2, words: 'revise questions quiz', run: () => navigate('/practice') },
+          { label: 'Start a focus session', icon: Lamp, words: 'study timer', run: () => navigate('/focus') },
+          { label: 'Plan attendance and marks', icon: SlidersHorizontal, words: 'what if percentage', run: () => navigate('/planner') },
+        ]
+      : user.role === 'admin'
+        ? []
+        : [{ label: 'Ask the class a question', icon: Radio, words: 'poll pulse vote', run: () => navigate('/pulse') }]),
+    { label: dark ? 'Use the light theme' : 'Use the dark theme', icon: dark ? Sun : Moon, words: 'dark light mode appearance', run: toggleTheme },
+    { label: 'Show keyboard shortcuts', icon: Keyboard, words: 'keys help', run: () => setHelpOpen(true) },
+  ];
   const here = pages.find((entry) => matches(pathname, entry.to));
 
   return (
@@ -230,7 +288,13 @@ export function AppShell() {
       >
         Skip to content
       </a>
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} pages={pages} />
+      {paletteOpen ? (
+        <Suspense fallback={null}>
+          <CommandPalette open onOpenChange={setPaletteOpen} pages={pages} actions={actions} />
+        </Suspense>
+      ) : null}
+      {helpOpen ? <ShortcutHelp onClose={() => setHelpOpen(false)} /> : null}
+      <GoHint />
 
       <aside
         className={cn(
@@ -245,7 +309,7 @@ export function AppShell() {
             </span>
             <div className="min-w-0 flex-1">
               <p className="font-semibold leading-tight tracking-tight">SmartLearn</p>
-              <p className="truncate text-xs text-[#b4c0ec]">{institution}</p>
+              <p className="truncate text-xs text-on-deep-soft">{institution}</p>
             </div>
             <button type="button" onClick={() => setMenuOpen(false)} aria-label="Close menu" className="grid h-11 w-11 place-items-center rounded-lg lg:hidden">
               <X size={20} strokeWidth={1.75} aria-hidden />
@@ -266,7 +330,7 @@ export function AppShell() {
                               aria-current={matches(pathname, entry.to) ? 'page' : undefined}
                               className={cn(
                                 'flex min-h-9 items-center rounded-lg px-3 text-sm transition-colors',
-                                matches(pathname, entry.to) ? 'font-medium text-white' : 'text-[#b4c0ec] hover:text-white',
+                                matches(pathname, entry.to) ? 'font-medium text-white' : 'text-on-deep-soft hover:text-white',
                               )}
                             >
                               {entry.label}
@@ -279,7 +343,7 @@ export function AppShell() {
                 ))
               : sections.map((section) => (
                   <div key={section.label} className="mb-4">
-                    <p className="px-3 pb-1 text-xs text-[#94a3da]">{section.label}</p>
+                    <p className="px-3 pb-1 text-xs text-on-deep-soft">{section.label}</p>
                     <ul>
                       {section.items.map((entry) => (
                         <li key={entry.to}>
@@ -291,15 +355,22 @@ export function AppShell() {
                 ))}
           </nav>
 
+          <button type="button" onClick={() => setHelpOpen(true)} className="mx-3 mb-2 hidden min-h-10 items-center gap-2.5 rounded-lg px-3 text-xs text-on-deep-soft hover:text-white lg:flex">
+            <Keyboard size={16} strokeWidth={1.75} aria-hidden />
+            Keyboard shortcuts
+          </button>
           <div className="glass m-3 mt-0 flex items-center gap-1 p-1.5">
             <Link to="/profile" className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 hover:bg-white/10">
               <Avatar name={user.full_name} className="h-9 w-9" />
               <span className="min-w-0">
                 <span className="block truncate text-sm font-medium leading-tight">{user.full_name}</span>
-                <span className="block truncate text-xs text-[#b4c0ec]">{ROLE_LABEL[user.role]}</span>
+                <span className="block truncate text-xs text-on-deep-soft">{ROLE_LABEL[user.role]}</span>
               </span>
             </Link>
-            <button type="button" onClick={signOut} aria-label="Sign out" title="Sign out" className="grid h-11 w-10 shrink-0 place-items-center rounded-lg text-[#b4c0ec] hover:bg-white/10 hover:text-white">
+            <button type="button" onClick={toggleTheme} aria-label={dark ? 'Use the light theme' : 'Use the dark theme'} title={dark ? 'Light theme' : 'Dark theme'} className="grid h-11 w-9 shrink-0 place-items-center rounded-lg text-on-deep-soft hover:bg-white/10 hover:text-white">
+              {dark ? <Sun size={18} strokeWidth={1.75} aria-hidden /> : <Moon size={18} strokeWidth={1.75} aria-hidden />}
+            </button>
+            <button type="button" onClick={signOut} aria-label="Sign out" title="Sign out" className="grid h-11 w-10 shrink-0 place-items-center rounded-lg text-on-deep-soft hover:bg-white/10 hover:text-white">
               <LogOut size={18} strokeWidth={1.75} aria-hidden />
             </button>
           </div>
@@ -307,11 +378,11 @@ export function AppShell() {
       </aside>
 
       {menuOpen ? (
-        <button aria-label="Close menu" className="fixed inset-0 z-30 bg-[#0d1330]/50 backdrop-blur-sm lg:hidden" onClick={() => setMenuOpen(false)} />
+        <button aria-label="Close menu" className="fixed inset-0 z-30 bg-[#060912]/60 lg:hidden" onClick={() => setMenuOpen(false)} />
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex items-center gap-2 bg-desk/90 px-4 py-2.5 backdrop-blur-xl lg:px-8 lg:py-3">
+        <header className="page-header sticky top-0 z-20 flex items-center gap-2 px-4 py-2.5 lg:px-8 lg:py-3">
           <button
             type="button"
             className="-ml-2 grid h-11 w-11 place-items-center rounded-lg text-ink lg:hidden"
@@ -332,11 +403,11 @@ export function AppShell() {
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="flex h-10 items-center gap-2.5 rounded-xl border border-ink/8 bg-sheet/80 px-3 text-sm text-muted shadow-[0_1px_2px_rgb(19_27_51/0.05)] transition hover:border-edge hover:text-ink md:w-64"
+            className="flex h-10 items-center gap-2.5 rounded-xl border border-edge/50 well px-3 text-sm text-muted transition-colors hover:border-edge hover:text-ink md:w-64"
           >
             <Search size={17} strokeWidth={1.75} aria-hidden />
             <span className="flex-1 text-left max-md:sr-only">Search or jump to</span>
-            <kbd className="rounded-md border border-rule bg-desk px-1.5 font-sans text-xs max-md:hidden">Ctrl K</kbd>
+            <kbd className="keycap max-md:hidden">Ctrl K</kbd>
           </button>
           <NotificationBell />
         </header>
@@ -362,26 +433,29 @@ export function AppShell() {
 
         <motion.main
           id="main"
+          tabIndex={-1}
           key={pathname}
           initial={{ opacity: 0, y: 8 }}
           animate={{ opacity: 1, y: 0 }}
           transition={{ duration: 0.3, ease: EASE }}
-          className={cn('mx-auto w-full max-w-[92rem] flex-1 px-4 pb-10 pt-3 lg:px-8', isStudent && 'max-lg:pb-28')}
+          className={cn('mx-auto w-full max-w-[92rem] flex-1 outline-none px-4 pb-10 pt-3 lg:px-8', isStudent && 'max-lg:pb-28')}
         >
-          <Suspense fallback={<LoadingBlock label="Opening" />}>
-            <Outlet />
-          </Suspense>
+          <ErrorBoundary>
+            <Suspense fallback={<LoadingBlock label="Opening" />}>
+              <Outlet />
+            </Suspense>
+          </ErrorBoundary>
         </motion.main>
       </div>
 
       {isStudent ? (
-        <nav aria-label="Main" className="no-print fixed inset-x-3 bottom-3 z-20 grid grid-cols-4 rounded-2xl border border-white/10 bg-[#111943]/92 p-1.5 text-white shadow-float backdrop-blur-xl lg:hidden">
+        <nav aria-label="Main" className="no-print fixed inset-x-3 bottom-3 z-20 grid grid-cols-4 rounded-2xl border border-white/10 bg-[#141c4a] p-1.5 text-white shadow-float lg:hidden">
           {sections.map((section) => (
             <Link
               key={section.label}
               to={section.items[0].to}
               aria-current={section === current ? 'page' : undefined}
-              className={cn('relative flex min-h-13 flex-col items-center justify-center gap-0.5 text-xs', section === current ? 'font-medium' : 'text-[#b4c0ec]')}
+              className={cn('relative flex min-h-13 flex-col items-center justify-center gap-0.5 text-xs', section === current ? 'font-medium' : 'text-on-deep-soft')}
             >
               {section === current ? <motion.span layoutId="tab-pill" transition={SPRING} className="absolute inset-0 rounded-xl bg-white/14" /> : null}
               <section.icon size={20} strokeWidth={1.75} aria-hidden className="relative" />
@@ -399,7 +473,7 @@ function SideLink({ to, label, icon: Icon, active }: Omit<NavItem, 'tone'> & { a
     <Link
       to={to}
       aria-current={active ? 'page' : undefined}
-      className={cn('relative flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm transition-colors', active ? 'font-medium text-white' : 'text-[#c9d2f4] hover:text-white')}
+      className={cn('relative flex min-h-11 items-center gap-3 rounded-xl px-3 text-sm transition-colors', active ? 'font-medium text-white' : 'text-on-deep hover:text-white')}
     >
       {active ? (
         <motion.span
@@ -445,7 +519,7 @@ function NotificationBell() {
     >
       <Bell size={20} strokeWidth={1.75} aria-hidden />
       {unread > 0 ? (
-        <span className="absolute right-0.5 top-0.5 rounded-full bg-danger px-1.5 text-xs font-semibold leading-4 text-white">
+        <span className="absolute right-0.5 top-0.5 rounded-full bg-danger-fill px-1.5 text-xs font-semibold leading-4 text-white">
           {unread > 99 ? '99+' : unread}
         </span>
       ) : null}

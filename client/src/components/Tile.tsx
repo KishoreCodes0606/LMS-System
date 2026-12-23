@@ -1,11 +1,11 @@
 import { ArrowUpRight, type LucideIcon } from 'lucide-react';
 import { useId, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { SOFT, TONE_HEX, type Tone } from '../lib/tones';
+import { SOFT, MARK, type Tone } from '../lib/tones';
 import { RevealItem } from './motion';
 import { cn } from './ui';
 
-export const glow = (tone: Tone) => ({ '--glow': TONE_HEX[tone] }) as CSSProperties;
+export const glow = (tone: Tone) => ({ '--glow': MARK[tone] }) as CSSProperties;
 
 export function IconChip({ icon: Icon, tone, className }: { icon: LucideIcon; tone: Tone; className?: string }) {
   return (
@@ -35,7 +35,7 @@ export function Tile({
   return (
     <RevealItem role="region" aria-labelledby={id} className={cn('sheet glow flex min-w-0 flex-col p-5', className)} style={glow(tone)}>
       <div className="mb-4 flex items-center gap-2.5">
-        <Icon size={19} strokeWidth={1.75} color={TONE_HEX[tone]} aria-hidden />
+        <Icon size={19} strokeWidth={1.75} color={MARK[tone]} aria-hidden />
         <h2 id={id} className="min-w-0 flex-1 font-semibold leading-tight">
           {title}
         </h2>

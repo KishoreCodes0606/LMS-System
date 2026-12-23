@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { confirmAction } from '../lib/confirm';
+import { singleKeysOn, usePauseJumps, useShortcuts, type Shortcut } from '../lib/shortcuts';
 import { Avatar } from '../components/Avatar';
 import { AreaTrend } from '../components/charts';
 import { CountUp, EASE, Reveal, RevealItem, SPRING, Segmented } from '../components/motion';
@@ -47,7 +48,7 @@ const LABEL: Record<Mark, string> = { present: 'Present', absent: 'Absent', late
 const FILL: Record<Mark, string> = { present: '#12a46b', absent: '#d92d4b', late: '#f5a80b', excused: '#3f66ec' };
 const SOLID: Record<Mark, string> = {
   present: 'bg-green-solid text-white',
-  absent: 'bg-danger text-white',
+  absent: 'bg-danger-fill text-white',
   late: 'bg-amber-solid text-[#4a2f00]',
   excused: 'bg-blue-solid text-white',
 };
@@ -60,7 +61,19 @@ const day = (date: string, options: Intl.DateTimeFormatOptions) => new Date(`${d
 const attends = (mark?: Mark) => mark === 'present' || mark === 'late';
 const share = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
 
+const MARKING_KEYS: Shortcut[] = [
+  { keys: 'p', label: 'Present', group: 'page' },
+  { keys: 'a', label: 'Absent', group: 'page' },
+  { keys: 'l', label: 'Late', group: 'page' },
+  { keys: 'e', label: 'Excused', group: 'page' },
+  { keys: 'left', label: 'Previous student', group: 'page' },
+  { keys: 'right', label: 'Next student', group: 'page' },
+];
+
 export default function AttendanceRegister() {
+  // The second letter of a jump, such as A, would also mark a student.
+  usePauseJumps();
+  useShortcuts(MARKING_KEYS);
   const { user } = useAuth();
   const [params, setParams] = useSearchParams();
   const courses = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
@@ -267,7 +280,7 @@ export default function AttendanceRegister() {
             animate={{ y: 0, opacity: 1 }}
             exit={{ y: 90, opacity: 0 }}
             transition={SPRING}
-            className="fixed inset-x-3 bottom-4 z-30 mx-auto flex max-w-xl items-center gap-3 rounded-2xl border border-white/10 bg-[#111943]/95 p-2.5 pl-5 text-white shadow-float backdrop-blur-xl lg:left-[17rem]"
+            className="fixed inset-x-3 bottom-4 z-30 mx-auto flex max-w-xl items-center gap-3 rounded-2xl border border-white/10 bg-[#141c4a] p-2.5 pl-5 text-white shadow-float lg:left-[17rem]"
           >
             <p role="status" className="min-w-0 flex-1 text-sm">
               {dirty ? (
@@ -291,10 +304,10 @@ export default function AttendanceRegister() {
             </p>
             {dirty ? (
               <>
-                <button type="button" onClick={reset} className="grid h-11 w-11 place-items-center rounded-xl text-[#b4c0ec] hover:bg-white/10 hover:text-white" aria-label="Undo these changes" title="Undo these changes">
+                <button type="button" onClick={reset} className="grid h-11 w-11 place-items-center rounded-xl text-on-deep-soft hover:bg-white/10 hover:text-white" aria-label="Undo these changes" title="Undo these changes">
                   <Undo2 size={18} aria-hidden />
                 </button>
-                <Button onClick={() => void save()} loading={busy} disabled={unmarked.length > 0} className="disabled:bg-white/10! disabled:text-[#b4c0ec]!">
+                <Button onClick={() => void save()} loading={busy} disabled={unmarked.length > 0} className="disabled:bg-white/10! disabled:text-on-deep-soft!">
                   Save attendance
                 </Button>
               </>
@@ -359,7 +372,7 @@ function ClassTimeline({
           >
             {on ? <motion.span layoutId="session-pill" transition={SPRING} className="deep absolute! inset-0 rounded-xl shadow-float" /> : null}
             <span className="relative block">
-              <span className={cn('block text-xs', on ? 'text-[#b4c0ec]' : 'text-muted')}>{session.session_date === today ? 'Today' : day(session.session_date, { weekday: 'short' })}</span>
+              <span className={cn('block text-xs', on ? 'text-on-deep-soft' : 'text-muted')}>{session.session_date === today ? 'Today' : day(session.session_date, { weekday: 'short' })}</span>
               <span className="block whitespace-nowrap text-lg font-semibold leading-tight tracking-tight">{day(session.session_date, { day: 'numeric', month: 'short' })}</span>
               <span className="mt-2 block h-1 overflow-hidden rounded-full bg-current/15">
                 <span className={cn('block h-full rounded-full', on ? 'bg-[#6fe0b2]' : 'bg-green-solid')} style={{ width: `${percent}%` }} />
@@ -424,7 +437,7 @@ function ClassView({ students, markOf, projected, required, onMark }: ViewProps)
                 <motion.span
                   className="absolute inset-y-0 left-0 w-1.5"
                   initial={false}
-                  animate={{ backgroundColor: mark ? FILL[mark] : 'rgba(19,27,51,0.08)' }}
+                  animate={{ backgroundColor: mark ? FILL[mark] : 'rgba(120,135,170,0.25)' }}
                   transition={{ duration: 0.25 }}
                   aria-hidden
                 />
@@ -491,7 +504,7 @@ function RollCall({ students, markOf, projected, required, onMark, onDone }: Vie
 
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || (event.target as HTMLElement).closest('input,select,textarea,[role=dialog]')) return;
+      if (!singleKeysOn() || event.ctrlKey || event.metaKey || event.altKey || (event.target as HTMLElement).closest('input,select,textarea,[role=dialog]')) return;
       const option = KEY_TO_MARK[event.key.toLowerCase()];
       if (option) mark(option);
       if (event.key === 'ArrowLeft') setIndex((value) => Math.max(0, value - 1));
@@ -538,7 +551,7 @@ function RollCall({ students, markOf, projected, required, onMark, onDone }: Vie
             >
               <Avatar name={student.full_name} className="mx-auto h-24 w-24 text-3xl! ring-4 ring-white/15" />
               <p className="mt-5 text-3xl font-semibold tracking-tight">{student.full_name}</p>
-              <p className="mt-1 tabular-nums text-[#b4c0ec]">
+              <p className="mt-1 tabular-nums text-on-deep-soft">
                 {student.institutional_id}, {student.marked ? `${projected(student).now}% so far` : 'first class'}
               </p>
               {student.marked && projected(student).now < required ? <p className="glass mx-auto mt-3 w-fit px-3 py-1 text-xs">Below the required {required}%</p> : null}
@@ -549,7 +562,7 @@ function RollCall({ students, markOf, projected, required, onMark, onDone }: Vie
                 <Check size={40} strokeWidth={2.5} aria-hidden />
               </span>
               <p className="mt-5 text-3xl font-semibold tracking-tight">Roll call finished</p>
-              <button type="button" onClick={onDone} className="mt-3 min-h-11 text-[#b4c0ec] underline underline-offset-4 hover:text-white">
+              <button type="button" onClick={onDone} className="mt-3 min-h-11 text-on-deep-soft underline underline-offset-4 hover:text-white">
                 Review the class
               </button>
             </motion.div>
@@ -571,7 +584,7 @@ function RollCall({ students, markOf, projected, required, onMark, onDone }: Vie
           >
             <span className="h-2.5 w-2.5 rounded-full" style={{ background: FILL[option] }} aria-hidden />
             {LABEL[option]}
-            <kbd className="font-sans text-xs text-[#b4c0ec] max-sm:hidden">{MARK_LETTER[option]}</kbd>
+            <kbd className="font-sans text-xs text-on-deep-soft max-sm:hidden">{MARK_LETTER[option]}</kbd>
           </button>
         ))}
       </div>
@@ -680,7 +693,7 @@ function LivePanel({ students, sessions, active, markOf, projected, required }: 
         <div className="mt-4 flex items-center gap-5">
           <div className="relative h-32 w-32 shrink-0">
             <svg viewBox="0 0 120 120" className="h-full w-full -rotate-90" aria-hidden>
-              <circle cx="60" cy="60" r={radius} fill="none" stroke="rgb(19 27 51 / 0.07)" strokeWidth="13" />
+              <circle cx="60" cy="60" r={radius} fill="none" stroke="var(--track)" strokeWidth="13" />
               {counts.map(({ mark, count }) => {
                 const size = total ? (count / total) * length : 0;
                 const start = offset;
@@ -731,10 +744,10 @@ function LivePanel({ students, sessions, active, markOf, projected, required }: 
             transition={{ duration: 0.3, ease: EASE }}
             aria-label="Below the requirement"
             className="sheet glow p-5"
-            style={{ '--glow': '#e4570f' } as React.CSSProperties}
+            style={{ '--glow': 'var(--color-orange-mark)' } as React.CSSProperties}
           >
             <h2 className="flex items-center gap-2 font-semibold">
-              <AlertTriangle size={18} strokeWidth={1.75} className="text-orange-solid" aria-hidden />
+              <AlertTriangle size={18} strokeWidth={1.75} className="text-orange-mark" aria-hidden />
               Under {required}% after this class
             </h2>
             <ul className="mt-3 space-y-3">

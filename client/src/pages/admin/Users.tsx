@@ -132,7 +132,7 @@ export default function UsersAdminPage() {
               </p>
               <div className="mt-auto flex items-center justify-between gap-2 pt-3">
                 <span className={cn('flex items-center gap-2 text-xs font-medium', off ? 'text-danger' : 'text-green-ink')}>
-                  <span className={cn('h-2 w-2 rounded-full', off ? 'bg-danger' : 'bg-green-solid')} aria-hidden />
+                  <span className={cn('h-2 w-2 rounded-full', off ? 'bg-danger-fill' : 'bg-green-solid')} aria-hidden />
                   {off ? 'Access off' : 'Active'}
                 </span>
                 <span className="flex gap-1">

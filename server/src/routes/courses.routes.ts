@@ -52,20 +52,26 @@ coursesRouter.get(
   '/',
   asyncHandler(async (req, res) => {
     const courses = await courseListFor(req.user!.id, req.user!.role, req.user!.department_id);
+    const attendanceByCourse = new Map(
+      (req.user!.role === 'student'
+        ? await db.all<{ course_id: number; eligible: number; attended: number }>(
+            `SELECT cs.course_id, COUNT(a.id) AS eligible,
+                    SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
+               FROM attendance a
+               JOIN class_sessions cs ON cs.id = a.session_id
+              WHERE a.student_id = ? AND cs.status = 'completed' GROUP BY cs.course_id`,
+            [req.user!.id],
+          )
+        : []
+      ).map((row) => [row.course_id, row]),
+    );
     const enriched = [];
     for (const c of courses) {
       const teachers = c.teachers ? String(c.teachers).split(',') : [];
       const sections = c.section_names ? String(c.section_names).split(',') : [];
       let attendance: { percent: number | null; present: number; eligible: number } | null = null;
       if (req.user!.role === 'student') {
-        const stat = await db.one<{ eligible: number; attended: number | null }>(
-          `SELECT COUNT(a.id) AS eligible,
-                  SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) AS attended
-             FROM attendance a
-             JOIN class_sessions cs ON cs.id = a.session_id
-            WHERE a.student_id = ? AND cs.course_id = ? AND cs.status = 'completed'`,
-          [req.user!.id, c.id],
-        );
+        const stat = attendanceByCourse.get(c.id);
         const eligible = stat?.eligible ?? 0;
         const attended = stat?.attended ?? 0;
         attendance = {

@@ -1,28 +1,15 @@
-import { BookOpenText, MessageCircleQuestion, Quote } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { BookOpenText, MessageCircleQuestion } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { IconChip } from '../components/Tile';
-import { Alert, Button, LoadingBlock, Select, Spinner, Textarea, cn, useAsync } from '../components/ui';
+import { ExchangeView, Question, type Exchange, type Source } from '../components/TutorAnswer';
+import { Alert, Button, LoadingBlock, Select, Spinner, Textarea, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 
 interface Course {
   id: number;
   code: string;
   title: string;
-}
-
-interface Source {
-  document_id: string;
-  title: string;
-  chunk_index: number;
-  snippet: string;
-}
-
-interface Exchange {
-  id: string;
-  question: string;
-  answer: string;
-  sources: Source[];
 }
 
 interface HistoryRow {
@@ -109,7 +96,7 @@ export default function TutorPage() {
           </span>
           <div>
             <h1 className="text-3xl font-semibold leading-tight">Tutor</h1>
-            <p className="mt-1 text-sm text-[#c9d2f4]">
+            <p className="mt-1 text-sm text-on-deep">
               {offline
                 ? 'The tutor is not running right now. The rest of SmartLearn works as usual.'
                 : quotesOnly
@@ -119,7 +106,7 @@ export default function TutorPage() {
           </div>
         </div>
         <label className="w-full sm:w-72">
-          <span className="mb-1 block text-xs text-[#c9d2f4]">Course</span>
+          <span className="mb-1 block text-xs text-on-deep">Course</span>
           <Select className="text-ink" value={courseId ?? ''} onChange={(event) => setChosen(Number(event.target.value))}>
             {(courses.data?.courses ?? []).map((row) => (
               <option key={row.id} value={row.id}>
@@ -144,7 +131,7 @@ export default function TutorPage() {
                         type="button"
                         disabled={offline}
                         onClick={() => void ask(`Explain the main ideas in ${note.title}`)}
-                        className="sheet lift flex min-h-20 w-full items-center gap-4 p-4 text-left font-medium hover:border-violet-solid disabled:text-muted"
+                        className="sheet lift flex min-h-20 w-full items-center gap-4 p-4 text-left font-medium hover:border-violet-mark disabled:text-muted"
                       >
                         <IconChip icon={BookOpenText} tone="violet" />
                         {note.title}
@@ -173,7 +160,7 @@ export default function TutorPage() {
             <div className="space-y-3">
               <Question>{pending}</Question>
               <p className="flex items-center gap-3 text-muted">
-                <Spinner className="text-violet-solid" /> Looking through your {course?.code} notes
+                <Spinner className="text-violet-mark" /> Looking through your {course?.code} notes
               </p>
             </div>
           ) : null}
@@ -210,7 +197,7 @@ export default function TutorPage() {
             type="submit"
             loading={Boolean(pending)}
             disabled={!courseId || offline || question.trim().length < 3}
-            className="enabled:bg-violet-solid! enabled:hover:bg-violet-ink!"
+            className="[--side:#4a1fae] enabled:bg-violet-solid! enabled:bg-none!"
           >
             Ask
           </Button>
@@ -222,75 +209,4 @@ export default function TutorPage() {
       </p>
     </div>
   );
-}
-
-function Question({ children }: { children: string }) {
-  return <p className="ml-auto w-fit max-w-[85%] rounded-2xl rounded-br-md bg-linear-to-b from-[#3f66ec] to-[#2147cf] px-5 py-3 font-medium text-white shadow-lift">{children}</p>;
-}
-
-function ExchangeView({ exchange, label }: { exchange: Exchange; label: string }) {
-  const [open, setOpen] = useState<number | null>(null);
-
-  if (!exchange.sources.length) {
-    return (
-      <article className="space-y-3">
-        <Question>{exchange.question}</Question>
-        <div className="max-w-[42rem] rounded-2xl bg-amber-soft p-5 text-amber-ink">
-          <p className="font-semibold">Your notes do not cover this.</p>
-          <p className="mt-1">Try the words your teacher uses for the topic, or ask your teacher to add notes on it.</p>
-        </div>
-      </article>
-    );
-  }
-
-  return (
-    <article className="space-y-3">
-      <Question>{exchange.question}</Question>
-      <div className="ai-draft max-w-[46rem] p-5 sm:p-6">
-        <p className="mb-3 inline-flex items-center gap-1.5 rounded-full bg-violet-soft px-3 py-1 text-xs font-medium text-violet-ink">
-          <Quote size={14} strokeWidth={2} aria-hidden />
-          {label}
-        </p>
-        <p className="whitespace-pre-wrap leading-[1.75]">
-          <Cited text={exchange.answer} count={exchange.sources.length} onOpen={setOpen} />
-        </p>
-        <h3 className="mt-5 font-semibold">Where this came from</h3>
-        <ol className="mt-2 space-y-2">
-          {exchange.sources.map((source, index) => (
-            <li key={`${source.document_id}-${source.chunk_index}`} className="overflow-hidden rounded-xl border border-rule bg-sheet">
-              <button
-                type="button"
-                aria-expanded={open === index}
-                onClick={() => setOpen(open === index ? null : index)}
-                className={cn('flex min-h-11 w-full items-center gap-3 px-3 py-2 text-left text-sm hover:bg-slate-50', open === index && 'font-medium')}
-              >
-                <span className="grid h-7 w-7 shrink-0 place-items-center rounded-lg bg-violet-solid text-xs font-semibold text-white">{index + 1}</span>
-                {source.title}, part {source.chunk_index + 1}
-              </button>
-              {open === index ? <blockquote className="border-t border-rule px-4 py-3 font-serif text-sm leading-[1.75]">{source.snippet}…</blockquote> : null}
-            </li>
-          ))}
-        </ol>
-      </div>
-    </article>
-  );
-}
-
-/** Turns [1] style markers into buttons that open the quoted note. */
-function Cited({ text, count, onOpen }: { text: string; count: number; onOpen: (index: number) => void }): ReactNode {
-  return text.split(/(\[\d+\])/).map((part, index) => {
-    const number = Number(/^\[(\d+)\]$/.exec(part)?.[1]);
-    if (!number || number > count) return part;
-    return (
-      <button
-        key={index}
-        type="button"
-        onClick={() => onOpen(number - 1)}
-        aria-label={`Show source ${number}`}
-        className="mx-0.5 inline-grid h-6 min-w-6 place-items-center rounded-md bg-violet-soft px-1 text-xs font-semibold text-violet-ink hover:bg-violet-solid hover:text-white"
-      >
-        {number}
-      </button>
-    );
-  });
 }

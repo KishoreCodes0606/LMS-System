@@ -125,14 +125,14 @@ export default function AdminResultsPage() {
           {data && semester ? (
             <Reveal key={`${studentId}-${semester.id}`} className="space-y-5">
               <RevealItem className="deep aurora flex flex-wrap items-center gap-7 rounded-3xl p-6 shadow-float sm:p-7">
-                <div className="rounded-3xl bg-white p-3 text-ink">
+                <div className="rounded-3xl bg-sheet p-3 text-ink shadow-lift">
                   <Gauge percent={Math.round(data.summary?.percentage ?? 0)} tone="amber" size={150}>
                     {data.summary?.total_max_marks ? `${data.summary.total_marks} of ${data.summary.total_max_marks}` : 'No marks'}
                   </Gauge>
                 </div>
                 <div className="min-w-52 flex-1">
                   <h2 className="text-3xl font-semibold leading-tight tracking-tight">{data.student.full_name}</h2>
-                  <p className="mt-1 text-[#c9d2f4]">
+                  <p className="mt-1 text-on-deep">
                     {[data.student.institutional_id, data.student.programme_name, data.student.department_name].filter(Boolean).join(', ')}
                   </p>
                   {data.pending_exams ? (

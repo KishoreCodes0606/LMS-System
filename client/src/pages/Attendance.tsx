@@ -1,5 +1,6 @@
-import { Download } from 'lucide-react';
+import { Download, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { AreaTrend, Gauge } from '../components/charts';
 import { Reveal, RevealItem, Segmented } from '../components/motion';
 import { RegisterStrip } from '../components/RegisterStrip';
@@ -72,10 +73,16 @@ function StudentAttendance() {
     <div>
       <div className="flex flex-wrap items-end justify-between gap-4">
         <h1 className="text-3xl font-semibold">Attendance</h1>
-        <Button variant="secondary" onClick={() => void api.download(`/attendance/me/pdf?${query.toString()}`, 'my-attendance.pdf')}>
-          <Download size={17} aria-hidden />
-          Download PDF
-        </Button>
+        <span className="flex flex-wrap gap-2">
+          <Link to={`/planner${chosen ? `?course=${chosen.course_id}` : ''}`} className="btn btn-plain inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-sm font-medium">
+            <SlidersHorizontal size={17} aria-hidden />
+            Plan ahead
+          </Link>
+          <Button variant="secondary" onClick={() => void api.download(`/attendance/me/pdf?${query.toString()}`, 'my-attendance.pdf')}>
+            <Download size={17} aria-hidden />
+            Download PDF
+          </Button>
+        </span>
       </div>
       <div className="mt-4">
         <Segmented id="course-pill" label="Course" value={courseId} onChange={choose} options={[{ id: 'all', label: 'All courses' }, ...courses.map((course) => ({ id: String(course.course_id), label: course.title }))]} />
@@ -88,14 +95,14 @@ function StudentAttendance() {
       ) : (
         <Reveal className="mt-5 grid gap-5 xl:grid-cols-12">
           <RevealItem className="deep aurora grid items-center gap-6 rounded-3xl p-6 shadow-float sm:grid-cols-[auto_1fr] xl:col-span-5">
-            <div className="rounded-3xl bg-white p-3 text-ink">
+            <div className="rounded-3xl bg-sheet p-3 text-ink shadow-lift">
               <Gauge percent={percent} target={required} size={170}>
                 {present} of {marks.length}
               </Gauge>
             </div>
             <div>
               <p className="text-2xl font-semibold leading-tight tracking-tight">{attendancePlan(present, marks.length, required)}</p>
-              <p className="mt-2 text-sm text-[#c9d2f4]">{chosen ? chosen.title : 'Across all your courses'}. Present and late both count.</p>
+              <p className="mt-2 text-sm text-on-deep">{chosen ? chosen.title : 'Across all your courses'}. Present and late both count.</p>
             </div>
           </RevealItem>
           <RevealItem className="sheet p-5 xl:col-span-7">

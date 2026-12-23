@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { Meter } from '../components/charts';
-import { Reveal, RevealItem } from '../components/motion';
+import { Reveal, RevealItem, Tilt } from '../components/motion';
 import { DateChip, Tile } from '../components/Tile';
 import { StudentToday, StudentTodayError, type StudentDash } from './StudentToday';
 import { useAuth } from '../lib/auth';
@@ -116,16 +116,18 @@ function TeacherView({ data, name }: { data: TeacherDash; name: string }) {
   const lead = teacherLead(data);
   return (
     <Reveal className="space-y-5">
-      <RevealItem className="deep aurora flex flex-wrap items-end justify-between gap-6 rounded-3xl p-6 shadow-float sm:p-8">
+      <RevealItem>
+        <Tilt className="deep aurora flex flex-wrap items-end justify-between gap-6 rounded-3xl p-6 shadow-float sm:p-8">
         <div className="min-w-0">
-          <h1 className="text-lg font-medium text-[#c9d2f4]">Welcome back, {name}</h1>
+          <h1 className="text-lg font-medium text-on-deep">Welcome back, {name}</h1>
           <p className="mt-10 text-sm font-medium text-[#ffcf5c]">Next for you</p>
           <p className="mt-2 max-w-2xl text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl">{lead.title}</p>
-          <p className="mt-3 text-[#c9d2f4]">{lead.detail}</p>
+          <p className="mt-3 text-on-deep">{lead.detail}</p>
         </div>
-        <Link to={lead.to} className="inline-flex min-h-12 items-center rounded-xl bg-white px-7 font-semibold text-[#1b2a78] shadow-[0_12px_30px_-10px_rgb(0_0_0/0.6)] transition hover:-translate-y-0.5 active:scale-[0.97]">
+        <Link to={lead.to} className="btn btn-white inline-flex min-h-12 items-center rounded-xl px-7 font-semibold">
           {lead.action}
         </Link>
+        </Tilt>
       </RevealItem>
 
       <RevealItem className="grid gap-4 sm:grid-cols-2 lg:gap-5 xl:grid-cols-4">

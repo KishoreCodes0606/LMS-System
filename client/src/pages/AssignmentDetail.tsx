@@ -1,6 +1,6 @@
-import { Check, Download } from 'lucide-react';
+import { Check, Download, Lamp } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
-import { useParams } from 'react-router-dom';
+import { Link, useParams } from 'react-router-dom';
 import { Avatar } from '../components/Avatar';
 import { Gauge, Meter } from '../components/charts';
 import { Reveal, RevealItem } from '../components/motion';
@@ -88,26 +88,32 @@ export default function AssignmentDetailPage() {
     <div>
       <BackLink to="/assignments">All assignments</BackLink>
       <DeepPanel>
-        <p className="text-sm text-[#c9d2f4]">
+        <p className="text-sm text-on-deep">
           {assignment.code} {assignment.course_title}, section {assignment.section_name}
         </p>
         <h1 className="mt-2 max-w-3xl text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{assignment.title}</h1>
         <dl className="mt-6 flex flex-wrap gap-x-10 gap-y-4 text-sm">
           <div>
-            <dt className="text-xs text-[#b4c0ec]">Due</dt>
+            <dt className="text-xs text-on-deep-soft">Due</dt>
             <dd className={cn('mt-0.5 font-medium', overdue && !submission && isStudent && 'text-[#ffcf5c]')}>
               {formatDateTime(assignment.due_at)} ({relativeDue(assignment.due_at).toLowerCase()})
             </dd>
           </div>
           <div>
-            <dt className="text-xs text-[#b4c0ec]">Marks</dt>
+            <dt className="text-xs text-on-deep-soft">Marks</dt>
             <dd className="mt-0.5 font-medium">{assignment.max_marks}</dd>
           </div>
           <div>
-            <dt className="text-xs text-[#b4c0ec]">Teacher</dt>
+            <dt className="text-xs text-on-deep-soft">Teacher</dt>
             <dd className="mt-0.5 font-medium">{assignment.teacher_name}</dd>
           </div>
         </dl>
+        {isStudent && !submission ? (
+          <Link to={`/focus?assignment=${assignment.id}`} className="btn btn-white mt-6 inline-flex min-h-11 items-center gap-2 rounded-xl px-5 text-sm font-semibold">
+            <Lamp size={17} aria-hidden />
+            Focus on this
+          </Link>
+        ) : null}
       </DeepPanel>
 
       {message ? <div className="mt-4"><Alert tone={message.tone}>{message.text}</Alert></div> : null}

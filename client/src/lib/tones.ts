@@ -27,13 +27,11 @@ export const SOFT: Record<Tone, string> = {
   sky: 'bg-sky-soft text-sky-ink',
 };
 
-/** The same colours for charts and glows. */
-export const TONE_HEX: Record<Tone, string> = {
-  blue: '#2550e0',
-  orange: '#e4570f',
-  green: '#0b8457',
-  violet: '#7a4df0',
-  pink: '#d6336c',
-  amber: '#f5a80b',
-  sky: '#0b86ab',
-};
+const each = (part: string) =>
+  Object.fromEntries((Object.keys(SOLID) as Tone[]).map((tone) => [tone, `var(--color-${tone}-${part})`])) as Record<Tone, string>;
+
+/** For icons, lines, dots and glows. Changes with the theme. */
+export const MARK = each('mark');
+
+/** For bars and arcs. The same in both themes. */
+export const FILL = each('solid');

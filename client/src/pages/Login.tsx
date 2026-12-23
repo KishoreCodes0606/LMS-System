@@ -69,7 +69,7 @@ export default function LoginPage() {
                 <feature.icon size={20} strokeWidth={1.75} className="mt-0.5 shrink-0 text-[#a9bcff]" aria-hidden />
                 <div>
                   <p className="font-semibold leading-tight">{feature.title}</p>
-                  <p className="mt-0.5 text-xs text-[#c9d2f4]">{feature.text}</p>
+                  <p className="mt-0.5 text-xs text-on-deep">{feature.text}</p>
                 </div>
               </li>
             ))}

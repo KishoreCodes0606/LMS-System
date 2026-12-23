@@ -10,22 +10,19 @@ export interface PaletteLink {
   icon: LucideIcon;
 }
 
-/** Ctrl+K: jump to any page, course or assignment the user can open. */
-export function CommandPalette({ open, onOpenChange, pages }: { open: boolean; onOpenChange: (open: boolean) => void; pages: PaletteLink[] }) {
+export interface PaletteAction {
+  label: string;
+  icon: LucideIcon;
+  /** Other words someone might type. */
+  words?: string;
+  run: () => void;
+}
+
+/** Ctrl+K: do something, or jump to any page, course or assignment the user can open. */
+export default function CommandPalette({ open, onOpenChange, pages, actions }: { open: boolean; onOpenChange: (open: boolean) => void; pages: PaletteLink[]; actions: PaletteAction[] }) {
   const navigate = useNavigate();
   const [courses, setCourses] = useState<Array<{ id: number; code: string; title: string }>>([]);
   const [work, setWork] = useState<Array<{ id: number; title: string; code: string }>>([]);
-
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === 'k' && (event.ctrlKey || event.metaKey)) {
-        event.preventDefault();
-        onOpenChange(!open);
-      }
-    };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
-  }, [open, onOpenChange]);
 
   useEffect(() => {
     if (!open) return;
@@ -43,16 +40,30 @@ export function CommandPalette({ open, onOpenChange, pages }: { open: boolean; o
       open={open}
       onOpenChange={onOpenChange}
       label="Search SmartLearn"
-      overlayClassName="fixed inset-0 z-50 bg-[#0d1330]/50 backdrop-blur-sm"
-      contentClassName="palette fixed left-1/2 top-[12vh] z-50 w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-2xl border border-rule bg-sheet shadow-float"
+      overlayClassName="fixed inset-0 z-50 bg-[#060912]/60"
+      contentClassName="palette fixed left-1/2 top-[12vh] z-50 w-[min(40rem,calc(100vw-2rem))] -translate-x-1/2 overflow-hidden rounded-2xl overlay"
     >
       <div className="flex items-center gap-3 border-b border-rule px-5">
         <Search size={20} strokeWidth={1.75} className="text-muted" aria-hidden />
-        <Command.Input placeholder="Search pages, courses and assignments" className="h-14 w-full bg-transparent outline-none placeholder:text-muted" />
-        <kbd className="rounded-md border border-rule px-1.5 py-0.5 font-sans text-xs text-muted">Esc</kbd>
+        <Command.Input placeholder="Search, or type what you want to do" className="h-14 w-full bg-transparent outline-none placeholder:text-muted" />
+        <kbd className="keycap">Esc</kbd>
       </div>
       <Command.List className="max-h-[52vh] overflow-y-auto p-2">
         <Command.Empty className="px-4 py-10 text-center text-muted">Nothing matches. Try a course code or a page name.</Command.Empty>
+        <Command.Group heading="Do">
+          {actions.map((action) => (
+            <Row
+              key={action.label}
+              icon={action.icon}
+              text={action.label}
+              value={`${action.label} ${action.words ?? ''}`}
+              onSelect={() => {
+                onOpenChange(false);
+                action.run();
+              }}
+            />
+          ))}
+        </Command.Group>
         <Command.Group heading="Pages">
           {pages.map((page) => (
             <Row key={page.to} icon={page.icon} text={page.label} onSelect={() => go(page.to)} />

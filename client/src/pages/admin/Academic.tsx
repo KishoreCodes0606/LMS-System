@@ -137,7 +137,7 @@ export default function AcademicAdminPage() {
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Academic setup</h1>
-            <p className="mt-1 text-[#c9d2f4]">
+            <p className="mt-1 text-on-deep">
               {data.activeSemester ? `Semester ${data.activeSemester.number} of ${data.activeSemester.academic_year} is running.` : 'No semester is running. Choose one below.'}
             </p>
           </div>
@@ -148,9 +148,9 @@ export default function AcademicAdminPage() {
         </div>
         <ul className="mt-6 flex gap-3 overflow-x-auto pb-3 [scrollbar-color:rgb(255_255_255/0.3)_transparent] [scrollbar-width:thin]" aria-label="Semesters">
           {[...data.semesters].sort((a, b) => Number(b.is_active) - Number(a.is_active)).map((semester) => (
-            <li key={semester.id} className={cn('flex w-52 shrink-0 flex-col rounded-2xl p-4', semester.is_active ? 'bg-white text-ink' : 'glass')}>
+            <li key={semester.id} className={cn('flex w-52 shrink-0 flex-col rounded-2xl p-4', semester.is_active ? 'bg-sheet text-ink shadow-lift' : 'glass')}>
               <p className="text-lg font-semibold">Semester {semester.number}</p>
-              <p className={cn('text-xs', semester.is_active ? 'text-muted' : 'text-[#b4c0ec]')}>{semester.academic_year}</p>
+              <p className={cn('text-xs', semester.is_active ? 'text-muted' : 'text-on-deep-soft')}>{semester.academic_year}</p>
               <div className="mt-4 flex items-center justify-between">
                 {semester.is_active ? (
                   <span className="text-sm font-medium text-green-ink">Running now</span>
@@ -160,8 +160,8 @@ export default function AcademicAdminPage() {
                   </button>
                 )}
                 <span className="-mr-2 flex">
-                  <IconButton label={`Edit semester ${semester.number}`} icon={Pencil} onClick={() => setForm({ kind: 'semester', row: semester as unknown as Row })} className={semester.is_active ? undefined : 'text-[#c9d2f4]! hover:bg-white/10!'} />
-                  {semester.is_active ? null : <IconButton label={`Delete semester ${semester.number}`} icon={Trash2} onClick={() => void remove('semester', semester.id, `semester ${semester.number}`)} className="text-[#c9d2f4]! hover:bg-white/10!" />}
+                  <IconButton label={`Edit semester ${semester.number}`} icon={Pencil} onClick={() => setForm({ kind: 'semester', row: semester as unknown as Row })} className={semester.is_active ? undefined : 'text-on-deep! hover:bg-white/10!'} />
+                  {semester.is_active ? null : <IconButton label={`Delete semester ${semester.number}`} icon={Trash2} onClick={() => void remove('semester', semester.id, `semester ${semester.number}`)} className="text-on-deep! hover:bg-white/10!" />}
                 </span>
               </div>
             </li>

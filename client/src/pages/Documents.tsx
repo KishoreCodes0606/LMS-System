@@ -7,7 +7,7 @@ import { IconChip, glow } from '../components/Tile';
 import { Alert, Button, LoadingBlock, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { formatDate } from '../lib/format';
-import { TONE_HEX } from '../lib/tones';
+import { MARK } from '../lib/tones';
 
 interface Resource {
   id: number;
@@ -89,7 +89,7 @@ export default function DocumentsPage() {
 
       <Reveal className="mt-5 grid gap-5 md:grid-cols-2">
         <RevealItem className="sheet glow flex flex-wrap items-center gap-5 p-6" style={glow('amber')}>
-          <Trophy size={26} strokeWidth={1.5} color={TONE_HEX.amber} aria-hidden />
+          <Trophy size={26} strokeWidth={1.5} color={MARK.amber} aria-hidden />
           <div className="min-w-40 flex-1">
             <h2 className="text-lg font-semibold">Result sheet</h2>
             <p className="text-sm text-muted">Your published marks.</p>
@@ -100,7 +100,7 @@ export default function DocumentsPage() {
           </Button>
         </RevealItem>
         <RevealItem className="sheet glow flex flex-wrap items-center gap-5 p-6" style={glow('green')}>
-          <ClipboardCheck size={26} strokeWidth={1.5} color={TONE_HEX.green} aria-hidden />
+          <ClipboardCheck size={26} strokeWidth={1.5} color={MARK.green} aria-hidden />
           <div className="min-w-40 flex-1">
             <h2 className="text-lg font-semibold">Attendance report</h2>
             <p className="text-sm text-muted">Every class marked for you.</p>

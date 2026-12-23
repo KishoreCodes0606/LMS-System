@@ -1,4 +1,4 @@
-import { lazy } from 'react';
+import { Suspense, lazy } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { ConfirmHost } from './components/ConfirmHost';
@@ -32,8 +32,34 @@ const AuditPage = lazy(() => import('./pages/admin/Audit'));
 const AdminResultsPage = lazy(() => import('./pages/admin/Results'));
 const SettingsPage = lazy(() => import('./pages/Settings'));
 const NotificationsPage = lazy(() => import('./pages/Notifications'));
+const PracticePage = lazy(() => import('./pages/Practice'));
+const PulsePage = lazy(() => import('./pages/Pulse'));
+const PulseScreenPage = lazy(() => import('./pages/PulseScreen'));
+const FocusPage = lazy(() => import('./pages/Focus'));
+const PlannerPage = lazy(() => import('./pages/Planner'));
 const ResultSheetPage = lazy(() => import('./pages/ResultSheet'));
 const InsightsPage = lazy(() => import('./pages/Insights'));
+
+/** Fetch the code of a page while the pointer is still on its link. */
+const AHEAD: Record<string, () => Promise<unknown>> = {
+  '/': () => import('./pages/Dashboard'),
+  '/courses': () => import('./pages/Courses'),
+  '/timetable': () => import('./pages/Timetable'),
+  '/attendance': () => import('./pages/Attendance'),
+  '/assignments': () => import('./pages/Assignments'),
+  '/quiz': () => import('./pages/Quiz'),
+  '/tutor': () => import('./pages/Tutor'),
+  '/practice': () => import('./pages/Practice'),
+  '/planner': () => import('./pages/Planner'),
+  '/pulse': () => import('./pages/Pulse'),
+  '/focus': () => import('./pages/Focus'),
+  '/insights': () => import('./pages/Insights'),
+  '/calendar': () => import('./pages/Calendar'),
+};
+document.addEventListener('pointerover', (event) => {
+  const path = (event.target as Element).closest?.('a[href]')?.getAttribute('href')?.split('?')[0];
+  if (path) void AHEAD[path]?.().catch(() => undefined);
+});
 
 function Protected({ roles, children }: { roles?: Role[]; children: ReactElement }) {
   const { user, loading } = useAuth();
@@ -51,6 +77,7 @@ export default function App() {
     <ConfirmHost />
     <Routes>
       <Route path="/login" element={user && !loading ? <Navigate to="/" replace /> : <LoginPage />} />
+      <Route path="/pulse/screen" element={<Protected roles={['teacher', 'hod', 'admin']}><Suspense fallback={<LoadingBlock />}><PulseScreenPage /></Suspense></Protected>} />
       <Route
         element={
           <Protected>
@@ -74,6 +101,10 @@ export default function App() {
         <Route path="/calendar" element={<Protected roles={['student']}><CalendarPage /></Protected>} />
         <Route path="/documents" element={<Protected roles={['student']}><DocumentsPage /></Protected>} />
         <Route path="/history" element={<Protected roles={['student']}><HistoryPage /></Protected>} />
+        <Route path="/practice" element={<Protected roles={['student']}><PracticePage /></Protected>} />
+        <Route path="/pulse" element={<PulsePage />} />
+        <Route path="/focus" element={<Protected roles={['student']}><FocusPage /></Protected>} />
+        <Route path="/planner" element={<Protected roles={['student']}><PlannerPage /></Protected>} />
         <Route path="/results" element={<Protected roles={['student']}><ResultSheetPage /></Protected>} />
         <Route path="/insights" element={<Protected roles={['student']}><InsightsPage /></Protected>} />
         <Route path="/notifications" element={<NotificationsPage />} />

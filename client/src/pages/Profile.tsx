@@ -2,14 +2,17 @@ import { Camera } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { Avatar } from '../components/Avatar';
 import { confirmAction } from '../lib/confirm';
+import { Segmented } from '../components/motion';
 import { DeepPanel } from '../components/parts';
 import { Alert, Button, Field, Input, Textarea } from '../components/ui';
 import { api, setToken } from '../lib/api';
 import { ROLE_LABEL, useAuth } from '../lib/auth';
+import { setTheme, useTheme } from '../lib/theme';
 import { useMyPhoto } from '../lib/usePhoto';
 
 export default function ProfilePage() {
   const { user, refresh } = useAuth();
+  const { choice } = useTheme();
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -150,22 +153,22 @@ export default function ProfilePage() {
           </button>
           <div className="min-w-0 flex-1">
             <h1 className="text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{user.full_name}</h1>
-            <p className="mt-1 break-words text-[#c9d2f4]">
+            <p className="mt-1 break-words text-on-deep">
               {ROLE_LABEL[user.role]}, {user.email}
             </p>
             {user.has_photo ? (
-              <button type="button" onClick={() => void removePhoto()} disabled={photoBusy} className="mt-2 min-h-9 text-sm text-[#c9d2f4] underline-offset-4 hover:text-white hover:underline">
+              <button type="button" onClick={() => void removePhoto()} disabled={photoBusy} className="mt-2 min-h-9 text-sm text-on-deep underline-offset-4 hover:text-white hover:underline">
                 Remove photo
               </button>
             ) : (
-              <p className="mt-2 text-sm text-[#b4c0ec]">Add a PNG, JPEG or WebP photo, up to 2 MB.</p>
+              <p className="mt-2 text-sm text-on-deep-soft">Add a PNG, JPEG or WebP photo, up to 2 MB.</p>
             )}
           </div>
         </div>
         <dl className="mt-7 grid grid-cols-2 gap-x-8 gap-y-4 border-t border-white/15 pt-6 sm:grid-cols-3 lg:grid-cols-4">
           {details.map(([label, value]) => (
             <div key={label} className="min-w-0">
-              <dt className="text-xs text-[#b4c0ec]">{label}</dt>
+              <dt className="text-xs text-on-deep-soft">{label}</dt>
               <dd className="mt-0.5 break-words text-sm font-medium">{value}</dd>
             </div>
           ))}
@@ -278,6 +281,22 @@ export default function ProfilePage() {
             </form>
         </section>
 
+        <div className="space-y-5">
+        <section className="sheet p-6">
+          <h2 className="font-semibold">Appearance</h2>
+          <p className="mb-4 text-xs text-muted">Saved on this device. Printed pages are always light.</p>
+          <Segmented
+            id="theme"
+            label="Theme"
+            value={choice}
+            onChange={setTheme}
+            options={[
+              { id: 'light', label: 'Light' },
+              { id: 'dark', label: 'Dark' },
+              { id: 'device', label: 'Same as device' },
+            ]}
+          />
+        </section>
         <section className="sheet p-6">
           <h2 className="font-semibold">Password</h2>
           <p className="text-xs text-muted">Changing it signs you out on other devices.</p>
@@ -295,6 +314,7 @@ export default function ProfilePage() {
             </Button>
           </form>
         </section>
+        </div>
       </div>
     </div>
   );

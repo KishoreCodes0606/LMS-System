@@ -10,6 +10,7 @@ import { glow } from '../components/Tile';
 import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, Textarea, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { usePauseJumps } from '../lib/shortcuts';
 import { formatDateTime } from '../lib/format';
 import { clearDraft, readDraft, useQuizAutosave, type SaveState } from '../lib/quizAutosave';
 
@@ -200,6 +201,7 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
 
   const quiz = detail.data?.quiz;
   const attempt = detail.data?.attempt ?? null;
+  usePauseJumps(attempt?.status === 'in_progress');
   const { state: saveState, flush } = useQuizAutosave(
     attempt?.status === 'in_progress' ? attempt.id : null,
     useMemo(() => ({ answers, marked }), [answers, marked]),
@@ -240,28 +242,6 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [attempt?.id, attempt?.expires_at, attempt?.status]);
-
-  // Auto-save answers shortly after a change.
-  const savedSnapshot = useRef<string>('');
-  useEffect(() => {
-    // Save marks even when no answer is selected yet.
-    if (!attempt || attempt.status !== 'in_progress') return;
-    const payload = JSON.stringify({
-      answers: Object.entries(answers).map(([questionId, answer]) => ({ question_id: Number(questionId), answer })),
-      marked,
-    });
-    if (payload === savedSnapshot.current) return;
-    const timer = window.setTimeout(() => {
-      savedSnapshot.current = payload;
-      void api
-        .put(`/quiz-attempts/${attempt.id}`, {
-          answers: Object.entries(answers).map(([questionId, answer]) => ({ question_id: Number(questionId), answer })),
-          marked_question_ids: marked,
-        })
-        .catch(() => undefined);
-    }, 700);
-    return () => window.clearTimeout(timer);
-  }, [answers, marked, attempt]);
 
   async function start() {
     setBusy(true);
@@ -323,7 +303,7 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
         {problem ? <Alert>{problem}</Alert> : null}
         <div className="deep aurora mt-2 rounded-3xl p-7 shadow-float sm:p-10">
           <h1 className="text-4xl font-semibold leading-tight tracking-tight">{quiz.title}</h1>
-          {quiz.description ? <p className="mt-3 text-[#c9d2f4]">{quiz.description}</p> : null}
+          {quiz.description ? <p className="mt-3 text-on-deep">{quiz.description}</p> : null}
           <dl className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4">
             {[
               ['Questions', quiz.question_count ?? 0],
@@ -332,20 +312,20 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
               ['Attempts left', Math.max(0, quiz.max_attempts - (detail.data?.attempt_count ?? 0))],
             ].map(([label, value]) => (
               <div key={label} className="glass flex flex-col-reverse p-4">
-                <dt className="text-xs text-[#b4c0ec]">{label}</dt>
+                <dt className="text-xs text-on-deep-soft">{label}</dt>
                 <dd className="text-3xl font-semibold tabular-nums tracking-tight">{value}</dd>
               </div>
             ))}
           </dl>
           {quiz.instructions ? <p className="mt-6 whitespace-pre-wrap leading-relaxed">{quiz.instructions}</p> : null}
-          <p className="mt-6 text-sm text-[#c9d2f4]">
+          <p className="mt-6 text-sm text-on-deep">
             The timer starts when you begin and keeps running if you leave. Closes {formatDateTime(quiz.end_at)}.
           </p>
           <button
             type="button"
             onClick={() => void start()}
             disabled={!quiz.can_start || busy}
-            className="mt-6 inline-flex min-h-12 items-center rounded-xl bg-white px-8 font-semibold text-[#1b2a78] transition hover:-translate-y-0.5 active:scale-[0.97] disabled:translate-y-0 disabled:bg-white/20 disabled:text-white"
+            className="mt-6 btn btn-white inline-flex min-h-12 items-center rounded-xl px-8 font-semibold disabled:bg-white/20 disabled:bg-none disabled:text-white"
           >
             {quiz.can_start ? 'Begin' : 'Not open right now'}
           </button>
@@ -363,7 +343,7 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
         {problem ? <Alert>{problem}</Alert> : null}
         <div className="deep aurora mt-2 flex flex-wrap items-center gap-7 rounded-3xl p-7 shadow-float">
           {visible ? (
-            <div className="rounded-3xl bg-white p-3 text-ink">
+            <div className="rounded-3xl bg-sheet p-3 text-ink shadow-lift">
               <Gauge percent={Math.max(0, Math.round((Number(attempt.score ?? 0) / max) * 100))} tone="violet" size={150}>
                 {attempt.score ?? 0} of {max}
               </Gauge>
@@ -375,7 +355,7 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
           )}
           <div className="min-w-52 flex-1">
             <h1 className="text-3xl font-semibold leading-tight tracking-tight">{quiz.title}</h1>
-            <p className="mt-2 text-[#c9d2f4]">
+            <p className="mt-2 text-on-deep">
               Submitted {attempt.submitted_at ? formatDateTime(attempt.submitted_at) : ''}.
               {visible ? (attempt.status === 'submitted' ? ' Written answers are still being marked.' : '') : ' Your teacher will release the result.'}
             </p>
@@ -395,7 +375,7 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
               const say = (keys: string[]) => keys.map((key) => question.options?.find((option) => option.key === key)?.text ?? (key === 'true' ? 'True' : key === 'false' ? 'False' : key)).join(', ');
               return (
                 <li key={question.id} className="sheet flex gap-4 p-5">
-                  <span className={cn('grid h-8 w-8 shrink-0 place-items-center rounded-full', !correct.length ? 'bg-slate-100 text-muted' : ok ? 'bg-green-soft text-green-ink' : 'bg-[#ffe1e6] text-[#a3142f]')}>
+                  <span className={cn('grid h-8 w-8 shrink-0 place-items-center rounded-full', !correct.length ? 'bg-slate-100 text-muted' : ok ? 'bg-green-soft text-green-ink' : 'bg-red-soft text-red-ink')}>
                     {!correct.length ? index + 1 : ok ? <Check size={16} strokeWidth={2.5} aria-label="Right" /> : <X size={16} strokeWidth={2.5} aria-label="Wrong" />}
                   </span>
                   <div className="min-w-0">
@@ -452,7 +432,7 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
         <p
           role="timer"
           aria-label={`${Math.ceil(remaining / 60)} minutes left`}
-          className={cn('flex items-center gap-2 rounded-lg px-3 py-1.5 text-lg font-semibold tabular-nums', remaining <= 60 ? 'bg-[#ffe1e6] text-[#a3142f]' : 'bg-violet-soft text-violet-ink')}
+          className={cn('flex items-center gap-2 rounded-lg px-3 py-1.5 text-lg font-semibold tabular-nums', remaining <= 60 ? 'bg-red-soft text-red-ink' : 'bg-violet-soft text-violet-ink')}
         >
           <Timer size={18} aria-hidden />
           {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, '0')}
@@ -493,7 +473,7 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
                       key={option.key}
                       className={cn(
                         'flex min-h-14 cursor-pointer items-center gap-4 rounded-xl border px-4 py-3 transition active:scale-[0.99] has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-action',
-                        selected ? 'border-violet-solid bg-violet-soft shadow-[0_6px_18px_-10px_rgb(122_77_240/0.7)]' : 'border-ink/10 hover:border-edge hover:bg-slate-50',
+                        selected ? 'border-violet-mark bg-violet-soft shadow-[0_6px_18px_-10px_rgb(122_77_240/0.7)]' : 'border-ink/10 hover:border-edge hover:bg-slate-50',
                       )}
                     >
                       <input type={multi ? 'checkbox' : 'radio'} name={`q-${question.id}`} checked={selected} onChange={() => setAnswer(question.id, [option.key], multi)} className="sr-only" />
@@ -827,11 +807,11 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
       <div className="deep rounded-3xl p-6 shadow-float sm:p-8">
         <div className="flex flex-wrap items-start justify-between gap-5">
           <div className="min-w-0">
-            <p className="text-sm text-[#c9d2f4]">
+            <p className="text-sm text-on-deep">
               {quiz.code}, section {quiz.section_name}, {quiz.is_published ? 'published' : 'draft'}
             </p>
             <h1 className="mt-1.5 text-3xl font-semibold leading-tight tracking-tight sm:text-4xl">{quiz.title}</h1>
-            <p className="mt-2 text-sm text-[#c9d2f4]">
+            <p className="mt-2 text-sm text-on-deep">
               {formatDateTime(quiz.start_at)} to {formatDateTime(quiz.end_at)}, {quiz.duration_minutes} minutes, {quiz.total_marks} marks
             </p>
           </div>
@@ -857,7 +837,7 @@ function QuizManager({ quizId, canManage, onBack }: { quizId: number; canManage:
               ['Lowest', stats.lowest ?? '–'],
             ].map(([label, value]) => (
               <div key={label} className="glass flex flex-col-reverse p-4">
-                <dt className="text-xs text-[#b4c0ec]">{label}</dt>
+                <dt className="text-xs text-on-deep-soft">{label}</dt>
                 <dd className="text-2xl font-semibold tabular-nums tracking-tight">{value}</dd>
               </div>
             ))}

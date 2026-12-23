@@ -12,7 +12,7 @@ import {
   type TextareaHTMLAttributes,
 } from 'react';
 
-import { SOFT, TONE_HEX, type Tone } from '../lib/tones';
+import { SOFT, MARK, type Tone } from '../lib/tones';
 import { CountUp } from './motion';
 
 export function cn(...values: Array<string | false | null | undefined>): string {
@@ -56,15 +56,15 @@ type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
 export function Button({ variant = 'primary', size = 'md', loading, disabled, className, children, ...props }: ButtonProps) {
   const styles = {
     primary:
-      'bg-linear-to-b from-[#3f66ec] to-[#2147cf] text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.25),0_1px_2px_rgb(19_27_51/0.2),0_8px_18px_-8px_rgb(37_80_224/0.6)] hover:brightness-110 disabled:bg-none disabled:bg-slate-200 disabled:text-slate-500 disabled:shadow-none',
-    secondary: 'border border-slate-300 bg-sheet text-slate-800 shadow-[0_1px_2px_rgb(19_27_51/0.06)] hover:border-edge hover:bg-slate-50 disabled:text-slate-400',
-    ghost: 'text-slate-600 hover:bg-slate-100',
-    danger: 'bg-danger text-white hover:bg-[#b01f3a]',
+      'btn btn-primary',
+    secondary: 'btn btn-plain',
+    ghost: 'text-slate-600 transition-colors duration-150 hover:bg-slate-100 active:bg-slate-200',
+    danger: 'btn btn-danger',
   }[variant];
   return (
     <button
       className={cn(
-        'inline-flex items-center justify-center gap-2 rounded-lg font-medium transition duration-150 active:scale-[0.97] disabled:cursor-not-allowed disabled:active:scale-100',
+        'inline-flex items-center justify-center gap-2 rounded-lg font-medium disabled:cursor-not-allowed',
         size === 'sm' ? 'min-h-9 px-3 py-1 text-xs' : 'min-h-11 px-4 py-2 text-sm',
         styles,
         className,
@@ -98,7 +98,7 @@ export function Badge({
     slate: 'bg-slate-100 text-slate-700',
     green: SOFT.green,
     amber: SOFT.amber,
-    red: 'bg-[#ffe1e6] text-[#a3142f]',
+    red: 'bg-red-soft text-red-ink',
     blue: SOFT.blue,
     purple: SOFT.violet,
   }[tone];
@@ -119,10 +119,10 @@ export function Stat({
   tone?: Tone;
 }) {
   return (
-    <div className="sheet glow min-w-0 p-5" style={{ '--glow': TONE_HEX[tone] } as CSSProperties}>
+    <div className="sheet glow min-w-0 p-5" style={{ '--glow': MARK[tone] } as CSSProperties}>
       <div className="flex items-start justify-between gap-3">
         <p className="text-sm text-muted">{label}</p>
-        {Icon ? <Icon size={20} strokeWidth={1.75} color={TONE_HEX[tone]} aria-hidden className="shrink-0" /> : null}
+        {Icon ? <Icon size={20} strokeWidth={1.75} color={MARK[tone]} aria-hidden className="shrink-0" /> : null}
       </div>
       <p className="mt-2 text-3xl font-semibold tabular-nums tracking-tight">{typeof value === 'number' ? <CountUp value={value} /> : value}</p>
       {hint ? <p className="mt-1 text-xs text-muted">{hint}</p> : null}
@@ -151,7 +151,7 @@ export function Field({
 }
 
 const inputClass =
-  'min-h-11 w-full rounded-lg border border-edge/70 bg-sheet px-3 py-2 text-sm text-slate-900 shadow-[inset_0_1px_2px_rgb(19_27_51/0.05)] transition placeholder:text-slate-500 hover:border-edge';
+  'min-h-11 w-full rounded-lg well border border-edge/90 px-3 py-2 text-sm text-ink transition-colors placeholder:text-muted hover:border-edge focus:border-action';
 
 export function Input(props: InputHTMLAttributes<HTMLInputElement>) {
   return <input {...props} className={cn(inputClass, props.className)} />;
@@ -177,10 +177,10 @@ export function EmptyState({ title, description, action }: { title: string; desc
 
 export function Alert({ tone = 'red', children }: { tone?: 'red' | 'green' | 'amber' | 'blue'; children: ReactNode }) {
   const tones = {
-    red: 'border-[#ffc2cc] bg-[#fff0f2] text-[#a3142f]',
-    green: 'border-[#a6e3c6] bg-green-soft text-green-ink',
-    amber: 'border-[#f5d480] bg-amber-soft text-amber-ink',
-    blue: 'border-brand-200 bg-blue-soft text-blue-ink',
+    red: 'border-red-ink/25 bg-red-soft text-red-ink',
+    green: 'border-green-ink/25 bg-green-soft text-green-ink',
+    amber: 'border-amber-ink/25 bg-amber-soft text-amber-ink',
+    blue: 'border-blue-ink/25 bg-blue-soft text-blue-ink',
   }[tone];
   return (
     <div role={tone === 'red' ? 'alert' : 'status'} className={cn('rounded-xl border px-4 py-2.5 text-sm', tones)}>
@@ -233,9 +233,9 @@ export function Modal({
       onOpenChange={(isOpen) => {
         if (!isOpen) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#0d1330]/50 p-4 backdrop-blur-sm sm:items-center"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-[#060912]/60 p-4 sm:items-center"
     >
-      <AriaModal className={cn('w-full rounded-2xl border border-rule bg-sheet shadow-float', width)}>
+      <AriaModal className={cn('overlay w-full rounded-2xl', width)}>
         <Dialog className="outline-none">
           <div className="flex items-center justify-between gap-3 border-b border-rule px-5 py-3">
             <Heading slot="title" className="text-base font-semibold text-ink">

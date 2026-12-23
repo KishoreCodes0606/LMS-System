@@ -68,7 +68,7 @@ export default function CoursesPage() {
                   <span aria-hidden className="absolute -bottom-7 -right-2 select-none text-[7.5rem] font-bold leading-none tracking-tighter text-white/8 transition-transform duration-500 group-hover:-translate-y-2">
                     {course.code.replace(/\D/g, '')}
                   </span>
-                  <p className="flex items-center justify-between text-sm text-[#c9d2f4]">
+                  <p className="flex items-center justify-between text-sm text-on-deep">
                     {course.code}
                     <ArrowUpRight size={18} strokeWidth={1.75} className="transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" aria-hidden />
                   </p>

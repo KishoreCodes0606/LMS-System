@@ -1,7 +1,7 @@
 @import "tailwindcss";
 @import "@fontsource-variable/geist/index.css";
-@import "@fontsource-variable/anek-devanagari/standard.css";
-@import "@fontsource-variable/anek-bangla/standard.css";
+@import "@fontsource-variable/anek-devanagari/index.css";
+@import "@fontsource-variable/anek-bangla/index.css";
 @import "@fontsource-variable/noto-serif/index.css";
 @import "@fontsource-variable/noto-serif-devanagari/index.css";
 @import "@fontsource-variable/noto-serif-bengali/index.css";
@@ -12,31 +12,56 @@
  */
 :root {
   --desk: #eef1f8;
+  --well: #f4f6fb;
+  --track: #e2e7f2;
   --sheet: #ffffff;
+  --raised: #ffffff;
+  --overlay: #ffffff;
   --ink: #131b33;
   --muted: #55607a;
   --rule: #e4e8f2;
-  --edge: #8290ab;
+  --edge: #76839f;
+  --line: rgb(19 27 51 / 0.08);
   --action: #2550e0;
   --danger: #d92d4b;
   --success: #0b6b46;
   --warning: #9a4a00;
+
+  /*
+   * One lamp, directly above. Shadows fall straight down, top edges catch the light,
+   * bottom edges lose it, and wells do the opposite. e1 card, e2 raised, e3 overlay.
+   */
+  --e1: inset 0 1px 0 #fff, inset 0 -1px 0 rgb(19 27 51 / 0.05), 0 1px 1px rgb(19 27 51 / 0.05), 0 3px 6px -1px rgb(19 27 51 / 0.06), 0 14px 28px -14px rgb(19 27 51 / 0.2);
+  --e2: inset 0 1px 0 #fff, inset 0 -1px 0 rgb(19 27 51 / 0.06), 0 2px 3px rgb(19 27 51 / 0.06), 0 10px 18px -6px rgb(19 27 51 / 0.12), 0 28px 44px -20px rgb(19 27 51 / 0.3);
+  --e3: 0 4px 8px rgb(19 27 51 / 0.08), 0 32px 64px -16px rgb(19 27 51 / 0.38);
+  --in: inset 0 1px 2px rgb(19 27 51 / 0.14), inset 0 3px 6px -2px rgb(19 27 51 / 0.08), 0 1px 0 #fff;
+  --deep: linear-gradient(180deg, #1f2d80 0%, #151e50 45%, #0d1330 100%);
 }
 
 @theme inline {
   --color-desk: var(--desk);
   --color-sheet: var(--sheet);
+  --color-well: var(--well);
+  --color-track: var(--track);
+  --color-raised: var(--raised);
+  --color-overlay: var(--overlay);
   --color-ink: var(--ink);
   --color-muted: var(--muted);
   --color-rule: var(--rule);
   --color-edge: var(--edge);
+  --color-line: var(--line);
   --color-action: var(--action);
   --color-danger: var(--danger);
   --color-success: var(--success);
   --color-warning: var(--warning);
+  /* Written as references: a fixed value here would be baked into each class. */
+  --shadow-lift: var(--e1);
+  --shadow-float: var(--e2);
+  --shadow-well: var(--in);
 }
 
-@theme {
+/* static: charts read these by name, so all of them must be written out. */
+@theme static {
   --font-sans: "Geist Variable", "Anek Devanagari Variable", "Anek Bangla Variable", "Segoe UI", system-ui, sans-serif;
   --font-serif: "Noto Serif Variable", "Noto Serif Devanagari Variable", "Noto Serif Bengali Variable", Georgia, serif;
 
@@ -50,29 +75,41 @@
   --radius-xl: 12px;
   --radius-2xl: 20px;
 
-  /* Layered shadows: a contact edge, then a wide soft drop tinted with the ink colour. */
-  --shadow-lift: 0 1px 1px rgb(19 27 51 / 0.04), 0 2px 4px rgb(19 27 51 / 0.04), 0 12px 28px -14px rgb(19 27 51 / 0.18);
-  --shadow-float: 0 2px 4px rgb(19 27 51 / 0.06), 0 24px 48px -16px rgb(19 27 51 / 0.32);
+  /* Fills that carry white text keep the same value in both themes. */
+  --color-action-fill: #2550e0;
+  --color-danger-fill: #d92d4b;
+  --color-on-deep: #c9d2f4;
+  --color-on-deep-soft: #c0caf0;
+  --color-red-soft: #ffe1e6;
+  --color-red-ink: #a3142f;
 
+  /* solid: behind white text. mark: icons, lines and dots. soft and ink: tinted chips. */
   --color-blue-solid: #2550e0;
+  --color-blue-mark: #2550e0;
   --color-blue-soft: #e5ecff;
   --color-blue-ink: #1b3bb0;
-  --color-orange-solid: #e4570f;
+  --color-orange-solid: #c9480a;
+  --color-orange-mark: #c9480a;
   --color-orange-soft: #ffe9dd;
   --color-orange-ink: #9c360b;
   --color-green-solid: #0b8457;
+  --color-green-mark: #0b8457;
   --color-green-soft: #d8f5e7;
   --color-green-ink: #0a6241;
   --color-violet-solid: #7a4df0;
+  --color-violet-mark: #7a4df0;
   --color-violet-soft: #ede7ff;
   --color-violet-ink: #5527c4;
   --color-pink-solid: #d6336c;
+  --color-pink-mark: #d6336c;
   --color-pink-soft: #ffe3ee;
   --color-pink-ink: #a31a51;
   --color-amber-solid: #f5a80b;
+  --color-amber-mark: #b87700;
   --color-amber-soft: #fff0c7;
   --color-amber-ink: #744b00;
-  --color-sky-solid: #0b86ab;
+  --color-sky-solid: #0a7a9c;
+  --color-sky-mark: #0a7a9c;
   --color-sky-soft: #d9f3fb;
   --color-sky-ink: #075f7a;
 
@@ -97,6 +134,120 @@
   --color-brand-700: #1b3bb0;
   --color-brand-800: #17318f;
   --color-brand-900: #142a75;
+}
+
+/* Every slider sits in the same sunken groove and has a raised thumb. */
+input[type="range"] {
+  appearance: none;
+  background: transparent;
+}
+
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 10px;
+  border-radius: 99px;
+  background: var(--track);
+  box-shadow: var(--in);
+}
+
+input[type="range"]::-moz-range-track {
+  height: 10px;
+  border-radius: 99px;
+  background: var(--track);
+  box-shadow: var(--in);
+}
+
+input[type="range"]::-webkit-slider-thumb {
+  appearance: none;
+  width: 24px;
+  height: 24px;
+  margin-top: -7px;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(#6f93ff, #2147cf);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 2px 0 #17318f, 0 4px 8px rgb(0 0 0 / 0.3);
+}
+
+input[type="range"]::-moz-range-thumb {
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 50%;
+  background: linear-gradient(#6f93ff, #2147cf);
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.45), 0 2px 0 #17318f, 0 4px 8px rgb(0 0 0 / 0.3);
+}
+
+/* On near-black a shadow barely shows, so height is a lighter surface with a bright top edge. */
+@media screen {
+  :root[data-theme="dark"] {
+    color-scheme: dark;
+    --desk: #0a0f1e;
+    --well: #0d1325;
+    --track: #0a0f1e;
+    --sheet: #151c31;
+    --raised: #1d2640;
+    --overlay: #25304f;
+    --ink: #e9edfa;
+    --muted: #a3aec9;
+    --rule: #27314d;
+    --edge: #7381a3;
+    --line: rgb(255 255 255 / 0.07);
+    --action: #93abff;
+    --danger: #ff8a9b;
+    --success: #5fd6a2;
+    --warning: #ffb766;
+    --e1: inset 0 1px 0 rgb(255 255 255 / 0.09), inset 0 -1px 0 rgb(0 0 0 / 0.35), 0 1px 2px rgb(0 0 0 / 0.5), 0 14px 28px -14px rgb(0 0 0 / 0.7);
+    --e2: inset 0 1px 0 rgb(255 255 255 / 0.14), inset 0 -1px 0 rgb(0 0 0 / 0.4), 0 4px 8px rgb(0 0 0 / 0.45), 0 28px 44px -18px rgb(0 0 0 / 0.8);
+    --e3: inset 0 1px 0 rgb(255 255 255 / 0.16), 0 32px 64px -12px rgb(0 0 0 / 0.85);
+    --in: inset 0 1px 3px rgb(0 0 0 / 0.6), 0 1px 0 rgb(255 255 255 / 0.06);
+    --deep: linear-gradient(180deg, #2a3a94 0%, #1a2460 45%, #121a40 100%);
+
+    --color-blue-mark: #7d9bff;
+    --color-blue-soft: #1c2a5a;
+    --color-blue-ink: #b9c8ff;
+    --color-orange-mark: #ff8f55;
+    --color-orange-soft: #43230f;
+    --color-orange-ink: #ffc09a;
+    --color-green-mark: #3fcb93;
+    --color-green-soft: #0e3a2a;
+    --color-green-ink: #8fe6bf;
+    --color-violet-mark: #ab90ff;
+    --color-violet-soft: #2d2358;
+    --color-violet-ink: #cfc0ff;
+    --color-pink-mark: #ff82ae;
+    --color-pink-soft: #471c31;
+    --color-pink-ink: #ffb5cf;
+    --color-amber-mark: #f7bb3d;
+    --color-amber-soft: #3d2c08;
+    --color-amber-ink: #ffd982;
+    --color-sky-mark: #4cc3e4;
+    --color-sky-soft: #0d3544;
+    --color-sky-ink: #9be0f3;
+    --color-red-soft: #481a25;
+    --color-red-ink: #ffb3be;
+
+    --color-slate-50: #1a2239;
+    --color-slate-100: #212b46;
+    --color-slate-200: #28324f;
+    --color-slate-300: #3a4768;
+    --color-slate-400: #94a0bd;
+    --color-slate-500: #a3aec9;
+    --color-slate-600: #b4bed6;
+    --color-slate-700: #c3cce2;
+    --color-slate-800: #d9dff0;
+    --color-slate-900: #e9edfa;
+    --color-brand-50: #1a2444;
+    --color-brand-100: #1c2a5a;
+    --color-brand-200: #2b3d7e;
+    --color-brand-500: #93abff;
+    --color-brand-600: #93abff;
+    --color-brand-700: #b9c8ff;
+    --color-brand-800: #b9c8ff;
+  }
+}
+
+.theme-switching,
+.theme-switching * {
+  transition: none !important;
 }
 
 html {
@@ -125,6 +276,10 @@ h3 {
   line-height: 1.7;
 }
 
+select {
+  color-scheme: inherit;
+}
+
 *:focus-visible {
   outline: 2px solid var(--action);
   outline-offset: 2px;
@@ -142,19 +297,97 @@ h3 {
 @layer components {
   .sheet {
     min-width: 0;
-    background: var(--sheet);
-    border: 1px solid rgb(19 27 51 / 0.07);
+    background: linear-gradient(var(--sheet), color-mix(in srgb, var(--sheet) 97%, var(--desk)));
+    border: 1px solid var(--line);
     border-radius: var(--radius-2xl);
-    box-shadow: var(--shadow-lift);
+    box-shadow: var(--e1);
     /* clip, not hidden: sticky bars inside a card still follow the page. */
     overflow: clip;
   }
 
-  /* A soft glow of the card's own colour in one corner, so white cards are not flat. */
+  /* Light of the card's own colour, falling from the lamp above it. */
   .glow {
     background:
-      radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--glow) 13%, transparent), transparent 62%),
+      radial-gradient(90% 70% at 50% 0, color-mix(in srgb, var(--glow) 11%, transparent), transparent 70%),
       var(--sheet);
+  }
+
+  /* Sunken: inputs, grooves, trays. */
+  .well {
+    background: var(--well);
+    box-shadow: var(--in);
+  }
+
+  .track {
+    background: var(--track);
+    box-shadow: var(--in);
+  }
+
+  .overlay {
+    background: var(--overlay);
+    border: 1px solid var(--line);
+    box-shadow: var(--e3);
+  }
+
+  /* A button has a visible side. Pressing it hides the side: the travel is the depth. */
+  .btn {
+    --hi: rgb(255 255 255 / 0.28);
+    --side: #17318f;
+    box-shadow: inset 0 1px 0 var(--hi), 0 2px 0 var(--side), 0 4px 8px -2px rgb(0 0 0 / 0.22);
+    transition:
+      transform 0.12s ease-out,
+      box-shadow 0.12s ease-out,
+      background-color 0.12s ease-out;
+  }
+
+  .btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: inset 0 1px 0 var(--hi), 0 3px 0 var(--side), 0 8px 14px -4px rgb(0 0 0 / 0.26);
+  }
+
+  .btn:active:not(:disabled) {
+    transform: translateY(2px);
+    box-shadow: inset 0 2px 3px rgb(0 0 0 / 0.28), 0 0 0 var(--side);
+  }
+
+  .btn:disabled {
+    box-shadow: none;
+  }
+
+  .btn-primary {
+    background: linear-gradient(#3f66ec, #2147cf);
+    color: #fff;
+  }
+
+  .btn-plain {
+    --hi: rgb(255 255 255 / 0.1);
+    --side: color-mix(in srgb, var(--edge) 75%, var(--sheet));
+    background: var(--raised);
+    border: 1px solid color-mix(in srgb, var(--edge) 75%, var(--sheet));
+    color: var(--ink);
+  }
+
+  .btn-danger {
+    --hi: rgb(255 255 255 / 0.25);
+    --side: #8a1630;
+    background: linear-gradient(#d92d4b, #c22843);
+    color: #fff;
+  }
+
+  /* On a deep panel, in both themes. */
+  .btn-white {
+    --hi: #fff;
+    --side: #93a2dc;
+    background: linear-gradient(#fff, #e6ebfb);
+    color: #1b2a78;
+  }
+
+  .btn-primary:disabled,
+  .btn-plain:disabled,
+  .btn-danger:disabled {
+    background: var(--color-slate-200);
+    border-color: transparent;
+    color: var(--color-slate-500);
   }
 
   .lift {
@@ -165,17 +398,28 @@ h3 {
 
   .lift:hover {
     transform: translateY(-3px);
-    box-shadow: var(--shadow-float);
+    box-shadow: var(--e2);
   }
 
-  /* The deep surface: navigation, the lead tile and the sign-in panel. */
+  .lift:active {
+    transform: translateY(0);
+    box-shadow: var(--e1);
+  }
+
+  /* The deep surface: navigation, the lead tile and the sign-in panel. Dark in both themes. */
   .deep {
+    --e2: inset 0 1px 0 rgb(255 255 255 / 0.22), inset 0 -1px 0 rgb(0 0 0 / 0.35), 0 2px 4px rgb(8 12 30 / 0.2), 0 28px 44px -20px rgb(8 12 30 / 0.6);
     min-width: 0;
     position: relative;
     isolation: isolate;
     overflow: hidden;
     color: #fff;
-    background: linear-gradient(150deg, #0d1330 0%, #141c4a 55%, #1b2a78 100%);
+    background: var(--deep);
+    box-shadow: var(--e2);
+  }
+
+  .deep :focus-visible {
+    outline-color: #fff;
   }
 
   .deep::before,
@@ -187,17 +431,75 @@ h3 {
   }
 
   .deep::before {
-    inset: -14rem -12rem auto auto;
+    inset: -22rem auto auto 50%;
     width: 38rem;
     height: 38rem;
-    background: radial-gradient(closest-side, rgb(72 120 255 / 0.62), transparent);
+    margin-left: -19rem;
+    background: radial-gradient(closest-side, rgb(72 120 255 / 0.28), transparent);
   }
 
   .deep::after {
     inset: auto auto -18rem 8%;
     width: 34rem;
     height: 34rem;
-    background: radial-gradient(closest-side, rgb(134 84 255 / 0.5), transparent);
+    background: radial-gradient(closest-side, rgb(134 84 255 / 0.3), transparent);
+  }
+
+  /* The light that follows a tilting panel. Moved by transform only. */
+  .sheen {
+    position: absolute;
+    inset: -50%;
+    pointer-events: none;
+    opacity: 0;
+    background: radial-gradient(closest-side, rgb(255 255 255 / 0.18), transparent);
+  }
+
+  /* Focus mode: a darker room, and one still pool of light on the work. */
+  .lamp {
+    background: radial-gradient(60rem 34rem at 50% -6rem, rgb(255 255 255 / 0.75), transparent 70%);
+  }
+
+  .dark-room {
+    background: #d3d9e8;
+  }
+
+  :root[data-theme="dark"] .dark-room {
+    background: #060912;
+  }
+
+  :root[data-theme="dark"] .lamp {
+    background: radial-gradient(60rem 34rem at 50% -6rem, rgb(130 155 255 / 0.16), transparent 70%);
+  }
+
+  /* A key you can press. */
+  .keycap {
+    display: inline-grid;
+    min-width: 1.75rem;
+    height: 1.75rem;
+    place-items: center;
+    padding: 0 0.45rem;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: linear-gradient(var(--raised), color-mix(in srgb, var(--raised) 92%, var(--edge)));
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.2), 0 2px 0 color-mix(in srgb, var(--edge) 55%, var(--sheet)), 0 3px 5px rgb(0 0 0 / 0.14);
+    font-family: var(--font-sans);
+    font-size: var(--text-xs);
+    font-weight: 500;
+    color: var(--ink);
+  }
+
+  /* The header is solid, with a short fade so content does not end on a hard line. */
+  .page-header {
+    background: var(--desk);
+  }
+
+  .page-header::after {
+    content: "";
+    position: absolute;
+    inset: 100% 0 auto;
+    height: 12px;
+    pointer-events: none;
+    background: linear-gradient(var(--desk), transparent);
   }
 
   /* Only the lead tile moves, and only by transform, which costs no repaint. */
@@ -214,8 +516,9 @@ h3 {
 
   .glass {
     background: rgb(255 255 255 / 0.09);
-    border: 1px solid rgb(255 255 255 / 0.14);
+    border: 1px solid rgb(255 255 255 / 0.12);
     border-radius: 14px;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.14), 0 6px 14px -8px rgb(0 0 0 / 0.45);
   }
 
   .palette [cmdk-input] {
@@ -230,9 +533,16 @@ h3 {
 
   /* AI output is never styled like a record: dashed violet edge, always with a label. */
   .ai-draft {
-    background: #f9f7ff;
-    border: 1.5px dashed #a78cf5;
+    background: color-mix(in srgb, var(--color-violet-soft) 35%, var(--sheet));
+    border: 1.5px dashed color-mix(in srgb, var(--color-violet-mark) 65%, transparent);
     border-radius: var(--radius-2xl);
+  }
+}
+
+@media (max-width: 767px) {
+  .aurora::before,
+  .aurora::after {
+    animation: none;
   }
 }
 

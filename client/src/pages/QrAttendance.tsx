@@ -106,7 +106,7 @@ function StaffQr({ canRun }: { canRun: boolean }) {
             </span>
             <div>
               <p className="text-2xl font-semibold tracking-tight">{available.length ? 'Ready when your class is' : 'No class is waiting'}</p>
-              <p className="text-sm text-[#c9d2f4]">{available.length ? 'Codes change every minute, so an old photo of one stops working.' : 'Add a class in the attendance register first.'}</p>
+              <p className="text-sm text-on-deep">{available.length ? 'Codes change every minute, so an old photo of one stops working.' : 'Add a class in the attendance register first.'}</p>
             </div>
           </div>
           <Button variant="secondary" onClick={() => setStartOpen(true)} disabled={!available.length}>
@@ -299,7 +299,7 @@ function LiveCheckIn({ sessionId, onClose }: { sessionId: number; onClose: () =>
                 <LoadingBlock label="Making the code" />
               )}
             </div>
-            <p className="mt-5 text-center text-sm text-[#c9d2f4]">Or type this code</p>
+            <p className="mt-5 text-center text-sm text-on-deep">Or type this code</p>
             <p className="text-center text-5xl font-semibold tabular-nums tracking-[0.18em]" aria-label={code?.split('').join(' ')}>
               {code ?? '······'}
             </p>
@@ -320,13 +320,13 @@ function LiveCheckIn({ sessionId, onClose }: { sessionId: number; onClose: () =>
         ) : null}
 
         <div className="flex min-w-0 flex-col">
-          <p className="text-sm text-[#c9d2f4]">
+          <p className="text-sm text-on-deep">
             {formatDate(data.class_session.session_date)}
             {data.class_session.start_time ? `, ${data.class_session.start_time}` : ''}
           </p>
           <p className="mt-1 text-6xl font-semibold tabular-nums leading-none tracking-tight">
             <CountUp value={inClass.length} />
-            <span className="text-3xl font-normal text-[#b4c0ec]"> of {total} here</span>
+            <span className="text-3xl font-normal text-on-deep-soft"> of {total} here</span>
           </p>
           <Meter percent={total ? (inClass.length / total) * 100 : 0} tone="green" className="mt-5 bg-white/15" />
 
@@ -342,7 +342,7 @@ function LiveCheckIn({ sessionId, onClose }: { sessionId: number; onClose: () =>
             </AnimatePresence>
           </ul>
           {data.pending.length || absent.length ? (
-            <p className="mt-6 text-sm text-[#c9d2f4]">
+            <p className="mt-6 text-sm text-on-deep">
               {data.pending.length ? 'Not here yet: ' : 'Absent: '}
               {[...data.pending, ...absent].map((row) => row.full_name).join(', ')}
             </p>
@@ -353,7 +353,7 @@ function LiveCheckIn({ sessionId, onClose }: { sessionId: number; onClose: () =>
                 Finish check-in
               </Button>
             ) : (
-              <p className="text-sm text-[#c9d2f4]">{data.session.status === 'open' ? 'This check-in is open.' : 'This check-in is finished.'}</p>
+              <p className="text-sm text-on-deep">{data.session.status === 'open' ? 'This check-in is open.' : 'This check-in is finished.'}</p>
             )}
           </div>
         </div>
@@ -497,12 +497,12 @@ function StudentCheckIn() {
                   <Check size={48} strokeWidth={2.5} aria-hidden />
                 </motion.span>
                 <p className="mt-6 text-3xl font-semibold tracking-tight">You are present</p>
-                <p className="mt-1 text-[#c9d2f4]">Recorded for {message}.</p>
+                <p className="mt-1 text-on-deep">Recorded for {message}.</p>
               </motion.div>
             ) : (
               <motion.div key="form" exit={{ opacity: 0 }}>
                 <h1 className="text-3xl font-semibold tracking-tight">Check in to class</h1>
-                <p className="mt-1.5 text-[#c9d2f4]">Scan the code on the board, or type the six characters under it.</p>
+                <p className="mt-1.5 text-on-deep">Scan the code on the board, or type the six characters under it.</p>
                 {error ? <div className="mt-4"><Alert>{error}</Alert></div> : null}
 
                 <form
@@ -534,7 +534,7 @@ function StudentCheckIn() {
                   <button
                     type="submit"
                     disabled={busy || typed.length < CODE_LENGTH}
-                    className="mt-5 min-h-12 w-full rounded-xl bg-white font-semibold text-[#1b2a78] transition active:scale-[0.98] disabled:bg-white/15 disabled:text-[#c9d2f4]"
+                    className="mt-5 min-h-12 w-full rounded-xl bg-white font-semibold text-[#1b2a78] transition active:scale-[0.98] disabled:bg-white/15 disabled:text-on-deep"
                   >
                     {busy ? 'Checking in' : 'Check in'}
                   </button>

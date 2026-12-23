@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
+import { Slider } from '../components/parts';
 import { Alert, Button, Field, Input, LoadingBlock, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 
@@ -106,9 +107,9 @@ export default function SettingsPage() {
 
       <section className="sheet mt-4">
         <div className="deep p-6">
-          <p className="text-xs text-[#b4c0ec]">How it looks on documents</p>
+          <p className="text-xs text-on-deep-soft">How it looks on documents</p>
           <p className="mt-2 text-2xl font-semibold leading-tight tracking-tight">{draft.institution_name || 'Institution name'}</p>
-          <p className="text-[#c9d2f4]">{draft.institution_location}</p>
+          <p className="text-on-deep">{draft.institution_location}</p>
         </div>
         <div className="grid gap-5 p-6 sm:grid-cols-2">{FIELDS.slice(0, 3).map(input)}</div>
       </section>
@@ -117,17 +118,17 @@ export default function SettingsPage() {
         <h2 className="font-semibold">Required attendance</h2>
         <div className="mt-4 grid items-center gap-6 sm:grid-cols-[auto_1fr]">
           <p className="text-6xl font-semibold tabular-nums leading-none tracking-tight">{draft.attendance_warning_percent}%</p>
-          <label className="block">
-            <span className="text-sm text-muted">Students under this see how many classes they need to attend.</span>
-            <input
-              type="range"
+          <div>
+            <p className="text-sm text-muted">Students under this see how many classes they need to attend.</p>
+            <Slider
+              label="Required attendance, percent"
               min={40}
               max={100}
               value={draft.attendance_warning_percent}
-              onChange={(event) => setDraft({ ...draft, attendance_warning_percent: Number(event.target.value) })}
-              className="mt-3 h-8 w-full accent-[var(--action)]"
+              onChange={(percent) => setDraft({ ...draft, attendance_warning_percent: percent })}
+              className="mt-1"
             />
-          </label>
+          </div>
         </div>
       </section>
 
@@ -137,7 +138,7 @@ export default function SettingsPage() {
       </section>
 
       <p className="mt-5 text-sm text-muted">Database access, signing keys and AI keys are set on the server and never appear in the browser.</p>
-      <div className={cn('sticky bottom-20 z-10 mt-5 flex justify-end gap-2 rounded-2xl p-3 transition lg:bottom-4', changed && 'bg-sheet shadow-float')}>
+      <div className={cn('sticky bottom-4 z-10 mt-5 flex justify-end gap-2 rounded-2xl p-3 transition', changed && 'bg-sheet shadow-float')}>
         {changed ? (
           <Button type="button" variant="secondary" onClick={() => setDraft(data!.settings)}>
             Undo changes

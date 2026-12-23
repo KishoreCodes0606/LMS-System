@@ -6,7 +6,7 @@ import { SPRING, Segmented } from '../components/motion';
 import { IconButton } from '../components/parts';
 import { Alert, Button, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
-import { SOFT, TONE_HEX, type Tone } from '../lib/tones';
+import { SOFT, MARK, type Tone } from '../lib/tones';
 
 interface Event {
   id: string;
@@ -124,9 +124,9 @@ export default function CalendarPage() {
             type="button"
             aria-pressed={type === value}
             onClick={() => setType(value)}
-            className={cn('flex min-h-9 items-center gap-2 rounded-full border px-3.5 text-sm transition', type === value ? 'border-ink bg-ink text-white' : 'border-ink/10 bg-sheet text-muted hover:border-edge hover:text-ink')}
+            className={cn('flex min-h-9 items-center gap-2 rounded-full border px-3.5 text-sm transition', type === value ? 'border-ink bg-ink text-sheet' : 'border-ink/10 bg-sheet text-muted hover:border-edge hover:text-ink')}
           >
-            {value ? <span className="h-2 w-2 rounded-full" style={{ background: TONE_HEX[TYPE_TONE[value]] }} aria-hidden /> : null}
+            {value ? <span className="h-2 w-2 rounded-full" style={{ background: MARK[TYPE_TONE[value]] }} aria-hidden /> : null}
             {value ? TYPE_LABEL[value] : 'Everything'}
           </button>
         ))}
@@ -164,10 +164,10 @@ export default function CalendarPage() {
                   )}
                 >
                   {selected === key ? <motion.span layoutId="picked-day" transition={SPRING} className="pointer-events-none absolute inset-0.5 rounded-xl ring-2 ring-action" /> : null}
-                  <span className={cn('grid h-7 w-7 place-items-center rounded-full text-sm tabular-nums', key === todayKey && 'bg-action font-semibold text-white')}>{day.getDate()}</span>
+                  <span className={cn('grid h-7 w-7 place-items-center rounded-full text-sm tabular-nums', key === todayKey && 'bg-action-fill font-semibold text-white')}>{day.getDate()}</span>
                   <span className="flex flex-wrap gap-1 md:hidden" aria-hidden>
                     {dayEvents.slice(0, 4).map((event) => (
-                      <span key={event.id} className="h-1.5 w-1.5 rounded-full" style={{ background: TONE_HEX[TYPE_TONE[event.type]] }} />
+                      <span key={event.id} className="h-1.5 w-1.5 rounded-full" style={{ background: MARK[TYPE_TONE[event.type]] }} />
                     ))}
                   </span>
                   <span className="hidden min-w-0 space-y-1 md:block" aria-hidden>
@@ -191,7 +191,7 @@ export default function CalendarPage() {
             {picked.map((event) => (
               <li key={event.id}>
                 <Link to={event.link} className="flex gap-3 rounded-xl p-2 transition hover:bg-slate-50">
-                  <span className="w-1 shrink-0 rounded-full" style={{ background: TONE_HEX[TYPE_TONE[event.type]] }} aria-hidden />
+                  <span className="w-1 shrink-0 rounded-full" style={{ background: MARK[TYPE_TONE[event.type]] }} aria-hidden />
                   <span className="min-w-0">
                     <span className="block text-xs text-muted">
                       {TYPE_LABEL[event.type]}

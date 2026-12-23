@@ -121,6 +121,8 @@ npm run build        # type-check and build the client, compile the server
 npm test             # API tests (auth, RBAC, attendance rules, grading limits)
 npm run test:ai      # RAG scope and grounding tests for the AI service
 npm run test:all     # both test suites
+npm start            # serve the built app and API from one address (run build first)
+npm run start:wifi   # the same, open to phones on your Wi-Fi; needs a private JWT_SECRET
 npm run db:seed      # reset and reseed the demo data
 npm run ai           # run only the AI service
 ```

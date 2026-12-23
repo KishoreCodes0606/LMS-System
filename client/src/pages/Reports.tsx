@@ -50,7 +50,7 @@ export default function ReportsPage() {
           </span>
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Reports</h1>
-            <p className="text-sm text-[#c9d2f4]">
+            <p className="text-sm text-on-deep">
               {INSTITUTION_NAME}, {new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'long', year: 'numeric' })}
             </p>
           </div>

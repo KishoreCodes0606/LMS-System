@@ -1,4 +1,4 @@
-import { BookOpenText, Download, Eye, FileText, PencilRuler, RefreshCw, Sparkles, Trash2, Upload } from 'lucide-react';
+import { BookOpenText, Download, Eye, FileText, Lamp, PencilRuler, RefreshCw, Repeat2, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { Avatar } from '../components/Avatar';
@@ -89,24 +89,24 @@ export default function CourseDetailPage() {
         <span aria-hidden className="absolute -bottom-12 right-2 -z-1 select-none text-[13rem] font-bold leading-none tracking-tighter text-white/7">
           {course.code.replace(/\D/g, '')}
         </span>
-        <p className="text-sm text-[#c9d2f4]">
+        <p className="text-sm text-on-deep">
           {course.code}, semester {course.semester_number}, {course.credits} credits
         </p>
         <h1 className="mt-2 max-w-3xl text-4xl font-semibold leading-[1.08] tracking-tight sm:text-5xl">{course.title}</h1>
-        {course.description ? <p className="mt-3 max-w-2xl text-[#c9d2f4]">{course.description}</p> : null}
+        {course.description ? <p className="mt-3 max-w-2xl text-on-deep">{course.description}</p> : null}
         <ul className="mt-7 flex flex-wrap gap-3">
           {team.map((teacher) => (
             <li key={teacher.id} className="glass flex items-center gap-3 py-2 pl-2 pr-4">
               <Avatar name={teacher.full_name} className="h-9 w-9" />
               <span className="text-sm leading-tight">
                 <span className="block font-medium">{teacher.full_name}</span>
-                <a href={`mailto:${teacher.email}`} className="text-xs text-[#b4c0ec] underline-offset-2 hover:text-white hover:underline">
+                <a href={`mailto:${teacher.email}`} className="text-xs text-on-deep-soft underline-offset-2 hover:text-white hover:underline">
                   {isStaff ? `Section ${teacher.sections.join(' and ')}` : teacher.email}
                 </a>
               </span>
             </li>
           ))}
-          {team.length === 0 ? <li className="text-sm text-[#c9d2f4]">No teacher is assigned yet.</li> : null}
+          {team.length === 0 ? <li className="text-sm text-on-deep">No teacher is assigned yet.</li> : null}
         </ul>
       </div>
 
@@ -122,10 +122,24 @@ export default function CourseDetailPage() {
             ...(isStaff ? ([{ id: 'students', label: 'Students' }, { id: 'drafts', label: 'Question drafts' }] as Array<{ id: Tab; label: string }>) : []),
           ]}
         />
-        <Link to="/tutor" className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium text-violet-ink transition hover:bg-violet-soft">
-          <Sparkles size={16} aria-hidden />
-          Ask the tutor
-        </Link>
+        <span className="flex flex-wrap gap-1">
+          {isStaff ? null : (
+            <>
+              <Link to={`/practice?course=${courseId}`} className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium text-violet-ink transition hover:bg-violet-soft">
+                <Repeat2 size={16} aria-hidden />
+                Practise
+              </Link>
+              <Link to={`/focus?course=${courseId}`} className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium text-amber-ink transition hover:bg-amber-soft">
+                <Lamp size={16} aria-hidden />
+                Focus
+              </Link>
+            </>
+          )}
+          <Link to="/tutor" className="inline-flex min-h-10 items-center gap-2 rounded-xl px-3 text-sm font-medium text-violet-ink transition hover:bg-violet-soft">
+            <Sparkles size={16} aria-hidden />
+            Ask the tutor
+          </Link>
+        </span>
       </div>
 
       {tab === 'materials' ? <MaterialsTab courseId={courseId} canManage={canManage} /> : null}
@@ -267,7 +281,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
                 Read
               </Button>
               <Button size="sm" variant="secondary" loading={aiBusy === resource.id} onClick={() => void summarize(resource.id, resource.title)}>
-                <Sparkles size={16} className="text-violet-solid" aria-hidden />
+                <Sparkles size={16} className="text-violet-mark" aria-hidden />
                 Summary
               </Button>
               <span className="ml-auto flex">
@@ -426,7 +440,7 @@ function DraftsTab({ courseId }: { courseId: number }) {
         {data.quizzes.map((quiz) => (
           <RevealItem key={quiz.id}>
             <button type="button" onClick={() => setOpen(quiz)} className="ai-draft lift flex w-full items-center gap-4 p-5 text-left">
-              <BookOpenText size={20} strokeWidth={1.75} className="shrink-0 text-violet-solid" aria-hidden />
+              <BookOpenText size={20} strokeWidth={1.75} className="shrink-0 text-violet-mark" aria-hidden />
               <span className="min-w-0 flex-1">
                 <span className="block font-medium leading-snug">{quiz.title}</span>
                 <span className="text-xs text-muted">
@@ -439,7 +453,7 @@ function DraftsTab({ courseId }: { courseId: number }) {
         ))}
       </Reveal>
       <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title ?? ''} width="max-w-2xl">
-        <p className="mb-4 text-sm text-muted">Check that each answer is right and fits the syllabus before you approve.</p>
+        <p className="mb-4 text-sm text-muted">Check that each answer is right and fits the syllabus. Once approved, students in this course see these questions in practice, with answers.</p>
         <DraftQuestions questions={open ? (JSON.parse(open.questions_json) as DraftQuestion[]) : []} />
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="secondary" onClick={() => void review('rejected')} loading={busy}>

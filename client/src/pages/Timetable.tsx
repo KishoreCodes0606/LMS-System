@@ -187,8 +187,8 @@ function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
               style={{ backgroundImage: 'linear-gradient(var(--rule) 1px, transparent 1px)', backgroundSize: `100% ${HOUR}px`, height: (last - first) * HOUR + 20 }}
             >
               {index + 1 === today && showNow ? (
-                <span className="pointer-events-none absolute inset-x-0 h-0.5 bg-danger/70" style={{ top: top(nowMinutes) }} aria-hidden>
-                  <span className="absolute -left-1 -top-[3px] h-2 w-2 rounded-full bg-danger" />
+                <span className="pointer-events-none absolute inset-x-0 h-0.5 bg-danger-fill/70" style={{ top: top(nowMinutes) }} aria-hidden>
+                  <span className="absolute -left-1 -top-[3px] h-2 w-2 rounded-full bg-danger-fill" />
                 </span>
               ) : null}
               {lanes(slots.filter((slot) => slot.day_of_week === index + 1)).map(({ slot, lane, of }, order) => {
@@ -207,8 +207,8 @@ function Week({ slots, showSection, onEdit, onRemove }: WeekProps) {
                       live
                         ? 'deep absolute! shadow-float'
                         : second
-                          ? 'border border-violet-solid/20 bg-linear-to-b from-[#f4f0ff] to-violet-soft text-violet-ink'
-                          : 'border border-blue-solid/20 bg-linear-to-b from-[#f1f5ff] to-blue-soft text-blue-ink',
+                          ? 'border border-violet-mark/25 bg-violet-soft shadow-lift text-violet-ink'
+                          : 'border border-blue-mark/25 bg-blue-soft shadow-lift text-blue-ink',
                     )}
                     style={{
                       top: top(minutesOf(slot.start_time)) + 2,

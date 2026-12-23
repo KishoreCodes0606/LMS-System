@@ -3,6 +3,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import { db, closePool, resetDatabase } from './db.js';
 import { hashPassword } from './auth.js';
+import { EXTRA_STUDENTS, seedPractice } from './seedPractice.js';
 
 const PASSWORD = 'Passw0rd!';
 const notes: Array<{ title: string; courseId: number; fileName: string; text: string; audience: string }> = [];
@@ -302,6 +303,7 @@ async function run(): Promise<void> {
     ['Sneha Ghosh', 'sneha.ghosh@smartlearn.edu', '12500123057', sectionB],
     ['Amit Gorai', 'amit.gorai@smartlearn.edu', '12500123068', sectionB],
     ['Neha Sharma', 'neha.sharma@smartlearn.edu', '12500123079', sectionB],
+    ...EXTRA_STUDENTS.map((name, index) => [name, `${name.toLowerCase().replace(' ', '.')}@smartlearn.edu`, `125001232${String(index + 1).padStart(2, '0')}`, sectionA] as const),
   ] as const;
   for (const [fullName, email, roll, sectionId] of studentSeed) {
     const sid = await insertUser(fullName, email, roll, 'student', cse, btcse, batch23, currentSemester, sectionId);
@@ -542,8 +544,9 @@ async function run(): Promise<void> {
   const firstAssignmentA = assignmentIds[0];
   const sectionAStudents = students.filter((s) => s.section === sectionA);
   for (const [index, student] of sectionAStudents.entries()) {
-    if (index === 3) continue; // one pending submission
-    const graded = index < 2;
+    // The fourth student and the last few have not submitted.
+    if (index === 3 || index > 16) continue;
+    const graded = index < 2 || index > 6;
     await id(
       'INSERT INTO submissions (assignment_id, student_id, file_name, note, status, marks, feedback, graded_by, graded_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
       firstAssignmentA,
@@ -551,7 +554,7 @@ async function run(): Promise<void> {
       null,
       'Self-attention explanation submitted as a note. Queries and keys produce attention weights; values are combined with those weights.',
       graded ? 'reviewed' : 'submitted',
-      graded ? 18 - index * 2 : null,
+      graded ? 18 - (index % 5) * 2 : null,
       graded ? 'Clear explanation. Add the scaling factor and one multi-head example.' : null,
       graded ? teacherBarun : null,
       graded ? new Date().toISOString() : null,
@@ -703,6 +706,18 @@ async function run(): Promise<void> {
       }
     }
   }
+
+  // ---- Practice, class questions and focus time ----------------------------
+  await seedPractice({
+    courses: courseIds,
+    resources: { CS701: resourceIds[0], CS702: resourceIds[2], CS703: resourceIds[3], CS704: resourceIds[4] },
+    sectionA,
+    semester: currentSemester,
+    teacher: teacherBarun,
+    teachers: teachersByCourse,
+    arjun: students[0].id,
+    classA: students.filter((s) => s.section === sectionA).map((s) => s.id),
+  });
 
   // ---- Audit trail --------------------------------------------------------
   await id(

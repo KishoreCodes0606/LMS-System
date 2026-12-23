@@ -5,7 +5,7 @@ export const MARK_LETTER: Record<Mark, string> = { present: 'P', absent: 'A', la
 /** Colours for a mark. The letter always accompanies the colour. */
 export const MARK_STYLE: Record<Mark, string> = {
   present: 'bg-green-soft text-green-ink',
-  absent: 'bg-danger text-white',
+  absent: 'bg-danger-fill text-white',
   late: 'bg-amber-solid text-[#4a2f00]',
   excused: 'bg-blue-soft text-blue-ink',
 };

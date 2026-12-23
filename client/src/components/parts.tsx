@@ -1,5 +1,5 @@
 import { ArrowLeft, Check, FileUp, Search, type LucideIcon } from 'lucide-react';
-import { useState, type InputHTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { useRef, useState, type InputHTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { Input, cn } from './ui';
 
@@ -87,6 +87,53 @@ export function DraftQuestions({ questions }: { questions: DraftQuestion[] }) {
         </li>
       ))}
     </ol>
+  );
+}
+
+const THUMB = 24;
+
+/**
+ * A slider that follows the pointer from press to release, wherever it goes. The area
+ * around the track handles the pointer; the native input draws it and handles the keyboard.
+ */
+export function Slider({ label, value, min, max, onChange, className, valueText }: { label: string; valueText?: string; value: number; min: number; max: number; onChange: (value: number) => void; className?: string }) {
+  const input = useRef<HTMLInputElement>(null);
+
+  function follow(event: PointerEvent<HTMLDivElement>) {
+    const box = input.current!.getBoundingClientRect();
+    const share = (event.clientX - box.left - THUMB / 2) / (box.width - THUMB);
+    onChange(Math.round(min + Math.min(1, Math.max(0, share)) * (max - min)));
+  }
+
+  return (
+    <div
+      className={cn('flex h-12 cursor-pointer touch-pan-y select-none items-center', className)}
+      onPointerDown={(event) => {
+        if (event.button !== 0) return;
+        event.currentTarget.setPointerCapture(event.pointerId);
+        input.current?.focus({ preventScroll: true });
+        follow(event);
+      }}
+      // Without this the browser may start dragging selected text instead.
+      onMouseDown={(event) => event.preventDefault()}
+      onDragStart={(event) => event.preventDefault()}
+      onPointerMove={(event) => {
+        if (event.currentTarget.hasPointerCapture(event.pointerId)) follow(event);
+      }}
+    >
+      <input
+        ref={input}
+        type="range"
+        aria-label={label}
+        aria-valuetext={valueText}
+        disabled={max <= min}
+        min={min}
+        max={max}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="pointer-events-none h-8 w-full"
+      />
+    </div>
   );
 }
 

@@ -113,7 +113,7 @@ insightsRouter.get(
                 WHERE er.student_id = ? AND e2.course_id = c.id AND e2.results_published) AS exam_marks,
               (SELECT COALESCE(SUM(e3.max_marks), 0) FROM exams e3
                  JOIN exam_results er2 ON er2.exam_id = e3.id
-                WHERE er2.student_id = ? AND e3.course_id = c.id AND e3.results_published) AS exam_max
+                WHERE er2.student_id = ? AND er2.marks IS NOT NULL AND e3.course_id = c.id AND e3.results_published) AS exam_max
          FROM enrollments e
          JOIN courses c ON c.id = e.course_id
         WHERE e.student_id = ? AND e.status = 'active'

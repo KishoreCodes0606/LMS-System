@@ -44,7 +44,7 @@ export default function HistoryPage() {
             const courses = rows.filter((row) => row.semester === semester);
             return (
               <RevealItem key={semester} className="relative pl-8 before:absolute before:bottom-0 before:left-[7px] before:top-3 before:w-px before:bg-ink/15 sm:pl-10">
-                <span className="absolute left-0 top-1.5 h-[15px] w-[15px] rounded-full border-4 border-desk bg-action ring-2 ring-action/30" aria-hidden />
+                <span className="absolute left-0 top-1.5 h-[15px] w-[15px] rounded-full border-4 border-desk bg-action-fill ring-2 ring-action/30" aria-hidden />
                 <h2 className="text-lg font-semibold">
                   Semester {semester} <span className="ml-1 text-sm font-normal text-muted">{courses[0].academic_year}</span>
                 </h2>

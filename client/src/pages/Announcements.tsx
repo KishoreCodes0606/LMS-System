@@ -48,8 +48,8 @@ export default function AnnouncementsPage() {
   const controls = (notice: Announcement, light?: boolean) =>
     mayEdit(notice) ? (
       <span className="-mr-2 flex">
-        <IconButton label={`Edit ${notice.title}`} icon={Pencil} onClick={() => setEditing(notice)} className={light ? 'text-[#c9d2f4]! hover:bg-white/10! hover:text-white!' : undefined} />
-        <IconButton label={`Delete ${notice.title}`} icon={Trash2} danger={!light} onClick={() => void remove(notice.id)} className={light ? 'text-[#c9d2f4]! hover:bg-white/10! hover:text-white!' : undefined} />
+        <IconButton label={`Edit ${notice.title}`} icon={Pencil} onClick={() => setEditing(notice)} className={light ? 'text-on-deep! hover:bg-white/10! hover:text-white!' : undefined} />
+        <IconButton label={`Delete ${notice.title}`} icon={Trash2} danger={!light} onClick={() => void remove(notice.id)} className={light ? 'text-on-deep! hover:bg-white/10! hover:text-white!' : undefined} />
       </span>
     ) : null;
 
@@ -84,8 +84,8 @@ export default function AnnouncementsPage() {
                 {controls(notice, true)}
               </div>
               <h2 className="mt-2 text-2xl font-semibold leading-snug tracking-tight">{notice.title}</h2>
-              <p className="mt-2 max-w-3xl whitespace-pre-wrap leading-relaxed text-[#dfe5fa]">{notice.body}</p>
-              <p className="mt-4 text-xs text-[#b4c0ec]">
+              <p className="mt-2 max-w-3xl whitespace-pre-wrap leading-relaxed text-white/90">{notice.body}</p>
+              <p className="mt-4 text-xs text-on-deep-soft">
                 {notice.author_name}, {formatDateTime(notice.published_at)}. {audienceOf(notice)}
               </p>
             </RevealItem>

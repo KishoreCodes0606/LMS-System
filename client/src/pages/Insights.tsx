@@ -1,10 +1,11 @@
-import { CalendarClock, Check, ClipboardCheck, History, Lightbulb, NotebookPen, TriangleAlert, Trophy } from 'lucide-react';
+import { CalendarClock, Check, ClipboardCheck, History, Lamp, Lightbulb, NotebookPen, TriangleAlert, Trophy } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { AreaTrend, Gauge, Meter } from '../components/charts';
 import { Reveal, RevealItem } from '../components/motion';
 import { DateChip, Tile } from '../components/Tile';
 import { Alert, LoadingBlock, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
+import { confirmAction } from '../lib/confirm';
 import { formatDate } from '../lib/format';
 import type { Tone } from '../lib/tones';
 
@@ -92,7 +93,7 @@ export default function InsightsPage() {
                   <Icon size={20} strokeWidth={1.75} className={cn('mt-0.5 shrink-0', item.tone === 'amber' ? 'text-[#ffcf5c]' : item.tone === 'green' ? 'text-[#6fe0b2]' : 'text-[#a9bcff]')} aria-hidden />
                   <div>
                     <p className="font-medium leading-snug">{item.title}</p>
-                    <p className="mt-0.5 text-sm text-[#c9d2f4]">{item.detail}</p>
+                    <p className="mt-0.5 text-sm text-on-deep">{item.detail}</p>
                   </div>
                 </li>
               );
@@ -185,6 +186,7 @@ export default function InsightsPage() {
             ))}
           </ul>
         </Tile>
+        <StudyTile />
         <Tile title="Recently" icon={History} tone="sky" className="xl:col-span-4">
           {data.activity.length === 0 ? <p className="text-sm text-muted">Your submissions and results appear here.</p> : null}
           <ul className="divide-y divide-rule/70">
@@ -201,5 +203,54 @@ export default function InsightsPage() {
         </Tile>
       </Reveal>
     </div>
+  );
+}
+
+/** Study time the student recorded in focus mode. No one else can open it. */
+function StudyTile() {
+  const { data, reload } = useAsync(() => api.get<{ days: Array<{ date: string; seconds: number }> }>('/focus/summary'), []);
+  const days = data?.days ?? [];
+  const total = days.reduce((sum, day) => sum + day.seconds, 0);
+  const most = Math.max(1, ...days.map((day) => day.seconds));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.round((total % 3600) / 60);
+
+  async function clear() {
+    if (!(await confirmAction({ title: 'Delete your study time?', body: 'Every focus session is removed. This cannot be undone.', action: 'Delete', danger: true }))) return;
+    await api.del('/focus');
+    reload();
+  }
+
+  return (
+    <Tile title="Study time" icon={Lamp} tone="amber" to="/focus" className="xl:col-span-12">
+      {total ? (
+        <div className="grid items-end gap-6 sm:grid-cols-[auto_1fr]">
+          <div>
+            <p className="text-3xl font-semibold tabular-nums tracking-tight">
+              {hours ? `${hours} h ` : ''}
+              {minutes} min
+            </p>
+            <p className="text-sm text-muted">in the last seven days. Only you can see this.</p>
+            <button type="button" onClick={() => void clear()} className="mt-2 min-h-10 text-sm text-muted underline-offset-4 hover:text-danger hover:underline">
+              Delete my study time
+            </button>
+          </div>
+          <ol className="grid grid-cols-7 gap-2 sm:gap-3">
+            {days.map((day) => (
+              <li key={day.date} className="text-center" aria-label={`${new Date(`${day.date}T00:00`).toLocaleDateString('en-IN', { weekday: 'long' })}, ${Math.round(day.seconds / 60)} minutes`}>
+                <span className="track relative block h-24 overflow-hidden rounded-lg" aria-hidden>
+                  <span className="absolute inset-0 rounded-lg bg-linear-to-b from-[#ffcf5c] to-amber-solid transition-transform duration-700" style={{ transform: `translateY(${100 - (day.seconds / most) * 100}%)` }} />
+                </span>
+                <span className="mt-1.5 block text-xs text-muted" aria-hidden>
+                  {new Date(`${day.date}T00:00`).toLocaleDateString('en-IN', { weekday: 'short' })}
+                </span>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : (
+        <p className="text-sm text-muted">Time from focus sessions appears here. Only you can see it.</p>
+      )}
+    </Tile>
   );
 }

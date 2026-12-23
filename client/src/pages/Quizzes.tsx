@@ -96,9 +96,9 @@ export default function QuizzesPage() {
     <div>
       <DeepPanel className="aurora">
         <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Question drafts</h1>
-        <p className="mt-2 max-w-2xl text-[#c9d2f4]">Questions are written only from the material you choose. Nothing reaches students until you approve it.</p>
+        <p className="mt-2 max-w-2xl text-on-deep">Questions are written only from the material you choose. Nothing reaches students until you approve it.</p>
         <div className="mt-6 grid items-end gap-3 md:grid-cols-[1fr_1.4fr_auto_auto]">
-          <label className="text-xs text-[#b4c0ec]">
+          <label className="text-xs text-on-deep-soft">
             <span className="mb-1.5 block">Course</span>
             <Select
               className="text-ink"
@@ -117,7 +117,7 @@ export default function QuizzesPage() {
               ))}
             </Select>
           </label>
-          <label className="text-xs text-[#b4c0ec]">
+          <label className="text-xs text-on-deep-soft">
             <span className="mb-1.5 block">Material</span>
             <Select className="text-ink" value={resourceId} onChange={(event) => setResourceId(Number(event.target.value) || '')} disabled={!courseId}>
               <option value="">{courseId && resources.data && !materials.length ? 'No readable material in this course' : 'Choose a material'}</option>
@@ -128,7 +128,7 @@ export default function QuizzesPage() {
               ))}
             </Select>
           </label>
-          <Button onClick={() => void generate()} loading={busy} disabled={!resourceId} className="disabled:bg-white/10! disabled:text-[#b4c0ec]!">
+          <Button onClick={() => void generate()} loading={busy} disabled={!resourceId} className="disabled:bg-white/10! disabled:text-on-deep-soft!">
             <Sparkles size={17} aria-hidden />
             Draft 5 questions
           </Button>
@@ -152,7 +152,7 @@ export default function QuizzesPage() {
       {done.length ? <DraftList title="Checked" empty="" rows={done} onOpen={setOpen} /> : null}
 
       <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title ?? ''} width="max-w-2xl">
-        <p className="mb-4 text-sm text-muted">Check that each answer is right and fits the syllabus before you approve.</p>
+        <p className="mb-4 text-sm text-muted">Check that each answer is right and fits the syllabus. Once approved, students in this course see these questions in practice, with answers.</p>
         <DraftQuestions questions={open ? (JSON.parse(open.questions_json) as DraftQuestion[]) : []} />
         <div className="mt-5 flex justify-end gap-2">
           <Button variant="secondary" onClick={() => void review('rejected')} loading={busy}>

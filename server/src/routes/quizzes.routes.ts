@@ -6,12 +6,12 @@ import type { SessionUser } from '../auth.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { canManageClass, scopeFor } from '../services/access.js';
+import { gradeQuestion, isAnswered, type QuestionType } from '../services/grading.js';
+import { copyQuiz } from '../services/practice.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
 export const quizzesRouter = Router();
 quizzesRouter.use(authenticate);
-
-type QuestionType = 'mcq' | 'multiple_select' | 'true_false' | 'short_answer';
 
 interface QuestionRow {
   id: number;
@@ -149,25 +149,6 @@ function shuffle<T>(items: T[]): T[] {
   return copy;
 }
 
-function isAnswered(answer: string[]): boolean {
-  return answer.some((value) => String(value).trim() !== '');
-}
-
-function gradeQuestion(question: QuestionRow, answer: string[]): { correct: boolean | null; marks: number } {
-  if (question.type === 'short_answer') return { correct: null, marks: 0 };
-  if (!isAnswered(answer)) return { correct: null, marks: 0 };
-  const expected = (question.correct_answers ?? []).map(String);
-  const given = answer.map(String);
-  const correct =
-    question.type === 'multiple_select'
-      ? given.length === expected.length && expected.every((value) => given.includes(value))
-      : given.length === 1 && expected.length === 1 && given[0] === expected[0];
-  return {
-    correct,
-    marks: correct ? Number(question.marks) : -Number(question.negative_marks ?? 0),
-  };
-}
-
 /** Score an attempt from its saved answers and finalise it if time has run out. */
 async function finalizeAttempt(attemptId: number): Promise<AttemptRow> {
   const attempt = await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [attemptId]);
@@ -211,6 +192,7 @@ async function finalizeAttempt(attemptId: number): Promise<AttemptRow> {
         WHERE id = ?`,
       [manualPending ? 'submitted' : 'evaluated', score, attempt.max_marks, attemptId],
     );
+    await copyQuiz(tx, attempt.quiz_id);
   });
 
   return (await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [attemptId]))!;

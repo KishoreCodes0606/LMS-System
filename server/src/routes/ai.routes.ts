@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { db } from '../db.js';
+import { db, transaction } from '../db.js';
+import { copyDraft } from '../services/practice.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import type { SessionUser } from '../auth.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
@@ -197,11 +198,14 @@ aiRouter.post(
     const row = await db.one<{ course_id: number }>('SELECT course_id FROM ai_quizzes WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Quiz draft not found');
     if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
-    await db.exec('UPDATE ai_quizzes SET status = ?, reviewed_by = ?, reviewed_at = now() WHERE id = ?', [
-      body.status,
-      req.user!.id,
-      id,
-    ]);
+    await transaction(async (tx) => {
+      await tx.exec('UPDATE ai_quizzes SET status = ?, reviewed_by = ?, reviewed_at = now() WHERE id = ?', [
+        body.status,
+        req.user!.id,
+        id,
+      ]);
+      if (body.status === 'approved') await copyDraft(tx, id);
+    });
     res.json({ ok: true });
   }),
 );

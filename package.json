@@ -11,6 +11,8 @@
     "dev": "concurrently -n api,web,ai -c cyan,green,magenta \"npm --prefix server run dev\" \"npm --prefix client run dev\" \"npm run ai\"",
     "ai": "python -m uvicorn app.main:app --app-dir ai-service --host 127.0.0.1 --port 8000",
     "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server start",
+    "start:wifi": "npm --prefix server start -- --lan",
     "test": "npm --prefix server test",
     "test:ai": "python -m unittest discover -s ai-service/tests -v",
     "test:all": "npm test && npm run test:ai"

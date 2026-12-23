@@ -1,5 +1,5 @@
 import { animate, motion, useInView, useReducedMotion, type HTMLMotionProps } from 'motion/react';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, type ReactNode, type PointerEvent } from 'react';
 import { cn } from './ui';
 
 export const SPRING = { type: 'spring', stiffness: 420, damping: 36 } as const;
@@ -90,7 +90,7 @@ export function Segmented<T extends string>({
   id: string;
 }) {
   return (
-    <div role="group" aria-label={label} className="inline-flex max-w-full gap-1 overflow-x-auto rounded-xl bg-slate-200/70 p-1 [scrollbar-width:none]">
+    <div role="group" aria-label={label} className="inline-flex max-w-full gap-1 overflow-x-auto rounded-xl track p-1 [scrollbar-width:none]">
       {options.map((option) => {
         const on = option.id === value;
         return (
@@ -101,7 +101,7 @@ export function Segmented<T extends string>({
             onClick={() => onChange(option.id)}
             className={cn('relative min-h-9 whitespace-nowrap rounded-lg px-3.5 text-sm font-medium transition-colors', on ? 'text-ink' : 'text-muted hover:text-ink')}
           >
-            {on ? <motion.span layoutId={id} transition={SPRING} className="absolute inset-0 rounded-lg bg-sheet shadow-[0_1px_2px_rgb(19_27_51/0.12),0_4px_10px_-4px_rgb(19_27_51/0.25)]" /> : null}
+            {on ? <motion.span layoutId={id} transition={SPRING} className="absolute inset-0 rounded-lg bg-raised shadow-lift" /> : null}
             <span className="relative flex items-center gap-2">
               {option.icon}
               {option.label}
@@ -110,6 +110,51 @@ export function Segmented<T extends string>({
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/**
+ * A panel that leans a little towards the mouse, with light sliding along its top edge.
+ * Styles are written straight to the elements, so React does not render on each move.
+ */
+export function Tilt({ children, className, max = 1.5 }: { children: ReactNode; className?: string; max?: number }) {
+  const panel = useRef<HTMLDivElement>(null);
+  const sheen = useRef<HTMLSpanElement>(null);
+  const box = useRef<DOMRect | null>(null);
+  const frame = useRef(0);
+  const still = useReducedMotion();
+  useEffect(() => () => cancelAnimationFrame(frame.current), []);
+
+  function flat() {
+    cancelAnimationFrame(frame.current);
+    box.current = null;
+    if (panel.current) {
+      panel.current.style.transition = 'transform .4s cubic-bezier(.2,.8,.2,1)';
+      panel.current.style.transform = '';
+    }
+    if (sheen.current) sheen.current.style.opacity = '0';
+  }
+
+  function lean(event: PointerEvent<HTMLDivElement>) {
+    if (still || event.pointerType !== 'mouse' || event.buttons || !panel.current) return;
+    const area = (box.current ??= panel.current.getBoundingClientRect());
+    const x = Math.min(1, Math.max(0, (event.clientX - area.left) / area.width));
+    const y = Math.min(1, Math.max(0, (event.clientY - area.top) / area.height));
+    cancelAnimationFrame(frame.current);
+    frame.current = requestAnimationFrame(() => {
+      if (!panel.current || !sheen.current) return;
+      panel.current.style.transition = 'transform .08s linear';
+      panel.current.style.transform = `perspective(1000px) rotateX(${((0.5 - y) * 2 * max).toFixed(2)}deg) rotateY(${((x - 0.5) * 2 * max).toFixed(2)}deg)`;
+      sheen.current.style.transform = `translate(${((x - 0.5) * 50).toFixed(1)}%, -30%)`;
+      sheen.current.style.opacity = (1 - y).toFixed(2);
+    });
+  }
+
+  return (
+    <div ref={panel} className={className} onPointerMove={lean} onPointerLeave={flat} onPointerDown={flat}>
+      <span ref={sheen} className="sheen" aria-hidden />
+      {children}
     </div>
   );
 }

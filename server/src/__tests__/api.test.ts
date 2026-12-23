@@ -2036,3 +2036,202 @@ describe('pilot page data', () => {
     assert.equal(student.marks[String(sessionId)], 'late');
   });
 });
+
+describe('practice, class questions and focus time', () => {
+  const call = async (method: 'get' | 'post' | 'put' | 'patch' | 'delete', token: string, url: string, body: object = {}) => {
+    const request = (await import('supertest')).default;
+    const pending = request(app)[method](`/api${url}`).set('authorization', `Bearer ${token}`);
+    return method === 'get' ? pending : pending.send(body);
+  };
+  const draft = (prompt: string, status = 'draft', resource: number | null = null) =>
+    db.insert(
+      'INSERT INTO ai_quizzes (course_id, resource_id, created_by, title, questions_json, status) VALUES (?, ?, ?, ?, ?, ?)',
+      [courseId, resource, fixtures.teacherId, 'Draft', JSON.stringify([{ question: prompt, options: ['one', 'two', 'three', 'right'], answer: 'right', explanation: 'because' }]), status],
+    );
+  const approve = async (id: number) => assert.equal((await call('post', teacherToken, `/ai/quizzes/${id}/review`, { status: 'approved' })).status, 200);
+  const poolId = async (prompt: string) => (await db.one<{ id: number }>('SELECT id FROM practice_questions WHERE prompt = ?', [prompt]))?.id;
+  const rightKey = async (id: number) => (await db.one<{ correct_answers: string[] }>('SELECT correct_answers FROM practice_questions WHERE id = ?', [id]))!.correct_answers[0];
+  const listed = async (token = studentToken) => ((await call('get', token, '/practice/today?extra=1')).body.questions as Array<{ id: number; prompt: string; reason: string }>);
+  const answer = async (id: number, key: string) => call('post', studentToken, `/practice/questions/${id}/answer`, { answer: [key] });
+  const makeDue = (id: number) => db.exec("UPDATE practice_cards SET due_on = (now() AT TIME ZONE 'Asia/Kolkata')::date WHERE question_id = ? AND student_id = ?", [id, fixtures.studentId]);
+  let main = 0;
+
+  it('offers a draft only after approval, without its answer', async () => {
+    const id = await draft('Practice main question');
+    assert.equal(await poolId('Practice main question'), undefined);
+    await approve(id);
+    main = (await poolId('Practice main question'))!;
+    const res = await call('get', studentToken, '/practice/today');
+    assert.equal(res.status, 200);
+    assert.ok(res.body.questions.some((q: { id: number }) => q.id === main));
+    assert.doesNotMatch(JSON.stringify(res.body), /correct|explanation|because/);
+    assert.equal((await call('get', teacherToken, '/practice/today')).status, 403);
+  });
+
+  it('copies a draft once and does not always put the answer last', async () => {
+    const { copyDraft, backfillPractice } = await import('../services/practice.js');
+    const places = new Set<string>();
+    for (let i = 0; i < 12; i += 1) {
+      const id = await draft(`Shuffled ${i}`, 'approved');
+      await copyDraft(db, id);
+      await copyDraft(db, id);
+      const rows = await db.all<{ correct_answers: string[] }>('SELECT correct_answers FROM practice_questions WHERE ai_quiz_id = ?', [id]);
+      assert.equal(rows.length, 1);
+      places.add(rows[0].correct_answers[0]);
+    }
+    assert.ok(places.size > 1);
+    const before = await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM practice_questions');
+    await backfillPractice();
+    assert.deepEqual(await db.one('SELECT COUNT(*) AS n FROM practice_questions'), before);
+    await db.exec("DELETE FROM ai_quizzes WHERE questions_json LIKE '%Shuffled%'");
+  });
+
+  it('moves a question along the schedule and ignores early practice', async () => {
+    const key = await rightKey(main);
+    const wrong = key === 'a' ? 'b' : 'a';
+    const first = await answer(main, wrong);
+    assert.equal(first.body.correct, false);
+    assert.deepEqual(first.body.correct_answers, [key]);
+    assert.equal(first.body.explanation, 'because');
+    assert.equal(first.body.returns_in_days, 1);
+    assert.equal((await answer(main, key)).body.returns_in_days, 1, 'a right answer before it is due changes nothing');
+    for (const gap of [3, 7, 14, 30, 30]) {
+      await makeDue(main);
+      assert.equal((await answer(main, key)).body.returns_in_days, gap);
+    }
+    await makeDue(main);
+    assert.equal((await answer(main, wrong)).body.returns_in_days, 1);
+    // Two taps at the same moment move the question one step, not two.
+    await makeDue(main);
+    await Promise.all([answer(main, key), answer(main, key)]);
+    assert.equal((await db.one<{ box: number }>('SELECT box FROM practice_cards WHERE question_id = ? AND student_id = ?', [main, fixtures.studentId]))!.box, 2);
+  });
+
+  it('hides a question that is off limits, and refuses an answer to it', async () => {
+    const gone = async (id: number, why: string) => {
+      assert.ok(!(await listed()).some((q) => q.id === id), why);
+      assert.equal((await answer(id, 'a')).status, 404, why);
+    };
+    assert.ok((await listed()).some((q) => q.id === main));
+
+    const rejected = await draft('Rejected later');
+    await approve(rejected);
+    const rejectedId = (await poolId('Rejected later'))!;
+    await call('post', teacherToken, `/ai/quizzes/${rejected}/review`, { status: 'rejected' });
+    await gone(rejectedId, 'rejected draft');
+
+    const faculty = await db.insert(
+      "INSERT INTO resources (course_id, uploader_id, title, file_name, stored_name, audience) VALUES (?, ?, 'Key', 'k.txt', 'k.txt', 'faculty')",
+      [courseId, fixtures.teacherId],
+    );
+    await approve(await draft('From a faculty file', 'draft', faculty));
+    await gone((await poolId('From a faculty file'))!, 'faculty material');
+
+    const semester = (await db.one<{ id: number }>('SELECT id FROM semesters LIMIT 1'))!.id;
+    const quiz = await db.insert(
+      `INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, start_at, end_at, duration_minutes, is_published, result_visibility)
+       VALUES (?, ?, ?, ?, 'Clash', now() + interval '1 day', now() + interval '2 days', 10, FALSE, 'immediate')`,
+      [courseId, sectionId, semester, fixtures.teacherId],
+    );
+    const question = await db.insert(
+      `INSERT INTO quiz_questions (quiz_id, type, prompt, options, correct_answers) VALUES (?, 'mcq', ' practice MAIN question ', '[{"key":"a","text":"x"},{"key":"b","text":"y"}]', '["a"]')`,
+      [quiz],
+    );
+    await gone(main, 'the same question is in an upcoming quiz');
+
+    // The quiz ends. Its own question needs a finished attempt by this student and a visible result.
+    await db.exec("UPDATE quizzes SET is_published = TRUE, start_at = now() - interval '2 days', end_at = now() - interval '1 day' WHERE id = ?", [quiz]);
+    const { copyQuiz } = await import('../services/practice.js');
+    await copyQuiz(db, quiz);
+    const fromQuiz = (await db.one<{ id: number }>('SELECT id FROM practice_questions WHERE quiz_question_id = ?', [question]))!.id;
+    await gone(fromQuiz, 'no attempt');
+    const attempt = await db.insert(
+      `INSERT INTO quiz_attempts (quiz_id, student_id, attempt_no, started_at, expires_at, submitted_at, status, score, max_marks)
+       VALUES (?, ?, 1, now() - interval '30 hours', now() - interval '29 hours', now() - interval '29 hours', 'evaluated', 0, 1)`,
+      [quiz, fixtures.studentId],
+    );
+    await db.exec(`INSERT INTO quiz_answers (attempt_id, question_id, answer, is_correct) VALUES (?, ?, '["b"]', FALSE)`, [attempt, question]);
+    assert.equal((await listed()).find((q) => q.id === fromQuiz)?.reason, 'You missed this in Clash.');
+    await db.exec("UPDATE quizzes SET result_visibility = 'after_release' WHERE id = ?", [quiz]);
+    await gone(fromQuiz, 'result not released');
+    await db.exec('DELETE FROM quizzes WHERE id = ?', [quiz]);
+  });
+
+  it('runs a class question without showing the answer or any name early', async () => {
+    const started = await call('post', teacherToken, '/polls', { course_id: courseId, section_id: sectionId, practice_question_id: main });
+    assert.equal(started.status, 201);
+    const id = started.body.id;
+    const key = await rightKey(main);
+    const wrong = key === 'a' ? 'b' : 'a';
+    assert.equal((await call('post', studentToken, '/polls', { course_id: courseId, section_id: sectionId, prompt: 'x y z', options: ['1', '2'] })).status, 403);
+
+    const phone = await call('get', studentToken, '/polls/live');
+    assert.equal(phone.body.poll.id, id);
+    assert.equal(phone.body.poll.counts, undefined);
+    assert.ok(!('correct_key' in phone.body.poll));
+    assert.ok(!(await listed()).some((q) => q.id === main), 'not in practice while the class is answering it');
+
+    assert.equal((await call('put', studentToken, `/polls/${id}/answer`, { option_key: 'z' })).status, 400);
+    await Promise.all([call('put', studentToken, `/polls/${id}/answer`, { option_key: key }), call('put', studentToken, `/polls/${id}/answer`, { option_key: key })]);
+    assert.equal((await call('put', studentToken, `/polls/${id}/answer`, { option_key: wrong })).status, 200, 'an answer can be changed');
+
+    const projector = await call('get', teacherToken, `/polls/${id}`);
+    assert.equal(projector.body.answered, 1);
+    assert.deepEqual(projector.body.counts, { [wrong]: 1 });
+    assert.ok(!('correct_key' in projector.body.poll), 'this screen is projected');
+    assert.doesNotMatch(JSON.stringify(projector.body), /Student One|student@test/);
+    const history = await call('get', teacherToken, `/polls?course_id=${courseId}&section_id=${sectionId}`);
+    assert.equal(history.body.polls[0].right_count, null);
+
+    await call('post', teacherToken, `/polls/${id}/close`);
+    assert.equal((await call('put', studentToken, `/polls/${id}/answer`, { option_key: key })).status, 409);
+    assert.ok(!('correct_key' in (await call('get', studentToken, '/polls/live')).body.poll));
+    await call('post', teacherToken, `/polls/${id}/reveal`);
+    const after = (await call('get', studentToken, '/polls/live')).body.poll;
+    assert.equal(after.correct_key, key);
+    assert.deepEqual(after.counts, { [wrong]: 1 });
+
+    const back = (await call('get', studentToken, '/practice/today')).body.questions[0];
+    assert.equal(back.id, main);
+    assert.equal(back.reason, "You missed this in today's class.");
+    assert.equal((await answer(main, key)).body.correct, true);
+    assert.notEqual((await listed()).find((q) => q.id === main)?.reason, back.reason);
+  });
+
+  it('keeps one open question for each class and only for that class', async () => {
+    const ask = (section: number) => call('post', teacherToken, '/polls', { course_id: courseId, section_id: section, prompt: 'Too fast?', options: ['Yes', 'No'], hide_bars: true });
+    const first = (await ask(sectionId)).body.id;
+    const second = (await ask(sectionId)).body.id;
+    assert.equal((await call('get', teacherToken, `/polls/${first}`)).body.poll.status, 'closed');
+    assert.equal((await call('get', teacherToken, `/polls/${second}`)).body.counts, null, 'bars stay hidden until it closes');
+    const other = await db.one<{ id: number }>("SELECT id FROM sections WHERE name = 'SCOPE-B'");
+    assert.equal((await ask(other!.id)).status, 403);
+    assert.equal((await call('post', teacherToken, `/polls/${second}/again`)).status, 201);
+    // A forgotten question ends by itself and does not block the next one.
+    await db.exec("UPDATE live_polls SET opened_at = now() - interval '2 hours', closes_at = now() - interval '1 hour' WHERE status = 'open'");
+    assert.equal((await call('get', studentToken, '/polls/live')).body.poll?.status ?? 'closed', 'closed');
+    assert.equal((await ask(sectionId)).status, 201);
+  });
+
+  it('keeps focus time honest and private', async () => {
+    const assignment = await db.one<{ id: number }>("SELECT id FROM assignments WHERE title = 'Test task'");
+    const started = await call('post', studentToken, '/focus', { assignment_id: assignment!.id, planned_minutes: 25 });
+    assert.equal(started.status, 201);
+    const id = started.body.session.id;
+    const claimed = await call('patch', studentToken, `/focus/${id}`, { active_seconds: 9000 });
+    assert.ok(claimed.body.session.active_seconds < 30, 'never more than the time that has passed');
+    await db.exec("UPDATE focus_sessions SET started_at = now() - interval '20 minutes' WHERE id = ?", [id]);
+    await call('patch', studentToken, `/focus/${id}`, { active_seconds: 600 });
+    assert.equal((await call('patch', studentToken, `/focus/${id}`, { active_seconds: 60, end: true })).body.session.active_seconds, 600);
+    assert.equal((await call('patch', studentToken, `/focus/${id}`, { active_seconds: 700 })).status, 404);
+    for (const token of [teacherToken, adminToken]) assert.equal((await call('get', token, '/focus/summary')).status, 403);
+    const request = (await import('supertest')).default;
+    const other = await request(app).post('/api/auth/login').send({ email: 'student2@test.edu', password: 'Passw0rd!' });
+    assert.equal((await call('patch', other.body.token, `/focus/${id}`, { active_seconds: 1 })).status, 404);
+    const summary = await call('get', studentToken, '/focus/summary');
+    assert.equal(summary.body.days.length, 7);
+    assert.ok(summary.body.days.reduce((sum: number, day: { seconds: number }) => sum + day.seconds, 0) >= 600);
+    await call('delete', studentToken, '/focus');
+    assert.equal((await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM focus_sessions'))!.n, 0);
+  });
+});

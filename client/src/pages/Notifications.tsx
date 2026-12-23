@@ -132,7 +132,7 @@ export default function NotificationsPage() {
                   );
                   return (
                     <motion.li key={row.id} layout exit={{ opacity: 0, height: 0 }} transition={{ duration: 0.22 }} className="relative flex items-start gap-4 px-5 py-4">
-                      {row.read_at ? null : <span className="absolute left-1.5 top-7 h-2 w-2 rounded-full bg-action" aria-label="Unread" />}
+                      {row.read_at ? null : <span className="absolute left-1.5 top-7 h-2 w-2 rounded-full bg-action-fill" aria-label="Unread" />}
                       <IconChip icon={kind.icon} tone={kind.tone} />
                       {row.link ? (
                         <Link to={row.link} onClick={() => !row.read_at && void markRead(row.id)} className="min-w-0 flex-1 underline-offset-4 hover:underline">

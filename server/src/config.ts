@@ -15,6 +15,7 @@ export const config = {
   jwtSecret: process.env.JWT_SECRET ?? 'smartlearn-dev-secret',
   databaseUrl:
     process.env.DATABASE_URL ?? 'postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn',
+  webDir: resolveFromServer(process.env.WEB_DIR ?? '../client/dist'),
   uploadDir: resolveFromServer(process.env.UPLOAD_DIR ?? './uploads'),
   aiServiceUrl: (process.env.AI_SERVICE_URL ?? 'http://127.0.0.1:8000').replace(/\/$/, ''),
   aiServiceKey: process.env.AI_SERVICE_KEY ?? 'smartlearn-dev-key',

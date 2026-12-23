@@ -12,6 +12,7 @@ export function getToken(): string | null {
 export function setToken(token: string | null): void {
   if (token) localStorage.setItem(TOKEN_KEY, token);
   else localStorage.removeItem(TOKEN_KEY);
+  kept.clear();
 }
 
 const LOGIN_PATH = '/auth/login';
@@ -69,16 +70,47 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   return (await res.json()) as T;
 }
 
+/**
+ * Lists that rarely change are shown at once when a page is opened again within 30 seconds.
+ * Marks, registers, quizzes and live data are never kept: an old copy there could mislead, or
+ * replace work that is not saved yet.
+ */
+const KEEP = new Set(['/courses', '/catalog', '/timetable', '/announcements']);
+const KEEP_MS = 30_000;
+const kept = new Map<string, { at: number; value: Promise<unknown> }>();
+
+function read<T>(path: string): Promise<T> {
+  if (!KEEP.has(path)) return request<T>(path);
+  // The token is part of the key, so the next person on a shared phone never sees the last one's lists.
+  const key = `${getToken()} ${path}`;
+  const hit = kept.get(key);
+  if (hit && Date.now() - hit.at < KEEP_MS) return hit.value as Promise<T>;
+  const value = request<T>(path);
+  kept.set(key, { at: Date.now(), value });
+  value.catch(() => kept.delete(key));
+  return value;
+}
+
+/** Any change may affect a kept list, so a write clears them all. */
+async function write<T>(path: string, init: RequestInit): Promise<T> {
+  kept.clear();
+  try {
+    return await request<T>(path, init);
+  } finally {
+    kept.clear();
+  }
+}
+
 export const api = {
-  get: <T>(path: string) => request<T>(path),
+  get: <T>(path: string) => read<T>(path),
   post: <T>(path: string, body?: unknown) =>
-    request<T>(path, {
+    write<T>(path, {
       method: 'POST',
       body: body instanceof FormData ? body : body === undefined ? undefined : JSON.stringify(body),
     }),
-  put: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
-  patch: <T>(path: string, body?: unknown) => request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
-  del: <T>(path: string) => request<T>(path, { method: 'DELETE' }),
+  put: <T>(path: string, body?: unknown) => write<T>(path, { method: 'PUT', body: JSON.stringify(body) }),
+  patch: <T>(path: string, body?: unknown) => write<T>(path, { method: 'PATCH', body: JSON.stringify(body) }),
+  del: <T>(path: string) => write<T>(path, { method: 'DELETE' }),
   download: async (path: string, filename: string) => {
     const token = getToken();
     const res = await fetch(`/api${path}`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
