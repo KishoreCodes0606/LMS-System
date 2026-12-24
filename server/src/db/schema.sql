@@ -699,3 +699,7 @@ CREATE INDEX IF NOT EXISTS idx_question_concepts_concept ON question_concepts(co
 
 -- Who wrote a tutor answer: 'local', 'openai' or 'quotes'. Shown with the answer. Older rows were quotes.
 ALTER TABLE ai_interactions ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'quotes';
+
+-- Question drafts about one concept of the course map, and who wrote them: 'local', 'openai', 'rules', or 'earlier' for older ones.
+ALTER TABLE ai_quizzes ADD COLUMN IF NOT EXISTS concept_id INTEGER REFERENCES concepts(id) ON DELETE SET NULL;
+ALTER TABLE ai_quizzes ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'earlier';

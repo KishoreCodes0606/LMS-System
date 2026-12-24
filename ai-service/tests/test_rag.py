@@ -52,7 +52,7 @@ os.environ.pop("OPENAI_API_KEY", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import embeddings, llm, service, store, tutor  # noqa: E402
+from app import embeddings, llm, questions, service, store, tutor  # noqa: E402
 from app.main import SERVICE_KEY, app  # noqa: E402
 
 store.init_db()
@@ -222,6 +222,69 @@ class EvidenceTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls) -> None:
         store.delete_document("resource-9")
+
+
+class QuestionTests(unittest.TestCase):
+    """Which drafted questions reach a teacher."""
+
+    NOTE = "4. Scaling\nVertical scaling adds resources to one machine. Horizontal scaling adds more machines. Load balancers spread traffic."
+    GOOD = {
+        "source": 1,
+        "quote": "Horizontal scaling adds more machines",
+        "question": "A shop adds three servers before a sale. Which scaling is this?",
+        "answer": "Horizontal scaling",
+        "wrong": ["Vertical scaling", "Load balancing", "Resource pooling"],
+    }
+
+    def draft(self, items, right=None, fine=True, known=()):
+        """The model writes `items`, then finds the intended option (or `right`), then judges the claim."""
+
+        def reply(system, user, schema, **_):
+            if system is questions.SYSTEM:
+                self.asked = user
+                return {"questions": items}, "local"
+            numbers = range(1, 9)
+            if system is questions.SOLVE_SYSTEM:
+                found = []
+                for number, block in enumerate(user.split("Question ")[1:], 1):
+                    letter = next(line[0] for line in block.splitlines() if line[1:] == f". {items[0]['answer']}")
+                    found.append({"number": number, "right": [letter] if right is None else right})
+                return {"results": found}, "local"
+            return {"checks": [{"pair": n, "difference": "", "supported": fine} for n in numbers]}, "local"
+
+        with mock.patch.object(llm, "tutor_json", side_effect=reply):
+            return questions.draft([{"text": self.NOTE, "document_id": "resource-1", "title": "Notes"}], "Scaling", 1, list(known))
+
+    def test_a_good_question_comes_with_its_whole_sentence(self) -> None:
+        result = self.draft([self.GOOD])
+        self.assertEqual(len(result["questions"]), 1)
+        item = result["questions"][0]
+        self.assertEqual(item["explanation"], "Horizontal scaling adds more machines.")
+        self.assertIn(item["answer"], item["options"])
+        self.assertNotIn("evidence", item)
+
+    def test_a_question_with_two_right_options_or_none_is_thrown_away(self) -> None:
+        for right in (["A", "B"], []):
+            self.assertEqual(self.draft([self.GOOD], right=right)["questions"], [])
+
+    def test_an_answer_that_adds_to_the_note_is_thrown_away(self) -> None:
+        self.assertEqual(self.draft([self.GOOD], fine=False)["questions"], [])
+
+    def test_code_refuses_what_is_plainly_wrong(self) -> None:
+        bad = [
+            {"quote": "Diagonal scaling is the best of all"},
+            {"wrong": ["Vertical scaling", "vertical scaling.", "Resource pooling"]},
+            {"wrong": ["Vertical scaling", "All of the above", "Resource pooling"]},
+            {"question": "According to the passage, which scaling adds machines?"},
+            {"question": "Is horizontal scaling the one that adds more machines?"},
+        ]
+        for change in bad:
+            self.assertEqual(self.draft([{**self.GOOD, **change}])["questions"], [], change)
+
+    def test_known_questions_are_named_and_not_repeated(self) -> None:
+        known = ["A shop adds three servers before a sale. Which scaling is it?"]
+        self.assertEqual(self.draft([self.GOOD], known=known)["questions"], [])
+        self.assertIn(known[0], self.asked)
 
 
 if __name__ == "__main__":

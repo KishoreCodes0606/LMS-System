@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, FileUp, Search, type LucideIcon } from 'lucide-react';
+import { ArrowLeft, FileUp, Search, type LucideIcon } from 'lucide-react';
 import { useRef, useState, type InputHTMLAttributes, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { Link } from 'react-router-dom';
 import { Input, cn } from './ui';
@@ -52,41 +52,6 @@ export function DropZone({ name, accept, hint, inputRef }: { name: string; accep
       {/* The invisible input covers the area, so the browser handles the drop itself. */}
       <input ref={inputRef} type="file" name={name} accept={accept} onChange={(event) => setChosen(event.target.files?.[0]?.name ?? null)} className="absolute inset-0 cursor-pointer opacity-0" />
     </label>
-  );
-}
-
-export interface DraftQuestion {
-  question: string;
-  options: string[];
-  answer: string;
-  explanation?: string;
-}
-
-/** AI-written questions with the proposed answer marked, for a teacher to check. */
-export function DraftQuestions({ questions }: { questions: DraftQuestion[] }) {
-  return (
-    <ol className="space-y-3">
-      {questions.map((question, index) => (
-        <li key={index} className="ai-draft p-4">
-          <p className="font-medium leading-snug">
-            <span className="mr-2 text-violet-ink">{index + 1}</span>
-            {question.question}
-          </p>
-          <ul className="mt-3 grid gap-1.5 sm:grid-cols-2">
-            {question.options.map((option) => {
-              const right = option === question.answer;
-              return (
-                <li key={option} className={cn('flex items-center gap-2 rounded-lg px-3 py-2 text-sm', right ? 'bg-green-soft font-medium text-green-ink' : 'bg-sheet text-slate-700')}>
-                  {right ? <Check size={15} strokeWidth={2.5} aria-label="Proposed answer" /> : null}
-                  {option}
-                </li>
-              );
-            })}
-          </ul>
-          {question.explanation ? <p className="mt-2.5 text-xs text-muted">{question.explanation}</p> : null}
-        </li>
-      ))}
-    </ol>
   );
 }
 

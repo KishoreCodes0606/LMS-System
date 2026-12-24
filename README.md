@@ -140,7 +140,11 @@ Every sentence the model writes must carry an exact quote. Code looks the quote 
 not there. A second check drops a sentence that says more than its quote. `npm run ai:eval` measures the tutor on a fixed set of questions;
 the last results are in `ai-service/eval/RESULTS.md`.
 
-Summaries, question drafts and course insights do not use the local model yet. For a hosted model, set `OPENAI_API_KEY`,
+The same model drafts multiple-choice questions about one concept of the course map or one material. Each has the sentence of the notes
+that holds its answer. The model then answers it without knowing the key, and only questions with exactly one right option are kept.
+A teacher keeps, corrects or leaves out every single one before students see it.
+
+Summaries and course insights do not use the local model yet. For a hosted model, set `OPENAI_API_KEY`,
 `OPENAI_BASE_URL`, `OPENAI_MODEL` and `EMBEDDING_MODEL` in the environment of the AI service. The local tutor still comes first.
 
 ## Scripts

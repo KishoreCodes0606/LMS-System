@@ -1,4 +1,4 @@
-import { BookOpenText, Check, CircleDashed, CircleDot, Lamp, MessageCircleQuestion, Pencil, Repeat2, Tags, type LucideIcon } from 'lucide-react';
+import { BookOpenText, Check, CircleDashed, CircleDot, Lamp, MessageCircleQuestion, Pencil, Repeat2, Sparkles, Tags, type LucideIcon } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
@@ -112,6 +112,7 @@ function MapView({ courseId, map, data, student }: { courseId: number; map: MapV
       courseId={courseId}
       concept={chosen}
       student={student}
+      canEdit={Boolean(data.can_edit)}
       state={stateOf(chosen.id)}
       questions={questionsOf(chosen.id)}
       note={data.notes.find((note) => note.id === chosen.resource_id)}
@@ -246,6 +247,7 @@ function ConceptPanel({
   courseId,
   concept,
   student,
+  canEdit,
   state,
   questions,
   note,
@@ -257,6 +259,7 @@ function ConceptPanel({
   courseId: number;
   concept: MapConcept;
   student: boolean;
+  canEdit: boolean;
   state: State;
   questions: number;
   note?: { id: number; title: string };
@@ -311,6 +314,12 @@ function ConceptPanel({
           {questions} practice {questions === 1 ? 'question' : 'questions'} linked
         </p>
       )}
+      {canEdit ? (
+        <Link to={`/quizzes?course=${courseId}&concept=${concept.id}`} className="btn btn-primary inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-sm font-semibold">
+          <Sparkles size={17} aria-hidden />
+          Draft questions about this
+        </Link>
+      ) : null}
       {chips('Builds on', before)}
       {chips('Leads to', after)}
       <div className="-mx-2 border-t border-rule/70 pt-2">

@@ -70,13 +70,15 @@ def tutor_provider() -> str:
     return "openai" if API_KEY else "quotes"
 
 
-def tutor_json(system: str, user: str, schema: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
+def tutor_json(system: str, user: str, schema: dict[str, Any], max_tokens: int = 900, temperature: float = 0.1) -> tuple[dict[str, Any], str] | None:
     """One structured answer and who wrote it, or None when no model can answer now.
 
     The local model comes first. A hosted model is used only when somebody has set a key for it.
     """
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
-    body = {"messages": messages, "temperature": 0.1, "max_tokens": 900}
+    body = {"messages": messages, "temperature": temperature, "max_tokens": max_tokens}
+    # About 25 words a second in the slowest case, when both seats are taken.
+    timeout = max(TIMEOUT, max_tokens / 18)
     shape = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
     if runner.ready(runner.CHAT) and _seats.acquire(timeout=SEAT_WAIT):
         try:
@@ -84,7 +86,7 @@ def tutor_json(system: str, user: str, schema: dict[str, Any]) -> tuple[dict[str
                 f"{runner.url(runner.CHAT)}/v1/chat/completions",
                 headers=runner.headers(),
                 json={**body, "model": runner.CHAT[0], "response_format": shape, "chat_template_kwargs": {"enable_thinking": False}},
-                timeout=TIMEOUT,
+                timeout=timeout,
             )
             response.raise_for_status()
             return json.loads(response.json()["choices"][0]["message"]["content"]), "local"
@@ -98,23 +100,10 @@ def tutor_json(system: str, user: str, schema: dict[str, Any]) -> tuple[dict[str
                 f"{BASE_URL}/chat/completions",
                 headers={"Authorization": f"Bearer {API_KEY}"},
                 json={**body, "model": MODEL, "response_format": shape},
-                timeout=TIMEOUT,
+                timeout=timeout,
             )
             response.raise_for_status()
             return json.loads(response.json()["choices"][0]["message"]["content"]), "openai"
         except Exception as error:
             print(f"Hosted tutor failed: {type(error).__name__}")
     return None
-
-
-def complete_json(prompt: str, system: str) -> Any | None:
-    text = complete(prompt, system=system, max_tokens=1200)
-    if not text:
-        return None
-    match = re.search(r"\[[\s\S]*\]", text)
-    if not match:
-        return None
-    try:
-        return json.loads(match.group(0))
-    except json.JSONDecodeError:
-        return None

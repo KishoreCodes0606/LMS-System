@@ -24,6 +24,8 @@ interface DraftQuestion {
   options?: unknown;
   answer?: unknown;
   explanation?: unknown;
+  /** Left out by the teacher. It stays in the draft, so the numbers of the others never move. */
+  rejected?: unknown;
 }
 
 /**
@@ -31,8 +33,8 @@ interface DraftQuestion {
  * Options are shuffled once: the generator puts the right answer last every time.
  */
 export async function copyDraft(q: Queryable, draftId: number): Promise<void> {
-  const draft = await q.one<{ course_id: number; section_id: number | null; questions_json: string }>(
-    `SELECT aq.course_id, r.section_id, aq.questions_json
+  const draft = await q.one<{ course_id: number; section_id: number | null; questions_json: string; concept_id: number | null; reviewed_by: number | null }>(
+    `SELECT aq.course_id, r.section_id, aq.questions_json, aq.concept_id, aq.reviewed_by
        FROM ai_quizzes aq LEFT JOIN resources r ON r.id = aq.resource_id
       WHERE aq.id = ? AND aq.status = 'approved'`,
     [draftId],
@@ -46,6 +48,7 @@ export async function copyDraft(q: Queryable, draftId: number): Promise<void> {
     return;
   }
   for (const [position, item] of questions.entries()) {
+    if (item?.rejected) continue;
     const prompt = String(item?.question ?? '').trim();
     const texts = Array.isArray(item?.options) ? item.options.map((option) => String(option).trim()) : [];
     const answer = String(item?.answer ?? '').trim();
@@ -65,6 +68,14 @@ export async function copyDraft(q: Queryable, draftId: number): Promise<void> {
         JSON.stringify([options.find((option) => option.text === answer)!.key]),
         item.explanation ? String(item.explanation) : null,
       ],
+    );
+  }
+  // Questions drafted for a concept of the course map belong to it from the start.
+  if (draft.concept_id && draft.reviewed_by) {
+    await q.exec(
+      `INSERT INTO question_concepts (question_id, concept_id, tagged_by)
+       SELECT id, ?, ? FROM practice_questions WHERE ai_quiz_id = ? ON CONFLICT DO NOTHING`,
+      [draft.concept_id, draft.reviewed_by, draftId],
     );
   }
 }

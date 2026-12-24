@@ -100,40 +100,7 @@ def summarise(text: str) -> dict[str, Any]:
     return {"summary": summary, "provider": "offline-extractive"}
 
 
-def draft_quiz(text: str, count: int = 5) -> dict[str, Any]:
-    prompt = (
-        f"Create {count} multiple-choice questions from the study material below. "
-        "Return a JSON array. Each item: {\"question\": str, \"options\": [4 strings], "
-        "\"answer\": str (must exactly match one option), \"explanation\": str}. "
-        "Test understanding, not trivia.\n\n" + text[:12000]
-    )
-    parsed = llm.complete_json(
-        prompt,
-        system="You write quiz drafts for a teacher to review. Return only valid JSON.",
-    )
-    if isinstance(parsed, list) and parsed:
-        cleaned = []
-        for item in parsed:
-            if not isinstance(item, dict):
-                continue
-            options = [str(o) for o in item.get("options", [])][:4]
-            answer = str(item.get("answer", ""))
-            if len(options) >= 2 and answer in options:
-                cleaned.append(
-                    {
-                        "question": str(item.get("question", "")),
-                        "options": options,
-                        "answer": answer,
-                        "explanation": str(item.get("explanation", "")),
-                    }
-                )
-        if cleaned:
-            return {"questions": cleaned[:count], "provider": llm.provider_name()}
-
-    return {"questions": _offline_quiz(text, count), "provider": "offline-extractive"}
-
-
-def _offline_quiz(text: str, count: int) -> list[dict[str, Any]]:
+def offline_quiz(text: str, count: int) -> list[dict[str, Any]]:
     # Skip headings, titles and table-like lines; use full explanatory sentences only.
     sentences = [
         s

@@ -1,22 +1,13 @@
 import { Sparkles } from 'lucide-react';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Reveal, RevealItem } from '../components/motion';
-import { DeepPanel, DraftQuestions, type DraftQuestion } from '../components/parts';
-import { Alert, Badge, Button, LoadingBlock, Modal, Select, cn, useAsync } from '../components/ui';
+import { DraftReview, draftSummary, type QuestionDraft } from '../components/DraftReview';
+import { DeepPanel } from '../components/parts';
+import { Alert, Badge, Button, LoadingBlock, Select, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
+import type { MapData } from './CourseMap';
 import { formatDateTime } from '../lib/format';
-
-interface Quiz {
-  id: number;
-  title: string;
-  status: 'draft' | 'approved' | 'rejected';
-  created_at: string;
-  created_by_name: string;
-  course_id: number;
-  code: string;
-  course_title: string;
-  questions_json: string;
-}
 
 interface Course {
   id: number;
@@ -31,11 +22,14 @@ interface Resource {
 }
 
 export default function QuizzesPage() {
-  const { data, loading, error, reload } = useAsync(() => api.get<{ quizzes: Quiz[] }>('/ai/quizzes'), []);
+  const { data, loading, error, reload } = useAsync(() => api.get<{ quizzes: QuestionDraft[] }>('/ai/quizzes'), []);
+  const [params, setParams] = useSearchParams();
   const courses = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
-  const [open, setOpen] = useState<Quiz | null>(null);
-  const [courseId, setCourseId] = useState<number | ''>('');
-  const [resourceId, setResourceId] = useState<number | ''>('');
+  const [open, setOpen] = useState<QuestionDraft | null>(null);
+  // A concept of the course map can bring the teacher here.
+  const [courseId, setCourseId] = useState<number | ''>(Number(params.get('course')) || '');
+  const [about, setAbout] = useState(params.get('concept') ? `c${params.get('concept')}` : '');
+  const [writing, setWriting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [insight, setInsight] = useState<{ course: string; text: string; provider: string } | null>(null);
@@ -44,19 +38,23 @@ export default function QuizzesPage() {
     () => (courseId ? api.get<{ resources: Resource[] }>(`/resources?course_id=${courseId}`) : Promise.resolve(null)),
     [courseId],
   );
+  const map = useAsync(() => (courseId ? api.get<MapData>(`/courses/${courseId}/map`) : Promise.resolve(null)), [courseId]);
+  const units = map.data?.approved?.units ?? [];
 
   async function generate() {
-    if (!resourceId) return;
-    setBusy(true);
+    if (!about) return;
+    setWriting(true);
     setNotice(null);
     try {
-      await api.post('/ai/quiz', { resource_id: resourceId, count: 5 });
-      setNotice({ tone: 'green', text: 'Five questions are drafted. Check them below.' });
+      const target = { [about[0] === 'c' ? 'concept_id' : 'resource_id']: Number(about.slice(1)) };
+      const made = await api.post<{ id: number }>('/ai/quiz', { ...target, count: 5 });
+      const list = await api.get<{ quizzes: QuestionDraft[] }>('/ai/quizzes');
+      setOpen(list.quizzes.find((row) => row.id === made.id) ?? null);
       reload();
     } catch (err) {
       setNotice({ tone: 'red', text: (err as Error).message });
     } finally {
-      setBusy(false);
+      setWriting(false);
     }
   }
 
@@ -75,18 +73,6 @@ export default function QuizzesPage() {
     }
   }
 
-  async function review(status: 'approved' | 'rejected') {
-    if (!open) return;
-    setBusy(true);
-    try {
-      await api.post(`/ai/quizzes/${open.id}/review`, { status });
-      setOpen(null);
-      reload();
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const drafts = data?.quizzes ?? [];
   const waiting = drafts.filter((row) => row.status === 'draft');
   const done = drafts.filter((row) => row.status !== 'draft');
@@ -96,7 +82,7 @@ export default function QuizzesPage() {
     <div>
       <DeepPanel className="aurora">
         <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">Question drafts</h1>
-        <p className="mt-2 max-w-2xl text-on-deep">Questions are written only from the material you choose. Nothing reaches students until you approve it.</p>
+        <p className="mt-2 max-w-2xl text-on-deep">Written only from your notes, about one concept or one material. Students see nothing until you have decided about each question.</p>
         <div className="mt-6 grid items-end gap-3 md:grid-cols-[1fr_1.4fr_auto_auto]">
           <label className="text-xs text-on-deep-soft">
             <span className="mb-1.5 block">Course</span>
@@ -105,7 +91,8 @@ export default function QuizzesPage() {
               value={courseId}
               onChange={(event) => {
                 setCourseId(Number(event.target.value) || '');
-                setResourceId('');
+                setAbout('');
+                setParams({}, { replace: true });
                 setInsight(null);
               }}
             >
@@ -118,24 +105,40 @@ export default function QuizzesPage() {
             </Select>
           </label>
           <label className="text-xs text-on-deep-soft">
-            <span className="mb-1.5 block">Material</span>
-            <Select className="text-ink" value={resourceId} onChange={(event) => setResourceId(Number(event.target.value) || '')} disabled={!courseId}>
-              <option value="">{courseId && resources.data && !materials.length ? 'No readable material in this course' : 'Choose a material'}</option>
-              {materials.map((resource) => (
-                <option key={resource.id} value={resource.id}>
-                  {resource.title}
-                </option>
+            <span className="mb-1.5 block">About</span>
+            <Select className="text-ink" value={about} onChange={(event) => setAbout(event.target.value)} disabled={!courseId}>
+              <option value="">{courseId && resources.data && !materials.length ? 'No readable material in this course' : 'Choose a concept or a material'}</option>
+              {units.map((unit, index) => (
+                <optgroup key={index} label={unit.title}>
+                  {unit.concepts.map((concept) => (
+                    <option key={concept.id} value={`c${concept.id}`}>
+                      {concept.name} ({map.data?.question_counts?.[concept.id] ?? 0} so far)
+                    </option>
+                  ))}
+                </optgroup>
               ))}
+              <optgroup label="A whole material">
+                {materials.map((resource) => (
+                  <option key={resource.id} value={`r${resource.id}`}>
+                    {resource.title}
+                  </option>
+                ))}
+              </optgroup>
             </Select>
           </label>
-          <Button onClick={() => void generate()} loading={busy} disabled={!resourceId} className="disabled:bg-white/10! disabled:text-on-deep-soft!">
+          <Button onClick={() => void generate()} loading={writing} disabled={!about} className="disabled:bg-white/10! disabled:text-on-deep-soft!">
             <Sparkles size={17} aria-hidden />
             Draft 5 questions
           </Button>
-          <Button variant="secondary" onClick={() => void runInsights()} disabled={!courseId || busy}>
+          <Button variant="secondary" onClick={() => void runInsights()} disabled={!courseId || busy || writing}>
             Course summary
           </Button>
         </div>
+        {writing ? (
+          <p className="mt-4 text-sm text-on-deep" role="status">
+            Writing the questions and testing that each has exactly one right answer. This can take a minute.
+          </p>
+        ) : null}
       </DeepPanel>
 
       {notice ? <div className="mt-4"><Alert tone={notice.tone}>{notice.text}</Alert></div> : null}
@@ -151,23 +154,23 @@ export default function QuizzesPage() {
       <DraftList title="To check" empty="No drafts are waiting for you." rows={waiting} onOpen={setOpen} />
       {done.length ? <DraftList title="Checked" empty="" rows={done} onOpen={setOpen} /> : null}
 
-      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title ?? ''} width="max-w-2xl">
-        <p className="mb-4 text-sm text-muted">Check that each answer is right and fits the syllabus. Once approved, students in this course see these questions in practice, with answers.</p>
-        <DraftQuestions questions={open ? (JSON.parse(open.questions_json) as DraftQuestion[]) : []} />
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => void review('rejected')} loading={busy}>
-            Reject
-          </Button>
-          <Button onClick={() => void review('approved')} loading={busy}>
-            Approve
-          </Button>
-        </div>
-      </Modal>
+      {open ? (
+        <DraftReview
+          key={open.id}
+          draft={open}
+          onClose={() => setOpen(null)}
+          onSaved={(kept) => {
+            setOpen(null);
+            setNotice({ tone: 'green', text: kept ? `${kept} ${kept === 1 ? 'question is' : 'questions are'} now in practice.` : 'The draft is closed. No question was kept.' });
+            reload();
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
-function DraftList({ title, empty, rows, onOpen }: { title: string; empty: string; rows: Quiz[]; onOpen: (quiz: Quiz) => void }) {
+function DraftList({ title, empty, rows, onOpen }: { title: string; empty: string; rows: QuestionDraft[]; onOpen: (quiz: QuestionDraft) => void }) {
   return (
     <section className="mt-7" aria-label={title}>
       <h2 className="mb-3 text-lg font-semibold">
@@ -182,9 +185,9 @@ function DraftList({ title, empty, rows, onOpen }: { title: string; empty: strin
                 {quiz.code}
                 <Badge tone={quiz.status === 'approved' ? 'green' : quiz.status === 'rejected' ? 'red' : 'purple'}>{{ approved: 'Approved', rejected: 'Rejected', draft: 'To check' }[quiz.status]}</Badge>
               </span>
-              <span className="mt-2 font-medium leading-snug">{quiz.title}</span>
+              <span className="mt-2 font-medium leading-snug">{quiz.concept_name ?? quiz.title}</span>
               <span className="mt-auto pt-5 text-xs text-muted">
-                {(JSON.parse(quiz.questions_json) as DraftQuestion[]).length} questions, {formatDateTime(quiz.created_at)}
+                {draftSummary(quiz)}, {formatDateTime(quiz.created_at)}
               </span>
             </button>
           </RevealItem>

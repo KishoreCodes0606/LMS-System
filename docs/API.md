@@ -136,5 +136,5 @@ Not exposed to the browser. Requires the `x-ai-key` header.
 | POST | `/documents/delete` | remove a document's chunks |
 | POST | `/tutor/ask` | retrieve allowed chunks and answer |
 | POST | `/summarize` | summary of text or an indexed document |
-| POST | `/quiz/generate` | draft multiple-choice questions |
+| POST | `/questions/draft` | draft and check multiple-choice questions about one topic or material |
 | POST | `/insights` | learning-insight text from statistics |

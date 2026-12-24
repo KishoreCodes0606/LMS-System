@@ -24,6 +24,10 @@ export interface QuizQuestion {
   options: string[];
   answer: string;
   explanation: string;
+  /** The sentence of the notes that holds the answer, and where it is. */
+  quote?: string;
+  document_id?: string;
+  title?: string;
 }
 
 async function callAi<T>(path: string, body: unknown, timeoutMs = 45_000): Promise<T> {
@@ -36,6 +40,7 @@ async function callAi<T>(path: string, body: unknown, timeoutMs = 45_000): Promi
       body: JSON.stringify(body),
       signal: controller.signal,
     });
+    if (res.status === 429) throw new HttpError(409, 'Questions for another teacher are being written right now. Try again in a minute.');
     if (!res.ok) {
       const text = await res.text();
       throw new HttpError(502, `AI service error (${res.status})`, text.slice(0, 500));
@@ -94,13 +99,15 @@ export function summarize(payload: {
   return callAi('/summarize', payload);
 }
 
-export function generateQuiz(payload: {
-  text?: string;
-  document_id?: string;
-  allowed_document_ids?: string[];
-  count?: number;
-}): Promise<{ questions: QuizQuestion[]; provider: string }> {
-  return callAi('/quiz/generate', payload);
+export function draftQuestions(payload: {
+  course_id: number;
+  allowed_document_ids: string[];
+  topic?: string | null;
+  count: number;
+  known: string[];
+}): Promise<{ questions: QuizQuestion[]; dropped: number; provider: string; covered: boolean }> {
+  // Writing and checking five questions takes about half a minute, more when students ask at the same time.
+  return callAi('/questions/draft', payload, 150_000);
 }
 
 export function insights(payload: {

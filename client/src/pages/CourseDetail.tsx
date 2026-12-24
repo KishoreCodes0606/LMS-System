@@ -7,7 +7,8 @@ import { ClassHistory } from '../components/ClassHistory';
 import { CourseMap } from './CourseMap';
 import { confirmAction } from '../lib/confirm';
 import { Reveal, RevealItem, Segmented } from '../components/motion';
-import { BackLink, DraftQuestions, DropZone, IconButton, SearchField, type DraftQuestion } from '../components/parts';
+import { DraftReview, draftSummary, type QuestionDraft } from '../components/DraftReview';
+import { BackLink, DropZone, IconButton, SearchField } from '../components/parts';
 import { RegisterStrip } from '../components/RegisterStrip';
 import { IconChip } from '../components/Tile';
 import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, cn, useAsync } from '../components/ui';
@@ -44,15 +45,6 @@ interface Resource {
   created_at: string;
   uploader: string;
   text_length: number;
-}
-
-interface Quiz {
-  id: number;
-  title: string;
-  status: 'draft' | 'approved' | 'rejected';
-  created_at: string;
-  created_by_name: string;
-  questions_json: string;
 }
 
 interface RosterStudent {
@@ -243,8 +235,8 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
     setAiBusy(resourceId);
     setFormError(null);
     try {
-      await api.post('/ai/quiz', { resource_id: resourceId, count: 5, title: `Questions on ${title}` });
-      setMessage('Questions drafted. Check them under Question drafts.');
+      await api.post('/ai/quiz', { resource_id: resourceId, count: 5, title });
+      setMessage('Questions drafted. Decide about each one under Question drafts.');
     } catch (err) {
       setFormError((err as Error).message);
     } finally {
@@ -474,21 +466,8 @@ function MyAttendance({ courseId }: { courseId: number }) {
 }
 
 function DraftsTab({ courseId }: { courseId: number }) {
-  const { data, loading, error, reload } = useAsync(() => api.get<{ quizzes: Quiz[] }>(`/ai/quizzes?course_id=${courseId}`), [courseId]);
-  const [open, setOpen] = useState<Quiz | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  async function review(status: 'approved' | 'rejected') {
-    if (!open) return;
-    setBusy(true);
-    try {
-      await api.post(`/ai/quizzes/${open.id}/review`, { status });
-      setOpen(null);
-      reload();
-    } finally {
-      setBusy(false);
-    }
-  }
+  const { data, loading, error, reload } = useAsync(() => api.get<{ quizzes: QuestionDraft[] }>(`/ai/quizzes?course_id=${courseId}`), [courseId]);
+  const [open, setOpen] = useState<QuestionDraft | null>(null);
 
   if (loading) return <LoadingBlock />;
   if (error) return <Alert>{error}</Alert>;
@@ -507,9 +486,9 @@ function DraftsTab({ courseId }: { courseId: number }) {
             <button type="button" onClick={() => setOpen(quiz)} className="ai-draft lift flex w-full items-center gap-4 p-5 text-left">
               <BookOpenText size={20} strokeWidth={1.75} className="shrink-0 text-violet-mark" aria-hidden />
               <span className="min-w-0 flex-1">
-                <span className="block font-medium leading-snug">{quiz.title}</span>
+                <span className="block font-medium leading-snug">{quiz.concept_name ?? quiz.title}</span>
                 <span className="text-xs text-muted">
-                  {JSON.parse(quiz.questions_json).length} questions, {formatDateTime(quiz.created_at)}
+                  {draftSummary(quiz)}, {formatDateTime(quiz.created_at)}
                 </span>
               </span>
               <DraftStatus status={quiz.status} />
@@ -517,22 +496,21 @@ function DraftsTab({ courseId }: { courseId: number }) {
           </RevealItem>
         ))}
       </Reveal>
-      <Modal open={Boolean(open)} onClose={() => setOpen(null)} title={open?.title ?? ''} width="max-w-2xl">
-        <p className="mb-4 text-sm text-muted">Check that each answer is right and fits the syllabus. Once approved, students in this course see these questions in practice, with answers.</p>
-        <DraftQuestions questions={open ? (JSON.parse(open.questions_json) as DraftQuestion[]) : []} />
-        <div className="mt-5 flex justify-end gap-2">
-          <Button variant="secondary" onClick={() => void review('rejected')} loading={busy}>
-            Reject
-          </Button>
-          <Button onClick={() => void review('approved')} loading={busy}>
-            Approve
-          </Button>
-        </div>
-      </Modal>
+      {open ? (
+        <DraftReview
+          key={open.id}
+          draft={open}
+          onClose={() => setOpen(null)}
+          onSaved={() => {
+            setOpen(null);
+            reload();
+          }}
+        />
+      ) : null}
     </>
   );
 }
 
-function DraftStatus({ status }: { status: Quiz['status'] }) {
+function DraftStatus({ status }: { status: QuestionDraft['status'] }) {
   return <Badge tone={status === 'approved' ? 'green' : status === 'rejected' ? 'red' : 'purple'}>{{ approved: 'Approved', rejected: 'Rejected', draft: 'To check' }[status]}</Badge>;
 }

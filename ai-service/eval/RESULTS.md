@@ -20,3 +20,20 @@ Two of the three answers without the expected facts were right in other words.
 
 The second check, on 20 pairs written for it (`eval/check.py`): it caught 9 of 9 sentences that say more than their quote and kept
 10 of 11 that do not.
+
+# How good the drafted questions are
+
+Measured on 24 December 2026 by reading every question. The rules were written while looking at the four demo notes. The note
+`eval/notes/networks.txt` was used once, after the rules were fixed. Repeat it with `python ai-service/eval/questions.py networks`.
+
+| Unseen note, 3 questions wanted for each of 6 topics | |
+|---|---|
+| Written by the model | 50 |
+| Thrown away by the checks | 36 |
+| Shown to the teacher | 14 of 18 wanted |
+| Marked answer is right | 14 of 14 |
+| Usable without a change | 12 of 14 |
+
+The other two are right but worded awkwardly, and one of them asks nearly the same as another. An earlier version, on two demo notes,
+let through a question with two right options ("incorrect" and "wrong"). The checks cannot rule that out, which is why a teacher
+decides about every question.

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 import os
+import threading
 import time
 from typing import Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from . import embeddings, llm, runner, service, store, tutor
+from . import embeddings, llm, questions, runner, service, store, tutor
 
+_drafting = threading.Lock()
 SERVICE_KEY = os.getenv("AI_SERVICE_KEY", "smartlearn-dev-key")
 
 app = FastAPI(
@@ -56,11 +58,12 @@ class SummarizeRequest(BaseModel):
     allowed_document_ids: list[str] = Field(default_factory=list)
 
 
-class QuizRequest(BaseModel):
-    text: str | None = None
-    document_id: str | None = None
-    allowed_document_ids: list[str] = Field(default_factory=list)
-    count: int = Field(default=5, ge=1, le=10)
+class DraftRequest(BaseModel):
+    course_id: int
+    allowed_document_ids: list[str] = Field(min_length=1)
+    topic: str | None = Field(default=None, max_length=120)
+    count: int = Field(default=5, ge=1, le=8)
+    known: list[str] = Field(default_factory=list, max_length=300)
 
 
 class InsightsRequest(BaseModel):
@@ -132,15 +135,25 @@ def summarize(request: SummarizeRequest) -> dict[str, Any]:
     return service.summarise(text)
 
 
-@app.post("/quiz/generate", dependencies=[Depends(require_key)])
-def quiz_generate(request: QuizRequest) -> dict[str, Any]:
-    text = request.text
-    if not text and request.document_id:
-        chunks = store.get_document_chunks(request.document_id)
-        text = "\n\n".join(chunk["text"] for chunk in chunks)
-    if not text:
-        raise HTTPException(status_code=400, detail="Provide text or a document_id")
-    return service.draft_quiz(text, request.count)
+@app.post("/questions/draft", dependencies=[Depends(require_key)])
+def questions_draft(request: DraftRequest) -> dict[str, Any]:
+    """Questions about one topic, or about whole documents when no topic is given."""
+    if request.topic:
+        passages = tutor.retrieve(request.topic, request.course_id, request.allowed_document_ids)[:3]
+    else:
+        passages = [chunk for document in request.allowed_document_ids for chunk in store.get_document_chunks(document) if chunk["course_id"] == request.course_id][:8]
+    if not passages:
+        return {"questions": [], "dropped": 0, "provider": "none", "covered": False}
+    if llm.tutor_provider() == "quotes":
+        text = "\n\n".join(passage["text"] for passage in passages)
+        return {"questions": service.offline_quiz(text, request.count), "dropped": 0, "provider": "rules", "covered": True}
+    # One draft at a time, so that a place at the model always stays free for a student.
+    if not _drafting.acquire(timeout=60):
+        raise HTTPException(status_code=429, detail="Somebody else is drafting questions")
+    try:
+        return {**questions.draft(passages, request.topic, request.count, request.known), "covered": True}
+    finally:
+        _drafting.release()
 
 
 @app.post("/insights", dependencies=[Depends(require_key)])

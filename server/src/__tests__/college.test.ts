@@ -478,3 +478,63 @@ describe('course map', () => {
     assert.equal((await ok(teacher('get', `/courses/${ids.cs201}/map`))).draft, null);
   });
 });
+
+describe('question drafts', () => {
+  const item = (n: number) => ({ question: `Question number ${n} about graphs?`, options: ['One', 'Two', 'Three', 'Four'], answer: 'Four', explanation: `Sentence ${n}.`, quote: `Sentence ${n}.`, document_id: `resource-${ids.note}`, title: 'Trees and graphs' });
+  let server: import('node:http').Server;
+  let asked: any;
+  let reply: any;
+  let concept = 0;
+
+  before(async () => {
+    const http = await import('node:http');
+    server = http.createServer((req, res) => {
+      let body = '';
+      req.on('data', (part) => (body += part));
+      req.on('end', () => {
+        asked = JSON.parse(body);
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify(reply));
+      });
+    });
+    await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+    (await import('../config.js')).config.aiServiceUrl = `http://127.0.0.1:${(server.address() as import('node:net').AddressInfo).port}`;
+    await db.exec("UPDATE resources SET status = 'indexed' WHERE id = ?", [ids.note]);
+    const map = (await ok(teacher('get', `/courses/${ids.cs201}/map`))).approved;
+    concept = map.units[1].concepts[0].id;
+  });
+  after(() => server.close());
+
+  it('drafts about one concept from notes every section may read', async () => {
+    reply = { questions: [item(1), item(2), item(3)], dropped: 2, provider: 'local', covered: true };
+    await refused(asha('post', '/ai/quiz', { concept_id: concept }), 403);
+    await refused(otherHod('post', '/ai/quiz', { concept_id: concept }), 403);
+    await refused(teacher('post', '/ai/quiz', {}), 400);
+    ids.draft = (await ok(teacher('post', '/ai/quiz', { concept_id: concept }))).id;
+    assert.equal(asked.topic, 'Graph search');
+    assert.deepEqual(asked.allowed_document_ids, [`resource-${ids.note}`]);
+    assert.ok(asked.known.includes('How many children has a node of a binary tree at most?'), 'existing questions are named, so they are not repeated');
+    await db.exec("UPDATE resources SET audience = 'faculty' WHERE id = ?", [ids.note]);
+    await refused(teacher('post', '/ai/quiz', { concept_id: concept }), 409, /no readable notes/);
+    await db.exec("UPDATE resources SET audience = 'students' WHERE id = ?", [ids.note]);
+    reply = { questions: [], dropped: 0, provider: 'none', covered: false };
+    await refused(teacher('post', '/ai/quiz', { concept_id: concept }), 409, /do not cover/);
+    assert.equal((await ok(asha('get', `/practice/today?concept_id=${concept}`))).pool, 0, 'students see nothing yet');
+  });
+
+  it('gives students only the questions the teacher kept, with corrections', async () => {
+    const decide = (changes: object[]) => teacher('post', `/ai/quizzes/${ids.draft}/decide`, { questions: [1, 2, 3].map((n, at) => ({ ...item(n), keep: true, ...changes[at] })) });
+    await refused(decide([{ answer: 'Five' }, {}, {}]), 400, /right option/);
+    await refused(decide([{ options: ['One', 'one', 'Four'] }, {}, {}]), 400, /same/);
+    await refused(otherHod('post', `/ai/quizzes/${ids.draft}/decide`, { questions: [item(1), item(2), item(3)].map((row) => ({ ...row, keep: true })) }), 403);
+    assert.equal((await ok(decide([{}, { question: 'A corrected question?', answer: 'Two' }, { keep: false }]))).kept, 2);
+    await refused(decide([{}, {}, {}]), 409, /already/);
+
+    const rows = await db.all<{ prompt: string; options: Array<{ key: string; text: string }>; correct_answers: string[] }>('SELECT prompt, options, correct_answers FROM practice_questions WHERE ai_quiz_id = ? ORDER BY ai_position', [ids.draft]);
+    assert.deepEqual(rows.map((row) => row.prompt), ['Question number 1 about graphs?', 'A corrected question?']);
+    assert.equal(rows[1].options.find((option) => option.key === rows[1].correct_answers[0])!.text, 'Two');
+    const today = await ok(asha('get', `/practice/today?concept_id=${concept}`));
+    assert.equal(today.questions.length, 2, 'they belong to the concept at once');
+    assert.equal(JSON.stringify(today).includes('Question number 3'), false);
+  });
+});

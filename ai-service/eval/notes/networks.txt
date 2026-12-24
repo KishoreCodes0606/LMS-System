@@ -1,0 +1,22 @@
+Computer Networks: Unit 1: Layers and Transport
+
+1. Layered design
+A network is built in layers so that each layer can change without changing the others. Every layer adds its own header to the data it receives from the layer above, which is called encapsulation. The receiver removes the headers in the opposite order.
+
+2. Switches and routers
+A switch forwards frames inside one local network by looking at MAC addresses. A router connects different networks and forwards packets by looking at IP addresses. A switch learns which address is behind which port by watching incoming frames.
+
+3. IP addressing
+An IPv4 address has 32 bits and an IPv6 address has 128 bits. The subnet mask separates the network part of an address from the host part. Private addresses are not routed on the public internet, so NAT replaces them with a public address.
+
+4. TCP and UDP
+TCP opens a connection with a three-way handshake and resends lost segments, so data arrives complete and in order. UDP sends datagrams without a connection and does not resend them. Video calls often use UDP because a late packet is worse than a lost one.
+
+5. Flow and congestion control
+Flow control stops a fast sender from flooding a slow receiver, using the window size the receiver announces. Congestion control protects the network itself. A TCP sender lowers its rate when it notices lost segments.
+
+6. DNS
+DNS translates names into IP addresses. A resolver asks a root server, then a top-level domain server, then the authoritative server. Answers are cached for the time given in the record, so a changed record can take a while to reach everyone.
+
+7. HTTPS
+HTTPS is HTTP over TLS. A certificate signed by a trusted authority proves that the server owns the name. Asymmetric encryption is used to agree on a key, and the faster symmetric encryption protects the data after that.
