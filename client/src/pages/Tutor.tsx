@@ -84,7 +84,7 @@ export default function TutorPage() {
     }
   }
 
-  if (courses.loading) return <LoadingBlock label="Opening your courses" />;
+  if (courses.loading) return <LoadingBlock label="Opening your subjects" />;
   if (courses.error) return <Alert>{courses.error}</Alert>;
 
   const notes = (materials.data?.resources ?? []).filter((row) => row.status === 'indexed');
@@ -119,7 +119,7 @@ export default function TutorPage() {
           </div>
         </div>
         <label className="w-full sm:w-72">
-          <span className="mb-1 block text-xs text-on-deep">Course</span>
+          <span className="mb-1 block text-xs text-on-deep">Subject</span>
           <Select className="text-ink" value={courseId ?? ''} onChange={(event) => setChosen(Number(event.target.value))}>
             {(courses.data?.courses ?? []).map((row) => (
               <option key={row.id} value={row.id}>
@@ -155,7 +155,7 @@ export default function TutorPage() {
               </>
             ) : materials.loading ? null : (
               <p className="mt-1 text-muted">
-                {course ? `${course.title} has no notes the tutor can read yet.` : 'You have no courses yet.'} Ask your teacher to add some.
+                {course ? `${course.title} has no notes the tutor can read yet.` : 'You have no subjects yet.'} Ask your teacher to add some.
               </p>
             )}
           </div>

@@ -5,7 +5,7 @@ final-year project of Bengal College of Engineering & Technology, CSE, session 2
 
 One responsive website with four role-based workspaces (Student, Teacher, HOD,
 Administrator), one academic database, and a separate AI service that answers only
-from approved course material and cites its sources.
+from approved subject material and cites its sources.
 
 ## What is in the box
 
@@ -58,12 +58,12 @@ Password for every demo account: `Passw0rd!`
 
 ## Main features
 
-**Student**: today's work with reasons, courses with notes and past papers, search inside notes, course map with the own state of each
+**Student**: today's work with reasons, subjects with notes and past papers, search inside notes, subject map with the own state of each
 concept, spaced practice, focus sessions, assignments, quizzes that survive a lost connection, QR check-in, attendance and marks
 planner, result sheet, correction requests, calendar, and a tutor that answers from the notes and shows where.
 
 **Teacher**: today's jobs, attendance register for keyboard and phone, QR check-in, class questions on the projector, assignments and
-quizzes with suggested comments, examination marks, course map editor, question drafts, and answers to correction requests.
+quizzes with suggested comments, examination marks, subject map editor, question drafts, and answers to correction requests.
 
 **HOD**: class setup for the sections of the department, attendance and results in reach, reports, and teaching like any teacher.
 
@@ -71,19 +71,31 @@ quizzes with suggested comments, examination marks, course map editor, question 
 
 Ctrl+K opens the search, `?` shows the shortcuts. Every page works in a light and a dark theme, and on a phone.
 
+## Words
+
+| In the app | Meaning | Name in the database and the API |
+|---|---|---|
+| Department | Who employs teachers and has a HOD, for example CSE | `departments` |
+| Branch | What a student is admitted to, for example B.Tech CSE | `programmes` |
+| Batch | The students of a branch who started in the same year | `batches` |
+| Section | A class group of a batch in one semester, for example B | `sections` |
+| Subject | What is taught, for example CS701 Artificial Intelligence | `courses` |
+
+Administrators and HODs choose branch, year and section once, and every list follows that choice.
+
 ## From an empty college to a running class
 
 1. `npm run create-admin -- "Full Name" name@college.edu ADM-001` makes the first administrator. It refuses once there is one.
    Every account that somebody else creates starts with a password that works once, to choose an own one.
-2. The administrator adds departments, programmes, batches, semesters, sections and accounts (Academic setup, Users and roles).
-3. The HOD, or the administrator, does the rest under **Class setup**: subjects, the programme plan, and for each section its
+2. The administrator adds departments, branches, batches, semesters, sections and accounts (Academic setup, Users and roles).
+3. The HOD, or the administrator, does the rest under **Class setup**: subjects, the branch plan, and for each section its
    subjects, teachers, students and timetable. The page says what is still missing.
 
 | Who | May change |
 |---|---|
 | Administrator | Everything, and only they finish a semester or reopen a finished section |
-| HOD of the students' programme | Subjects, teachers, timetable, placement and electives of its sections |
-| HOD of the subject | The subject itself, its notes for all sections and its course map |
+| HOD of the students' branch | Subjects, teachers, timetable, placement and electives of its sections |
+| HOD of the subject | The subject itself, its notes for all sections and its subject map |
 | Teacher of the class, HODs included | Attendance, assignments, quizzes, class questions and marks |
 
 - Students get the compulsory subjects of their section by themselves. Electives, repeated and dropped subjects are a person's
@@ -93,7 +105,7 @@ Ctrl+K opens the search, `?` shows the shortcuts. Every page works in a light an
   14 days, with a written reason, to correct marks and attendance.
 - **Corrections**: a student can say that an attendance record or a published mark is wrong. The class teacher changes the record or
   keeps it and says why. A semester cannot be finished while a request waits.
-- **Course map**: a teacher lists units and concepts, says what builds on what, and publishes it. Students see their own state of
+- **Subject map**: a teacher lists units and concepts, says what builds on what, and publishes it. Students see their own state of
   each concept and practise it on its own.
 
 ## Institutional branding
@@ -127,7 +139,7 @@ Every sentence the model writes must carry an exact quote. Code looks the quote 
 not there. A second check drops a sentence that says more than its quote. `npm run ai:eval` measures the tutor on a fixed set of questions;
 the last results are in `ai-service/eval/RESULTS.md`.
 
-The same model drafts multiple-choice questions about one concept of the course map or one material. Each has the sentence of the notes
+The same model drafts multiple-choice questions about one concept of the subject map or one material. Each has the sentence of the notes
 that holds its answer. The model then answers it without knowing the key, and only questions with exactly one right option are kept.
 A teacher keeps, corrects or leaves out every single one before students see it.
 
@@ -136,7 +148,7 @@ work leaves out, and what was done well. This uses the local model only, never a
 opinions of the model. The teacher picks and edits the comments, always gives the mark, and the student sees that AI helped.
 
 Summaries go section by section, so none is skipped. Each part is compared with its section and shows the sentences behind it. The first
-summary of a note is kept, so only its first reader waits. The sentences about the numbers of a course are written by fixed rules.
+summary of a note is kept, so only its first reader waits. The sentences about the numbers of a subject are written by fixed rules.
 
 Past papers are for people only: the tutor does not read them, because a question is not a fact. For a hosted model, set `OPENAI_API_KEY`,
 `OPENAI_BASE_URL`, `OPENAI_MODEL` and `EMBEDDING_MODEL` in the environment of the AI service. The local model still comes first, and student work
@@ -178,7 +190,9 @@ is needed because phones allow the camera only on a secure address, and the chec
 
 ## Limits
 
-- It is built for one college on one computer or server. It was tested with demo data, not with real students and not under heavy load.
+- **Size**: one college on one server. It was measured with 5 branches, 4 years and 4,000 students signing in, checking in and taking
+  quizzes in the same minutes (`docs/TESTING.md`). Real students have not used it yet. Several colleges in one installation are not
+  possible. The tutor answers about two people at a time on a small graphics card.
 - Before real records go in, the college has to approve the use of the data. Run it with a real certificate, a daily backup, and
   without the demo accounts.
 - AI is advice. It never gives a mark, never changes a record, and every question or comment it writes waits for a teacher. It can be
@@ -189,7 +203,7 @@ is needed because phones allow the camera only on a secure address, and the chec
 
 ![The first page of a student: what to do first, attendance and work](docs/screenshots/student-today.jpg)
 
-![Course map with the student's own state of each concept](docs/screenshots/course-map.jpg)
+![Subject map with the student's own state of each concept](docs/screenshots/subject-map.jpg)
 
 ![Tutor answer with the note it rests on](docs/screenshots/tutor.jpg)
 

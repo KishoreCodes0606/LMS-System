@@ -88,11 +88,11 @@ const STUDENT_NAV: NavSection[] = [
     ],
   },
   {
-    label: 'Courses',
+    label: 'Subjects',
     icon: BookOpen,
     tone: 'orange',
     items: [
-      item('/courses', 'All courses', BookOpen, 'blue'),
+      item('/subjects', 'All subjects', BookOpen, 'blue'),
       item('/practice', 'Practice', Repeat2, 'violet'),
       item('/assignments', 'Assignments', NotebookPen, 'orange'),
       item('/quiz', 'Quizzes', ListChecks, 'orange'),
@@ -117,7 +117,7 @@ const STUDENT_NAV: NavSection[] = [
 ];
 
 const teaching = [
-  item('/courses', 'Courses', BookOpen, 'blue'),
+  item('/subjects', 'Subjects', BookOpen, 'blue'),
   item('/timetable', 'Timetable', Table2, 'blue'),
   item('/assignments', 'Assignments', NotebookPen, 'orange'),
   item('/quiz', 'Quizzes', ListChecks, 'orange'),
@@ -251,7 +251,7 @@ export function AppShell() {
     { keys: '?', label: 'This list', group: 'everywhere', run: () => setHelpOpen(true) },
     { keys: 'esc', label: 'Close what is open', group: 'everywhere' },
     go('t', role === 'student' || role === 'teacher' ? 'Today' : 'Overview', '/'),
-    go('c', 'Courses', '/courses'),
+    go('c', 'Subjects', '/subjects'),
     go('n', 'Notifications', '/notifications'),
     ...(role === 'student' ? [go('p', 'Practice', '/practice'), go('w', 'What-if planner', '/planner'), go('f', 'Focus', '/focus')] : []),
     ...(role === 'hod' || role === 'admin' ? [go('s', 'Class setup', '/setup')] : []),

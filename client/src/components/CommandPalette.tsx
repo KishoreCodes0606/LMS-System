@@ -97,11 +97,11 @@ export default function CommandPalette({ open, onOpenChange, pages, actions }: {
     >
       <div className="flex items-center gap-3 border-b border-rule px-5">
         <Search size={20} strokeWidth={1.75} className="text-muted" aria-hidden />
-        <Command.Input value={query} onValueChange={setQuery} placeholder="Search pages, courses and inside your notes" className="h-14 w-full bg-transparent outline-none placeholder:text-muted" />
+        <Command.Input value={query} onValueChange={setQuery} placeholder="Search pages, subjects and inside your notes" className="h-14 w-full bg-transparent outline-none placeholder:text-muted" />
         <kbd className="keycap">Esc</kbd>
       </div>
       <Command.List className="max-h-[52vh] overflow-y-auto p-2">
-        <Command.Empty className="px-4 py-10 text-center text-muted">{asked.length >= 3 && found.query !== asked ? 'Searching your notes' : 'Nothing matches. Try a course code, a page name or a word from your notes.'}</Command.Empty>
+        <Command.Empty className="px-4 py-10 text-center text-muted">{asked.length >= 3 && found.query !== asked ? 'Searching your notes' : 'Nothing matches. Try a subject code, a page name or a word from your notes.'}</Command.Empty>
         <Command.Group heading="Do">
           {actions.map((action) => (
             <Row
@@ -122,9 +122,9 @@ export default function CommandPalette({ open, onOpenChange, pages, actions }: {
           ))}
         </Command.Group>
         {courses.length ? (
-          <Command.Group heading="Courses">
+          <Command.Group heading="Subjects">
             {courses.map((course) => (
-              <Row key={course.id} icon={BookOpen} text={course.title} detail={course.code} onSelect={() => go(`/courses/${course.id}`)} />
+              <Row key={course.id} icon={BookOpen} text={course.title} detail={course.code} onSelect={() => go(`/subjects/${course.id}`)} />
             ))}
           </Command.Group>
         ) : null}
@@ -141,7 +141,7 @@ export default function CommandPalette({ open, onOpenChange, pages, actions }: {
               <Command.Item
                 key={row.id}
                 value={`${FOUND}${row.id}`}
-                onSelect={() => go(`/courses/${row.course_id}?note=${row.id}&find=${encodeURIComponent(asked)}`)}
+                onSelect={() => go(`/subjects/${row.course_id}?note=${row.id}&find=${encodeURIComponent(asked)}`)}
                 className="flex cursor-pointer items-start gap-3 rounded-xl px-3 py-2.5 text-sm data-[selected=true]:bg-blue-soft data-[selected=true]:text-blue-ink"
               >
                 {row.kind === 'notes' ? <FileText size={18} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden /> : <ScrollText size={18} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden />}

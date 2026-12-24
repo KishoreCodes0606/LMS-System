@@ -43,7 +43,7 @@ const sectionSelect = `SELECT s.*, sem.number AS semester_number, sem.academic_y
 async function sectionFor(user: SessionUser, sectionId: number, change = true): Promise<SectionRow> {
   const section = await db.one<SectionRow>(`${sectionSelect} WHERE s.id = ?`, [sectionId]);
   if (!section) throw new HttpError(404, 'Section not found');
-  if (!(await canSetUpSection(user, sectionId))) throw new HttpError(403, 'Only the HOD of this programme or an administrator can set up this section');
+  if (!(await canSetUpSection(user, sectionId))) throw new HttpError(403, 'Only the HOD of this branch or an administrator can set up this section');
   if (change && section.closed_at) throw new HttpError(409, 'This semester is finished, so its records cannot be changed.');
   return section;
 }
@@ -52,8 +52,8 @@ async function sectionFor(user: SessionUser, sectionId: number, change = true): 
 
 async function canPlan(user: SessionUser, programmeId: number): Promise<void> {
   const programme = await db.one<{ department_id: number }>('SELECT department_id FROM programmes WHERE id = ?', [programmeId]);
-  if (!programme) throw new HttpError(404, 'Programme not found');
-  if (user.role !== 'admin' && programme.department_id !== user.department_id) throw new HttpError(403, 'This programme belongs to another department');
+  if (!programme) throw new HttpError(404, 'Branch not found');
+  if (user.role !== 'admin' && programme.department_id !== user.department_id) throw new HttpError(403, 'This branch belongs to another department');
 }
 
 setupRouter.get(
@@ -267,7 +267,7 @@ setupRouter.put(
       await setClass(tx, section.id, courseId, kind);
       return syncEnrolments(tx, section.id);
     });
-    audit(req.user!.id, 'update', 'section_subject', section.id, `course ${courseId} ${kind}, ${result.added} students added`);
+    audit(req.user!.id, 'update', 'section_subject', section.id, `subject ${courseId} ${kind}, ${result.added} students added`);
     res.json({ ok: true, ...result });
   }),
 );
@@ -288,7 +288,7 @@ setupRouter.post(
         : await copyPlan(tx, section.id);
       return { subjects, ...(await syncEnrolments(tx, section.id)) };
     });
-    if (!result.subjects) throw new HttpError(409, from ? 'There was nothing new to copy from that section' : 'The programme plan has no further subjects for this semester');
+    if (!result.subjects) throw new HttpError(409, from ? 'There was nothing new to copy from that section' : 'The branch plan has no further subjects for this semester');
     audit(req.user!.id, 'update', 'section_subject', section.id, `copied ${result.subjects} subjects`);
     res.json({ ok: true, ...result });
   }),
@@ -318,7 +318,7 @@ setupRouter.delete(
       }
       await tx.exec("UPDATE enrollments SET status = 'dropped', decided_by = 'rule' WHERE section_id = ? AND course_id = ? AND status = 'active'", pair);
     });
-    audit(req.user!.id, 'delete', 'section_subject', section.id, `course ${courseId}`);
+    audit(req.user!.id, 'delete', 'section_subject', section.id, `subject ${courseId}`);
     res.json({ ok: true });
   }),
 );
@@ -399,12 +399,12 @@ setupRouter.put(
       }
       return fresh;
     });
-    audit(req.user!.id, 'assign', 'teacher', section.id, `course ${courseId}: ${ids.join(', ') || 'nobody'}`);
+    audit(req.user!.id, 'assign', 'teacher', section.id, `subject ${courseId}: ${ids.join(', ') || 'nobody'}`);
     await notifyUsers(added, {
       type: 'class_assigned',
       title: `You teach ${course.code} for ${section.label}`,
       body: `${course.title}. The students and the timetable are in your classes.`,
-      link: `/courses/${courseId}`,
+      link: `/subjects/${courseId}`,
       courseId,
       dedupeKey: `class-assigned-${section.id}-${courseId}-${Date.now()}`,
     });
@@ -553,7 +553,7 @@ setupRouter.get(
     const courseId = Number(req.query.course_id);
     const sectionId = Number(req.query.section_id) || null;
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (req.user!.role === 'student' || !(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view enrolments for this course');
+    if (req.user!.role === 'student' || !(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view enrolments for this subject');
     const reach = classReach(req.user!, 'e');
     const rows = await db.all(
       `SELECT e.id, e.status, e.section_id, u.id AS student_id, u.full_name, u.institutional_id, u.email
@@ -591,7 +591,7 @@ setupRouter.post(
         [body.student_id, body.course_id, section.id, section.semester_id, byRule ? 'rule' : 'person'],
       );
     });
-    audit(req.user!.id, 'enroll', 'enrollment', body.student_id, `course ${body.course_id}, section ${section.id}`);
+    audit(req.user!.id, 'enroll', 'enrollment', body.student_id, `subject ${body.course_id}, section ${section.id}`);
     res.status(201).json({ ok: true });
   }),
 );
@@ -606,7 +606,7 @@ setupRouter.delete(
     if (!row) throw new HttpError(404, 'Enrolment not found');
     await sectionFor(req.user!, row.section_id);
     await db.exec("UPDATE enrollments SET status = 'dropped', decided_by = 'person' WHERE id = ?", [enrolmentId]);
-    audit(req.user!.id, 'unenroll', 'enrollment', row.student_id, `course ${row.course_id}, section ${row.section_id}`);
+    audit(req.user!.id, 'unenroll', 'enrollment', row.student_id, `subject ${row.course_id}, section ${row.section_id}`);
     res.json({ ok: true });
   }),
 );

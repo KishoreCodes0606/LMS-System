@@ -20,7 +20,7 @@ assignmentsRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id) || null;
     if (courseId && !(await canAccessCourse(req.user!, courseId))) {
-      throw new HttpError(403, 'You cannot access this course');
+      throw new HttpError(403, 'You cannot access this subject');
     }
 
     if (req.user!.role === 'student') {

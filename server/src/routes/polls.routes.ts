@@ -6,6 +6,7 @@ import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { canManageClass, canManageCourse, canReadClass } from '../services/access.js';
 import { audit } from '../services/audit.js';
+import { remember } from '../services/memory.js';
 import { inOpenQuiz } from '../services/practice.js';
 
 export const pollsRouter = Router();
@@ -32,6 +33,14 @@ interface PollRow {
 
 const POLL = `SELECT lp.*, lp.closes_at <= now() AS expired, c.code, c.title AS course_title, s.name AS section_name
                 FROM live_polls lp JOIN courses c ON c.id = lp.course_id JOIN sections s ON s.id = lp.section_id`;
+
+const classesWithQuestion = remember(['live_polls'], 2000, async (_: 'now') => {
+  const rows = await db.all<{ key: string }>("SELECT DISTINCT course_id || '-' || section_id AS key FROM live_polls WHERE opened_at > now() - interval '60 minutes'");
+  return new Set(rows.map((row) => row.key));
+});
+const classesOf = remember(['enrollments'], 60_000, async (studentId: number) =>
+  (await db.all<{ key: string }>("SELECT course_id || '-' || section_id AS key FROM enrollments WHERE student_id = ? AND status = 'active'", [studentId])).map((row) => row.key),
+);
 
 async function loadPoll(user: SessionUser, id: number, change = true): Promise<PollRow> {
   const poll = await db.one<PollRow>(`${POLL} WHERE lp.id = ?`, [id]);
@@ -77,7 +86,7 @@ pollsRouter.get(
   staff,
   asyncHandler(async (req, res) => {
     const courseId = intParam(String(req.query.course_id));
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your subject');
     const questions = await db.all(
       `SELECT pq.id, pq.prompt, pq.options, pq.section_id,
               (SELECT string_agg(k.name, ', ' ORDER BY k.name) FROM question_concepts qc JOIN concepts k ON k.id = qc.concept_id WHERE qc.question_id = pq.id) AS concept
@@ -107,7 +116,7 @@ pollsRouter.post(
     const body = parse(newPoll, req.body);
     if (!(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'This is not your class');
     const taught = await db.one('SELECT 1 AS ok FROM faculty_courses WHERE course_id = ? AND section_id = ?', [body.course_id, body.section_id]);
-    if (!taught) throw new HttpError(400, 'This section does not take the course');
+    if (!taught) throw new HttpError(400, 'This section does not take the subject');
 
     let content: { practice_question_id: number | null; prompt: string; options: unknown; correct_key: string | null };
     if (body.practice_question_id) {
@@ -166,6 +175,12 @@ pollsRouter.get(
   '/polls/live',
   requireRole('student'),
   asyncHandler(async (req, res) => {
+    // Every open first page asks this, and nearly always there is nothing. That answer needs no query.
+    const [asked, mine] = await Promise.all([classesWithQuestion('now'), classesOf(req.user!.id)]);
+    if (!mine.some((key) => asked.has(key))) {
+      res.json({ poll: null });
+      return;
+    }
     const poll = await db.one<PollRow & { my_answer: string | null; answered: number }>(
       `SELECT p.*, (SELECT option_key FROM live_poll_answers a WHERE a.poll_id = p.id AND a.student_id = ?) AS my_answer,
               (SELECT COUNT(*) FROM live_poll_answers a WHERE a.poll_id = p.id) AS answered

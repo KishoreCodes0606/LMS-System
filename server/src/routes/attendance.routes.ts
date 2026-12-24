@@ -21,7 +21,7 @@ attendanceRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot access this course');
+    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot access this subject');
     const reach =
       req.user!.role === 'student'
         ? { sql: 'EXISTS (SELECT 1 FROM enrollments en WHERE en.student_id = ? AND en.course_id = cs.course_id AND en.section_id = cs.section_id)', params: [req.user!.id] }
@@ -430,7 +430,7 @@ attendanceRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view this course');
+    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view this subject');
     const reach = classReach(req.user!, 'cs');
     const rows = await db.all(
       `SELECT cs.id, cs.session_date, cs.start_time, cs.topic, cs.status, s.name AS section_name,

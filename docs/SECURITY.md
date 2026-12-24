@@ -16,8 +16,8 @@ somebody else.
 | Severity | What worked | Now |
 | --- | --- | --- |
 | High | Guesses sent at the same moment were all checked, 60 in place of 8 | Every attempt counts before the password is checked |
-| High | A 31 KB PDF stopped the whole server for 2.4 seconds when the teacher opened it. A larger one would have done so for minutes | PDFs are read beside the server, one at a time, with limits for time, memory and pages |
-| Medium | One phone could lock a classmate out for 15 minutes with 8 wrong passwords | The limit is 8 for each device and account, 40 for an account, 200 for an address |
+| High | A 31 KB PDF stopped the whole server for 2.4 seconds when the teacher opened it. A larger one would have done so for minutes | PDFs are read in a process of their own, one at a time, with limits for time, memory and pages. The first repair used a thread, which itself could end the server |
+| Medium | One phone could lock a classmate out for 15 minutes with 8 wrong passwords | The limit is 8 for each device and account, 40 for an account, and 200 wrong ones for an address |
 | Medium | In a quiz with several attempts, the student saw which answers were right before the next attempt | Shown after the last attempt or the end of the quiz |
 | Medium | Refused and replaced uploads stayed on the disk, so anybody could fill it | They are deleted |
 | Medium | One person could keep the AI busy for everybody | Two requests at once and 40 in ten minutes for each person |

@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db.js';
+import { remember } from '../services/memory.js';
 import { HttpError } from '../http.js';
 import { verifyToken, type SessionUser } from '../auth.js';
 
@@ -15,15 +16,20 @@ declare global {
 /** All that works with a password somebody else chose. */
 const OPEN_BEFORE_CHANGE = new Set(['/api/auth/me', '/api/auth/change-password', '/api/settings']);
 
-async function loadUser(id: number, tokenVersion: number): Promise<SessionUser | null> {
-  const row = await db.one(
+const userOf = remember(['users'], 5000, (id: number) =>
+  db.one(
     `SELECT id, email, role, full_name, department_id, programme_id, batch_id, semester_id,
             section_id, institutional_id, status, token_version, must_change_password
        FROM users WHERE id = ?`,
     [id],
-  );
+  ),
+);
+
+async function loadUser(id: number, tokenVersion: number): Promise<SessionUser | null> {
+  const row = await userOf(id);
   if (!row || row.status !== 'active' || Number(row.token_version) !== tokenVersion) return null;
-  return row as unknown as SessionUser;
+  // A copy, so that no request can change what the next one gets.
+  return { ...row } as unknown as SessionUser;
 }
 
 export function authenticate(req: Request, _res: Response, next: NextFunction): void {

@@ -105,7 +105,7 @@ const RECORD_NAMES: Record<string, string> = {
   enrollments: 'enrolments',
   timetable: 'timetable slots',
   users: 'people',
-  programme_courses: 'a programme plan',
+  programme_courses: 'a branch plan',
   live_polls: 'class questions',
   practice_questions: 'practice questions',
   ai_quizzes: 'question drafts',
@@ -114,8 +114,8 @@ const RECORD_NAMES: Record<string, string> = {
   announcements: 'notices',
   semester_moves: 'semester changes',
   semester_move_students: 'semester changes',
-  course_maps: 'a course map',
-  concepts: 'a course map',
+  course_maps: 'a subject map',
+  concepts: 'a subject map',
 };
 
 /**

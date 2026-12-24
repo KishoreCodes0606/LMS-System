@@ -38,7 +38,7 @@ courseMapRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = intParam(req.params.id);
     const user = req.user!;
-    if (!(await canAccessCourse(user, courseId))) throw new HttpError(403, 'You cannot access this course');
+    if (!(await canAccessCourse(user, courseId))) throw new HttpError(403, 'You cannot access this subject');
     const approved = await mapOf(courseId, 'approved');
     // Notes the reader may open. A concept keeps no link to a file they cannot read.
     const readable = readableResourceFilter(user, 'r');
@@ -101,7 +101,7 @@ courseMapRouter.put(
   staff,
   asyncHandler(async (req, res) => {
     const courseId = intParam(req.params.id);
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your subject');
     const body = parse(draftSchema, req.body);
     const all = body.units.flatMap((unit) => unit.concepts);
     const names = new Set<string>();
@@ -124,9 +124,9 @@ courseMapRouter.put(
       const notes = new Set((await tx.all<{ id: number }>('SELECT id FROM resources WHERE course_id = ?', [courseId])).map((row) => row.id));
       const numbers = new Map<number, number>();
       for (const concept of all) {
-        if (concept.resource_id && !notes.has(concept.resource_id)) throw new HttpError(400, 'A chosen note belongs to another course');
+        if (concept.resource_id && !notes.has(concept.resource_id)) throw new HttpError(400, 'A chosen note belongs to another subject');
         if (concept.id > 0) {
-          if (!own.some((row) => row.id === concept.id)) throw new HttpError(400, 'A concept belongs to another course');
+          if (!own.some((row) => row.id === concept.id)) throw new HttpError(400, 'A concept belongs to another subject');
           numbers.set(concept.id, concept.id);
           continue;
         }
@@ -159,7 +159,7 @@ courseMapRouter.post(
   staff,
   asyncHandler(async (req, res) => {
     const courseId = intParam(req.params.id);
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your subject');
     const body = parse(z.object({ resource_ids: z.array(z.coerce.number().int().positive()).min(1).max(20) }), req.body);
     const notes = await db.all<{ id: number; title: string; text_content: string | null }>(
       "SELECT id, title, text_content FROM resources WHERE course_id = ? AND id = ANY(?::int[]) AND audience <> 'faculty' AND kind = 'notes' ORDER BY created_at",
@@ -179,7 +179,7 @@ courseMapRouter.post(
   staff,
   asyncHandler(async (req, res) => {
     const courseId = intParam(req.params.id);
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your subject');
     const { revision } = parse(z.object({ revision: z.coerce.number().int().min(1) }), req.body);
     await transaction(async (tx) => {
       await tx.one('SELECT id FROM courses WHERE id = ? FOR UPDATE', [courseId]);
@@ -195,9 +195,9 @@ courseMapRouter.post(
     const course = await db.one<{ title: string }>('SELECT title FROM courses WHERE id = ?', [courseId]);
     await notifyUsers(await courseStudentIds(courseId), {
       type: 'course_map',
-      title: `The course map of ${course?.title} is ready`,
-      body: 'See what the course covers, what builds on what, and practise one concept at a time.',
-      link: `/courses/${courseId}?tab=map`,
+      title: `The subject map of ${course?.title} is ready`,
+      body: 'See what the subject covers, what builds on what, and practise one concept at a time.',
+      link: `/subjects/${courseId}?tab=map`,
       courseId,
       dedupeKey: `course-map-${courseId}`,
     });
@@ -210,7 +210,7 @@ courseMapRouter.delete(
   staff,
   asyncHandler(async (req, res) => {
     const courseId = intParam(req.params.id);
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your subject');
     if (!(await db.exec("DELETE FROM course_maps WHERE course_id = ? AND status = 'draft'", [courseId]))) throw new HttpError(404, 'There is no draft');
     audit(req.user!.id, 'delete', 'course_map', courseId, 'draft discarded');
     res.json({ ok: true });
@@ -224,7 +224,7 @@ courseMapRouter.get(
   staff,
   asyncHandler(async (req, res) => {
     const courseId = intParam(req.params.id);
-    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your subject');
     const map = (await mapOf(courseId, 'approved')) ?? (await mapOf(courseId, 'draft'));
     const concepts = conceptsOf(map?.units ?? []);
     const rows = await db.all<{ id: number; prompt: string; options: Array<{ text: string }>; concept_ids: number[] }>(
@@ -249,10 +249,10 @@ courseMapRouter.put(
     const { concept_ids: wanted } = parse(z.object({ concept_ids: z.array(z.coerce.number().int().positive()).max(4) }), req.body);
     const question = await db.one<{ course_id: number }>('SELECT course_id FROM practice_questions WHERE id = ?', [questionId]);
     if (!question) throw new HttpError(404, 'Question not found');
-    if (!(await canManageCourse(req.user!, question.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, question.course_id))) throw new HttpError(403, 'Not your subject');
     const ids = [...new Set(wanted)];
     const own = await db.all<{ id: number }>('SELECT id FROM concepts WHERE course_id = ? AND id = ANY(?::int[])', [question.course_id, ids]);
-    if (own.length !== ids.length) throw new HttpError(400, 'A concept belongs to another course');
+    if (own.length !== ids.length) throw new HttpError(400, 'A concept belongs to another subject');
     await transaction(async (tx) => {
       await tx.exec('DELETE FROM question_concepts WHERE question_id = ?', [questionId]);
       for (const conceptId of ids) await tx.exec('INSERT INTO question_concepts (question_id, concept_id, tagged_by) VALUES (?, ?, ?)', [questionId, conceptId, req.user!.id]);

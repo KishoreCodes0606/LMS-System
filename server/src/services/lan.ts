@@ -39,6 +39,8 @@ const TLS_HANDSHAKE = 22;
  */
 export function createLanServer(app: Express, certificate: Certificate): net.Server {
   const secure = https.createServer(certificate, app);
+  secure.keepAliveTimeout = 75_000;
+  secure.headersTimeout = 80_000;
   const plain = http.createServer((req, res) => {
     const host = req.headers.host;
     if (!host || !/^[\w.:[\]-]+$/.test(host)) {

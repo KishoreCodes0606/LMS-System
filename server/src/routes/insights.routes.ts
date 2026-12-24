@@ -234,7 +234,7 @@ insightsRouter.get(
       recommendations.push({
         tone: 'amber',
         title: `Attendance is ${overallPercent}%`,
-        detail: 'Try to attend the next classes. Your course records show which classes you missed.',
+        detail: 'Try to attend the next classes. Your subject records show which classes you missed.',
       });
     }
     for (const course of courseRows.filter((row) => row.percent !== null && row.percent < 75).slice(0, 2)) {
@@ -263,7 +263,7 @@ insightsRouter.get(
       recommendations.push({
         tone: 'amber',
         title: `${weakest.code} needs revision`,
-        detail: `Your recorded assessment total is ${weakest.percent}%. Review the course material and ask the AI tutor about the weak topics.`,
+        detail: `Your recorded assessment total is ${weakest.percent}%. Review the subject material and ask the AI tutor about the weak topics.`,
       });
     }
     if (!recommendations.length) {

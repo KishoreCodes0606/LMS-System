@@ -504,7 +504,27 @@ describe('corrections during a running semester', () => {
   });
 });
 
-describe('course map', () => {
+describe('a large college', () => {
+  it('sends people in portions, by branch, batch and section', async () => {
+    const all = await ok(admin('get', '/users?limit=2'));
+    assert.equal(all.users.length, 2);
+    assert.ok(all.total > 5);
+    const students = await ok(admin('get', `/users?role=student&department_id=${ids.cse}&section_id=${ids.newA}`));
+    assert.ok(students.users.length > 0 && students.users.every((row: { section_id: number }) => row.section_id === ids.newA));
+    assert.equal((await ok(admin('get', `/users?role=student&department_id=${ids.ece}`))).total, 0);
+    assert.equal((await ok(admin('get', '/users?section_id=1;drop&limit=-5'))).total, all.total, 'nonsense is ignored');
+  });
+
+  it('ends access at once, although the server remembers people for a moment', async () => {
+    await ok(otherHod('get', '/courses'));
+    await ok(admin('patch', `/users/${ids.hodEce}`, { status: 'inactive' }));
+    await refused(otherHod('get', '/courses'), 401);
+    await ok(admin('patch', `/users/${ids.hodEce}`, { status: 'active' }));
+    await ok(otherHod('get', '/courses'));
+  });
+});
+
+describe('subject map', () => {
   type Unit = { title: string; concepts: Array<{ id: number; name: string; resource_id: number | null }> };
   let units: Unit[] = [];
   const save = (revision: number, next: Unit[], links: number[][]) => teacher('put', `/courses/${ids.cs201}/map/draft`, { revision, units: next, links });

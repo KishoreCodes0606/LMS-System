@@ -5,6 +5,7 @@ import { confirmAction } from '../../lib/confirm';
 import { Segmented } from '../../components/motion';
 import { SearchField } from '../../components/parts';
 import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, cn, useAsync } from '../../components/ui';
+import { useScope } from '../../lib/scope';
 import { api } from '../../lib/api';
 
 interface UserRow {
@@ -55,12 +56,15 @@ function handover({ needs_teacher, unsettled }: Saved): string {
 export default function UsersAdminPage() {
   const [role, setRole] = useState('');
   const [query, setQuery] = useState('');
+  const scope = useScope();
+  const [limit, setLimit] = useState(60);
   const [createOpen, setCreateOpen] = useState(false);
   const [editUser, setEditUser] = useState<UserRow | null>(null);
   const [message, setMessage] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const { data, loading, error, reload } = useAsync(
-    () => api.get<{ users: UserRow[] }>(`/users?${role ? `role=${role}&` : ''}${query ? `q=${encodeURIComponent(query)}` : ''}`),
-    [role, query],
+    // A search looks through the whole college, whatever is chosen above.
+    () => api.get<{ users: UserRow[]; total: number }>(`/users?limit=${limit}${role ? `&role=${role}` : ''}${query ? `&q=${encodeURIComponent(query)}` : scope.people}`),
+    [role, query, scope.people, limit],
   );
 
   async function toggleStatus(user: UserRow) {
@@ -108,10 +112,11 @@ export default function UsersAdminPage() {
         {message ? <Alert tone={message.tone}>{message.text}</Alert> : null}
         {error ? <Alert>{error}</Alert> : null}
       </div>
+      {query ? null : scope.bar}
       {loading && !data ? <LoadingBlock /> : null}
       {data ? (
         <p className="mb-2 mt-4 px-1 text-sm text-muted" aria-live="polite">
-          {data.users.length} {data.users.length === 1 ? 'person' : 'people'}
+          {data.users.length < data.total ? `${data.users.length} of ${data.total} people` : `${data.total} ${data.total === 1 ? 'person' : 'people'}`}
         </p>
       ) : null}
       {data?.users.length === 0 ? (
@@ -157,6 +162,13 @@ export default function UsersAdminPage() {
           );
         })}
       </ul>
+      {data && data.users.length < data.total ? (
+        <p className="mt-6 text-center">
+          <Button variant="secondary" loading={loading} onClick={() => setLimit(limit + 60)}>
+            Show more
+          </Button>
+        </p>
+      ) : null}
 
       {createOpen ? (
         <CreateUserModal
@@ -253,7 +265,7 @@ function CreateUserModal({ onClose, onCreated }: { onClose: () => void; onCreate
           </Select>
         </Field>
         {role === 'student' ? (
-          <Field label="Section" hint="Programme, batch, semester and compulsory subjects follow the section. To add a whole class, paste a list under class setup.">
+          <Field label="Section" hint="Branch, batch, semester and compulsory subjects follow the section. To add a whole class, paste a list under class setup.">
             <SectionSelect sections={catalog.data?.sections ?? []} />
           </Field>
         ) : null}

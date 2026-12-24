@@ -16,8 +16,8 @@ const DEMO = [
 
 const FEATURES = [
   { icon: NotebookPen, title: 'Know what is due', text: 'Assignments, quizzes and classes in one list for today.' },
-  { icon: ClipboardCheck, title: 'Stay above the line', text: 'See how many classes you need, course by course.' },
-  { icon: MessageCircleQuestion, title: 'Ask your notes', text: 'The tutor answers from your course material and shows where.' },
+  { icon: ClipboardCheck, title: 'Stay above the line', text: 'See how many classes you need, subject by subject.' },
+  { icon: MessageCircleQuestion, title: 'Ask your notes', text: 'The tutor answers from your subject material and shows where.' },
   { icon: Trophy, title: 'Follow your marks', text: 'Published results and feedback as soon as they are out.' },
 ] as const;
 

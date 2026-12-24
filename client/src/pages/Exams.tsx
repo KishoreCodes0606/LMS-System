@@ -3,6 +3,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { confirmAction } from '../lib/confirm';
 import { Reveal, RevealItem, Segmented } from '../components/motion';
 import { DateChip, glow } from '../components/Tile';
+import { useMore, useScope } from '../lib/scope';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ClassSelect, pickClass } from '../components/ClassSelect';
@@ -61,12 +62,16 @@ export default function ExamsPage() {
   const [scope, setScope] = useState<'all' | 'upcoming' | 'past'>('upcoming');
   const [typeFilter, setTypeFilter] = useState('');
   const today = new Date().toISOString().slice(0, 10);
-  const exams = (data?.exams ?? []).filter((exam) => {
+  const college = useScope();
+  const matching = (college.ready ? (data?.exams ?? []) : []).filter((exam) => {
+    if (!college.has(exam.section_id)) return false;
     if (typeFilter && exam.exam_type !== typeFilter) return false;
     if (scope === 'upcoming' && exam.exam_date < today) return false;
     if (scope === 'past' && exam.exam_date >= today) return false;
     return true;
   });
+  const more = useMore(matching, `${college.key}-${scope}-${typeFilter}`, 40);
+  const exams = more.rows;
 
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -119,9 +124,10 @@ export default function ExamsPage() {
           ) : null}
         </div>
       </div>
+      {college.bar}
       {loading ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
-      {data && exams.length === 0 ? (
+      {data && college.ready && exams.length === 0 ? (
         <div className="sheet mt-5">
           <EmptyState title="No examinations here" description={scope === 'all' ? 'Dates appear once they are published.' : 'Try another date range or type.'} />
         </div>
@@ -182,6 +188,8 @@ export default function ExamsPage() {
           </Reveal>
         </section>
       ))}
+
+      {more.button}
 
       {open || editExam ? (
         <ExamModal

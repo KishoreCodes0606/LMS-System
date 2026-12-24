@@ -243,18 +243,18 @@ resultsRouter.get(
     }
     lines.push(
       { text: `Department: ${student.department_name ?? '-'}`, gap: 4 },
-      { text: `Programme: ${student.programme_name ?? '-'}`, gap: 4 },
+      { text: `Branch: ${student.programme_name ?? '-'}`, gap: 4 },
       { text: `Section: ${student.section_name ?? '-'}`, gap: 4 },
       {
         text: semester ? `Semester ${semester.number} - ${semester.academic_year}` : 'Semester: not available',
         gap: 4,
       },
       { text: `Status: ${sheet.summary?.status ?? 'pending'}`, gap: 12 },
-      { text: 'Course-wise marks', bold: true, size: 12, gap: 8 },
+      { text: 'Subject-wise marks', bold: true, size: 12, gap: 8 },
     );
 
     if (!sheet.courses.length) {
-      lines.push({ text: 'No published course marks for this semester.', gap: 8 });
+      lines.push({ text: 'No published subject marks for this semester.', gap: 8 });
     }
     for (const course of sheet.courses) {
       lines.push({ text: `${course.code} - ${course.title} (Section ${course.section_name})`, bold: true, gap: 4 });

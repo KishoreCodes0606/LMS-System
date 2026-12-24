@@ -181,29 +181,23 @@ export async function finalizeAttempt(attemptId: number): Promise<AttemptRow> {
   let manualPending = false;
 
   await transaction(async (tx) => {
-    for (const question of questions) {
+    const rows = questions.map((question) => {
       const answer = byQuestion.get(Number(question.id)) ?? [];
       if (question.type === 'short_answer') {
         if (isAnswered(answer)) manualPending = true;
-        await tx.exec(
-          `INSERT INTO quiz_answers (attempt_id, question_id, answer)
-           VALUES (?, ?, ?::jsonb)
-           ON CONFLICT (attempt_id, question_id) DO NOTHING`,
-          [attemptId, question.id, JSON.stringify(answer)],
-        );
-        continue;
+        return { id: question.id, answer, marks: null, correct: null, written: true };
       }
       const graded = gradeQuestion(question, answer);
       score += graded.marks;
-      await tx.exec(
-        `INSERT INTO quiz_answers (attempt_id, question_id, answer, awarded_marks, is_correct)
-         VALUES (?, ?, ?::jsonb, ?, ?)
-         ON CONFLICT (attempt_id, question_id)
-         DO UPDATE SET answer = excluded.answer, awarded_marks = excluded.awarded_marks,
-                       is_correct = excluded.is_correct`,
-        [attemptId, question.id, JSON.stringify(answer), graded.marks, graded.correct],
-      );
-    }
+      return { id: question.id, answer, marks: graded.marks, correct: graded.correct, written: false };
+    });
+    await tx.exec(
+      `INSERT INTO quiz_answers (attempt_id, question_id, answer, awarded_marks, is_correct)
+       SELECT ?::int, x.id, x.answer, x.marks, x.correct
+         FROM jsonb_to_recordset(?::jsonb) AS x(id int, answer jsonb, marks numeric, correct boolean, written boolean)
+       ON CONFLICT (attempt_id, question_id) DO UPDATE SET answer = excluded.answer, awarded_marks = excluded.awarded_marks, is_correct = excluded.is_correct`,
+      [attemptId, JSON.stringify(rows.filter((row) => !row.written || !byQuestion.has(Number(row.id))))],
+    );
     await tx.exec(
       `UPDATE quiz_attempts SET status = ?, submitted_at = now(), score = ?, max_marks = ?
         WHERE id = ?`,
@@ -308,7 +302,7 @@ quizzesRouter.post(
       }),
       req.body,
     );
-    if (!(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'Not your subject');
     if (new Date(body.end_at).getTime() <= new Date(body.start_at).getTime()) {
       throw new HttpError(400, 'The end must be after the start');
     }
@@ -737,20 +731,21 @@ quizzesRouter.put(
         // Clear the flag first, then set it only for the submitted list. This keeps
         // the flag stable across refreshes and makes un-marking work.
         await tx.exec('UPDATE quiz_answers SET marked_for_review = FALSE WHERE attempt_id = ?', [attempt.id]);
-        for (const answer of body.answers) {
+        // One statement for all of them: a phone sends every answer again with each change.
+        if (body.answers.length) {
           await tx.exec(
             `INSERT INTO quiz_answers (attempt_id, question_id, answer)
-             VALUES (?, ?, ?::jsonb)
+             SELECT DISTINCT ON (1, 2) ?::int, (x->>'question_id')::int, x->'answer' FROM jsonb_array_elements(?::jsonb) x
              ON CONFLICT (attempt_id, question_id) DO UPDATE SET answer = excluded.answer`,
-            [attempt.id, answer.question_id, JSON.stringify(answer.answer)],
+            [attempt.id, JSON.stringify(body.answers)],
           );
         }
-        for (const questionId of body.marked_question_ids) {
+        if (body.marked_question_ids.length) {
           await tx.exec(
             `INSERT INTO quiz_answers (attempt_id, question_id, answer, marked_for_review)
-             VALUES (?, ?, '[]'::jsonb, TRUE)
+             SELECT DISTINCT ?::int, unnest(?::int[]), '[]'::jsonb, TRUE
              ON CONFLICT (attempt_id, question_id) DO UPDATE SET marked_for_review = TRUE`,
-            [attempt.id, questionId],
+            [attempt.id, body.marked_question_ids],
           );
         }
       });

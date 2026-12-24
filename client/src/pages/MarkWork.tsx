@@ -120,7 +120,7 @@ export function MarkWork({ submission, maxMarks, onClose, onSaved }: { submissio
           {error ? <Alert>{error}</Alert> : null}
           {points === null ? (
             <div className="ai-draft p-4">
-              <p className="text-sm">{data?.suggestions_available === false ? 'The AI model is not running, so there are no suggestions now. You can write the feedback as usual.' : 'Compare the work with your course notes and suggest comments. It stays on this computer. The mark is always yours.'}</p>
+              <p className="text-sm">{data?.suggestions_available === false ? 'The AI model is not running, so there are no suggestions now. You can write the feedback as usual.' : 'Compare the work with your subject notes and suggest comments. It stays on this computer. The mark is always yours.'}</p>
               <Button type="button" variant="secondary" className="mt-3" loading={thinking} disabled={!data?.text || !data.suggestions_available} onClick={() => void suggest()}>
                 <Sparkles size={16} className="text-violet-mark" aria-hidden />
                 {thinking ? 'Reading and checking' : 'Suggest comments'}

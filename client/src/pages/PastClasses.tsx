@@ -4,6 +4,7 @@ import { Avatar } from '../components/Avatar';
 import { Reveal, RevealItem } from '../components/motion';
 import { BackLink, DeepPanel } from '../components/parts';
 import { Alert, EmptyState, LoadingBlock, useAsync } from '../components/ui';
+import { useScope } from '../lib/scope';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDate } from '../lib/format';
@@ -24,17 +25,22 @@ export interface PastClass {
 /** Finished classes for staff. Reading only. */
 export default function PastClassesPage() {
   const { data, loading, error } = useAsync(() => api.get<{ classes: PastClass[] }>('/history'), []);
+  const scope = useScope();
   if (loading) return <LoadingBlock label="Opening finished classes" />;
   if (error) return <Alert>{error}</Alert>;
-  const classes = data?.classes ?? [];
+  const classes = (scope.ready ? (data?.classes ?? []) : []).filter((row) => scope.has(row.section_id));
   const sections = [...new Map(classes.map((row) => [row.section_id, row])).values()];
   return (
     <div>
       <h1 className="text-3xl font-semibold">Finished classes</h1>
       <p className="mt-0.5 text-muted">Records of earlier semesters. They can be read, not changed.</p>
+      {scope.bar}
       {!classes.length ? (
         <div className="sheet mt-5">
-          <EmptyState title="No semester has finished yet" description="Classes come here when the administrator finishes a semester." />
+          <EmptyState
+            title={data?.classes.length ? 'No finished classes here' : 'No semester has finished yet'}
+            description={data?.classes.length ? 'Choose another year or branch.' : 'Classes come here when the administrator finishes a semester.'}
+          />
         </div>
       ) : null}
       <div className="mt-5 space-y-8">

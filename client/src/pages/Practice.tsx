@@ -106,11 +106,11 @@ export default function PracticePage() {
         : 'You have done today’s questions. More are ready tomorrow.'
       : data.concept
         ? 'Your teacher has not linked a question to this concept yet.'
-        : 'They appear once your teacher approves some for your course.';
+        : 'They appear once your teacher approves some for your subject.';
 
   return (
     <div className="mx-auto max-w-5xl">
-      {data.concept ? <BackLink to={course ? `/courses/${course}?tab=map` : '/practice'}>Back to the course map</BackLink> : null}
+      {data.concept ? <BackLink to={course ? `/subjects/${course}?tab=map` : '/practice'}>Back to the subject map</BackLink> : null}
       <h1 className="text-3xl font-semibold">{data.concept ? `Practice: ${data.concept}` : 'Practice'}</h1>
       <p className="mt-0.5 text-muted">Get one wrong and it returns tomorrow. Get it right and it returns after 3, 7, 14, then 30 days.</p>
       <div className="relative mt-8">

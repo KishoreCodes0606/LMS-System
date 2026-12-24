@@ -747,3 +747,14 @@ CREATE INDEX IF NOT EXISTS idx_resources_words ON resources USING gin (material_
 ALTER TABLE resources ADD COLUMN IF NOT EXISTS summary_json JSONB;
 -- The teacher used a suggested comment on this answer, and the student is told so.
 ALTER TABLE quiz_answers ADD COLUMN IF NOT EXISTS ai_helped BOOLEAN NOT NULL DEFAULT FALSE;
+
+-- For a whole college: thousands of students and the records of several years.
+CREATE INDEX IF NOT EXISTS idx_quiz_answers_question ON quiz_answers(question_id);
+CREATE INDEX IF NOT EXISTS idx_users_section ON users(section_id);
+CREATE INDEX IF NOT EXISTS idx_users_batch ON users(batch_id);
+CREATE INDEX IF NOT EXISTS idx_enrollments_class ON enrollments(section_id, course_id, status);
+CREATE INDEX IF NOT EXISTS idx_class_sessions_section ON class_sessions(section_id, course_id);
+CREATE INDEX IF NOT EXISTS idx_audit_time ON audit_logs(created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_assignments_class ON assignments(section_id, course_id);
+CREATE INDEX IF NOT EXISTS idx_class_sessions_slot ON class_sessions(timetable_id) WHERE timetable_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_poll_answers_student ON live_poll_answers(student_id);

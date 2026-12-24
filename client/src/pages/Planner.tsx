@@ -49,7 +49,7 @@ export default function PlannerPage() {
       {course ? (
         <>
           <div className="mt-4">
-            <Segmented id="planner-course" label="Course" value={String(course.id)} onChange={(id) => setParams({ course: id }, { replace: true })} options={courses.map((row) => ({ id: String(row.id), label: row.title }))} />
+            <Segmented id="planner-course" label="Subject" value={String(course.id)} onChange={(id) => setParams({ course: id }, { replace: true })} options={courses.map((row) => ({ id: String(row.id), label: row.title }))} />
           </div>
           <Reveal key={course.id} className="mt-5 grid items-start gap-5 xl:grid-cols-2">
             <AttendancePlanner attended={course.attended} marked={course.eligible} required={data.required} weekly={data.timetable.filter((slot) => slot.course_id === course.id).length} />
@@ -136,7 +136,7 @@ function AttendancePlanner({ attended, marked, required, weekly }: { attended: n
         <Dial label="Classes you attend" value={going} max={coming} onChange={(value) => setGoing(Math.round(value))} />
       </div>
       <p className="mt-3 text-xs text-muted">
-        {weekly ? `Your timetable has ${weekly} ${weekly === 1 ? 'class' : 'classes'} a week, so this starts with the next four weeks.` : 'This course is not on your timetable, so this starts with 8 classes.'} Late counts as attended.
+        {weekly ? `Your timetable has ${weekly} ${weekly === 1 ? 'class' : 'classes'} a week, so this starts with the next four weeks.` : 'This subject is not on your timetable, so this starts with 8 classes.'} Late counts as attended.
       </p>
     </RevealItem>
   );
@@ -167,7 +167,7 @@ function MarksPlanner({ marks, max, exams }: { marks: number; max: number; exams
         </Button>
       </Heading>
       {exams.length === 0 ? (
-        <p className="mt-6 text-muted">There is no exam left to plan. Every published exam for this course already has marks.</p>
+        <p className="mt-6 text-muted">There is no exam left to plan. Every published exam for this subject already has marks.</p>
       ) : (
         <>
           <Result

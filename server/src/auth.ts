@@ -1,6 +1,7 @@
 import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import { config } from './config.js';
+import { hashAside, verifyAside } from './services/passwordWork.js';
 
 export interface SessionUser {
   id: number;
@@ -15,15 +16,16 @@ export interface SessionUser {
   institutional_id: string;
 }
 
+/** Only for scripts and at the start. A request uses `hashPasswordAsync`. */
 export function hashPassword(plain: string): string {
   return bcrypt.hashSync(plain, 10);
 }
 
-/** For many passwords in a row: other requests are served in between. */
-export const hashPasswordAsync = (plain: string): Promise<string> => bcrypt.hash(plain, 10);
+/** Other requests are served meanwhile. */
+export const hashPasswordAsync = hashAside;
 
 export function verifyPassword(plain: string, hash: string): Promise<boolean> {
-  return bcrypt.compare(plain, hash);
+  return verifyAside(plain, hash);
 }
 
 export function signToken(user: { id: number; email: string; role: string; token_version: number }): string {

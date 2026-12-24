@@ -65,7 +65,7 @@ export default function QuizzesPage() {
     try {
       const result = await api.post<{ insights: string; provider: string }>('/ai/insights', { course_id: courseId });
       const course = (courses.data?.courses ?? []).find((item) => item.id === courseId);
-      setInsight({ course: course?.code ?? 'Course', text: result.insights, provider: result.provider });
+      setInsight({ course: course?.code ?? 'Subject', text: result.insights, provider: result.provider });
     } catch (err) {
       setNotice({ tone: 'red', text: (err as Error).message });
     } finally {
@@ -85,7 +85,7 @@ export default function QuizzesPage() {
         <p className="mt-2 max-w-2xl text-on-deep">Written only from your notes, about one concept or one material. Students see nothing until you have decided about each question.</p>
         <div className="mt-6 grid items-end gap-3 md:grid-cols-[1fr_1.4fr_auto_auto]">
           <label className="text-xs text-on-deep-soft">
-            <span className="mb-1.5 block">Course</span>
+            <span className="mb-1.5 block">Subject</span>
             <Select
               className="text-ink"
               value={courseId}
@@ -96,7 +96,7 @@ export default function QuizzesPage() {
                 setInsight(null);
               }}
             >
-              <option value="">Choose a course</option>
+              <option value="">Choose a subject</option>
               {(courses.data?.courses ?? []).map((course) => (
                 <option key={course.id} value={course.id}>
                   {course.title}
@@ -107,7 +107,7 @@ export default function QuizzesPage() {
           <label className="text-xs text-on-deep-soft">
             <span className="mb-1.5 block">About</span>
             <Select className="text-ink" value={about} onChange={(event) => setAbout(event.target.value)} disabled={!courseId}>
-              <option value="">{courseId && resources.data && !materials.length ? 'No readable material in this course' : 'Choose a concept or a material'}</option>
+              <option value="">{courseId && resources.data && !materials.length ? 'No readable material in this subject' : 'Choose a concept or a material'}</option>
               {units.map((unit, index) => (
                 <optgroup key={index} label={unit.title}>
                   {unit.concepts.map((concept) => (
@@ -131,7 +131,7 @@ export default function QuizzesPage() {
             Draft 5 questions
           </Button>
           <Button variant="secondary" onClick={() => void runInsights()} disabled={!courseId || busy || writing}>
-            Course summary
+            Subject summary
           </Button>
         </div>
         {writing ? (
@@ -144,7 +144,7 @@ export default function QuizzesPage() {
       {notice ? <div className="mt-4"><Alert tone={notice.tone}>{notice.text}</Alert></div> : null}
       {insight ? (
         <section className="ai-draft mt-5 p-5">
-          <p className="mb-2 text-xs font-medium text-violet-ink">Course summary for {insight.course}, not a record</p>
+          <p className="mb-2 text-xs font-medium text-violet-ink">Subject summary for {insight.course}, not a record</p>
           <p className="whitespace-pre-wrap leading-[1.75]">{insight.text}</p>
         </section>
       ) : null}

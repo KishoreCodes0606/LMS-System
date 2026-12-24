@@ -49,17 +49,17 @@ aiRouter.post(
       req.body,
     );
     if (!(await canAccessCourse(req.user!, body.course_id))) {
-      throw new HttpError(403, 'You can only ask about your own enrolled courses');
+      throw new HttpError(403, 'You can only ask about your own enrolled subjects');
     }
     const course = await db.one<{ code: string; title: string }>('SELECT code, title FROM courses WHERE id = ?', [
       body.course_id,
     ]);
-    if (!course) throw new HttpError(404, 'Course not found');
+    if (!course) throw new HttpError(404, 'Subject not found');
     const documentIds = await permittedDocuments(req.user!, body.course_id);
     if (!documentIds.length) {
       res.json({
         answer:
-          'This course has no indexed study material yet. Ask your teacher to upload and index a resource, then try again.',
+          'This subject has no indexed study material yet. Ask your teacher to upload and index a resource, then try again.',
         sources: [],
         grounded: false,
         provider: 'none',
@@ -167,14 +167,14 @@ aiRouter.post(
       ? await db.one<{ course_id: number; name: string }>('SELECT course_id, title AS name FROM resources WHERE id = ?', [body.resource_id])
       : await db.one<{ course_id: number; name: string }>('SELECT course_id, name FROM concepts WHERE id = ?', [body.concept_id]);
     if (!target) throw new HttpError(404, body.resource_id ? 'Material not found' : 'Concept not found');
-    if (!(await canManageCourse(req.user!, target.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, target.course_id))) throw new HttpError(403, 'Not your subject');
     // Students of every section will see these questions, so a concept draws only on notes that all of them may read.
     const documents = await db.all<{ id: number }>(
       `SELECT id FROM resources WHERE course_id = ? AND status = 'indexed'
           AND ${body.resource_id ? 'id = ?' : "?::int IS NOT NULL AND audience <> 'faculty' AND section_id IS NULL"}`,
       [target.course_id, body.resource_id ?? body.concept_id],
     );
-    if (!documents.length) throw new HttpError(409, body.resource_id ? 'This material is not prepared for the AI yet' : 'This course has no readable notes for all sections yet');
+    if (!documents.length) throw new HttpError(409, body.resource_id ? 'This material is not prepared for the AI yet' : 'This subject has no readable notes for all sections yet');
     const known = await db.all<{ prompt: string }>('SELECT prompt FROM practice_questions WHERE course_id = ? ORDER BY id DESC LIMIT 300', [target.course_id]);
     const drafted = await db.all<{ prompt: string }>(
       `SELECT item->>'question' AS prompt FROM ai_quizzes q, jsonb_array_elements(q.questions_json::jsonb) item WHERE q.course_id = ? AND q.status <> 'approved' LIMIT 200`,
@@ -231,7 +231,7 @@ aiRouter.post(
     const body = parse(z.object({ status: z.enum(['approved', 'rejected']) }), req.body);
     const row = await db.one<{ course_id: number }>('SELECT course_id FROM ai_quizzes WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Quiz draft not found');
-    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your subject');
     await transaction(async (tx) => {
       await tx.exec('UPDATE ai_quizzes SET status = ?, reviewed_by = ?, reviewed_at = now() WHERE id = ?', [
         body.status,
@@ -265,7 +265,7 @@ aiRouter.post(
     }
     const row = await db.one<{ course_id: number }>('SELECT course_id FROM ai_quizzes WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Question draft not found');
-    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your subject');
     const kept = questions.filter((question) => question.keep).length;
     await transaction(async (tx) => {
       const draft = (await tx.one<{ status: string; questions_json: string }>('SELECT status, questions_json FROM ai_quizzes WHERE id = ? FOR UPDATE', [id]))!;
@@ -290,11 +290,11 @@ aiRouter.post(
   requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const body = parse(z.object({ course_id: z.coerce.number().int().positive() }), req.body);
-    if (!(await canManageCourse(req.user!, body.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, body.course_id))) throw new HttpError(403, 'Not your subject');
     const course = await db.one<{ code: string; title: string }>('SELECT code, title FROM courses WHERE id = ?', [
       body.course_id,
     ]);
-    if (!course) throw new HttpError(404, 'Course not found');
+    if (!course) throw new HttpError(404, 'Subject not found');
     const stats = await db.all<{ status: string; n: number }>(
       `SELECT a.status, COUNT(*) AS n FROM attendance a
          JOIN class_sessions cs ON cs.id = a.session_id

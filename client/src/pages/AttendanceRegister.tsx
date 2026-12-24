@@ -186,10 +186,10 @@ export default function AttendanceRegister() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold">Attendance</h1>
-          <p className="mt-0.5 text-muted">{course ? `${course.code} ${course.title}, ${sections.find((row) => row.id === sectionId)?.label ?? ''}` : 'Choose a course'}</p>
+          <p className="mt-0.5 text-muted">{course ? `${course.code} ${course.title}, ${sections.find((row) => row.id === sectionId)?.label ?? ''}` : 'Choose a subject'}</p>
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-          <Select aria-label="Course" value={courseId ?? ''} onChange={(event) => choose({ course: event.target.value })} className="min-w-0 flex-1 sm:w-60">
+          <Select aria-label="Subject" value={courseId ?? ''} onChange={(event) => choose({ course: event.target.value })} className="min-w-0 flex-1 sm:w-60">
             {courses.map((row) => (
               <option key={row.id} value={row.id}>
                 {row.title}

@@ -21,7 +21,7 @@ resourcesRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot access this course');
+    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot access this subject');
     const readable = readableResourceFilter(req.user!, 'r');
     const rows = await db.all(
       `SELECT r.id, r.course_id, r.title, r.description, r.file_name, r.mime_type, r.size_bytes,
@@ -72,7 +72,7 @@ resourcesRouter.post(
       req.body,
     );
     if (!(await canManageCourse(req.user!, body.course_id))) {
-      throw new HttpError(403, 'You can only add materials to your assigned courses');
+      throw new HttpError(403, 'You can only add materials to your assigned subjects');
     }
     if (body.section_id && !(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'This is not your class');
     const paper = body.kind === 'past_paper';
@@ -124,8 +124,8 @@ resourcesRouter.post(
       await notifyUsers(students, {
         type: 'resource_new',
         title: `${paper ? 'New past paper' : 'New study material'}: ${body.title}`,
-        body: body.description || 'Your teacher published new material for this course.',
-        link: `/courses/${body.course_id}`,
+        body: body.description || 'Your teacher published new material for this subject.',
+        link: `/subjects/${body.course_id}`,
         courseId: body.course_id,
         dedupeKey: `resource-new-${resourceId}`,
       });
@@ -146,15 +146,15 @@ resourcesRouter.patch(
     const body = parse(z.object({ title: z.string().trim().min(2).max(200), description: z.string().max(1000).default(''), audience: z.enum(['students', 'faculty', 'all']) }), req.body);
     const row = await db.one<{ course_id: number; section_id: number | null; title: string; audience: string }>('SELECT course_id, section_id, title, audience FROM resources WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Resource not found');
-    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your subject');
     await db.exec('UPDATE resources SET title = ?, description = ?, audience = ? WHERE id = ?', [body.title, body.description, body.audience, id]);
     audit(req.user!.id, 'update', 'resource', id, `was: ${row.title}, for ${row.audience}`);
     if (row.audience === 'faculty' && body.audience !== 'faculty') {
       await notifyUsers(row.section_id ? await enrolledStudentIds(row.course_id, row.section_id) : await courseStudentIds(row.course_id), {
         type: 'resource_new',
         title: `New study material: ${body.title}`,
-        body: body.description || 'Your teacher published new material for this course.',
-        link: `/courses/${row.course_id}`,
+        body: body.description || 'Your teacher published new material for this subject.',
+        link: `/subjects/${row.course_id}`,
         courseId: row.course_id,
         dedupeKey: `resource-new-${id}`,
       });
@@ -212,7 +212,7 @@ resourcesRouter.post(
     const id = intParam(req.params.id);
     const row = await db.one<{ course_id: number; kind: string }>('SELECT course_id, kind FROM resources WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Resource not found');
-    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your subject');
     if (row.kind === 'past_paper') throw new HttpError(400, 'The tutor does not read past papers');
     await db.exec("UPDATE resources SET status = 'pending', index_message = NULL WHERE id = ?", [id]);
     await indexResource(id);
@@ -250,7 +250,7 @@ resourcesRouter.delete(
       [id],
     );
     if (!row) throw new HttpError(404, 'Resource not found');
-    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your subject');
     await db.exec('DELETE FROM resources WHERE id = ?', [id]);
     removeFile(row.stored_name);
     await deleteDocument(`resource-${id}`).catch(() => undefined);

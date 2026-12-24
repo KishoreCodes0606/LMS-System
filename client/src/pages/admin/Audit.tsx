@@ -34,6 +34,9 @@ const TARGETS = [
   'grade',
 ];
 
+/** The log keeps the first names of these records. */
+const recordName = (type: string) => ({ course: 'subject', programme: 'branch', programme_plan: 'branch plan', course_map: 'subject map' })[type] ?? type.replace(/_/g, ' ');
+
 const LOOK: Record<string, { icon: LucideIcon; tone: Tone }> = {
   create: { icon: Plus, tone: 'green' },
   update: { icon: Pencil, tone: 'blue' },
@@ -81,7 +84,7 @@ const VERB: Record<string, string> = {
 function headline(log: Log): string {
   const actor = log.actor ?? 'System';
   if (log.action === 'login') return `${actor} signed in`;
-  const record = log.target_type.replace(/_/g, ' ');
+  const record = recordName(log.target_type);
   return `${actor} ${VERB[log.action] ?? log.action.replace(/_/g, ' ')} ${record}${log.target_id ? ` ${log.target_id}` : ''}`;
 }
 
@@ -135,7 +138,7 @@ export default function AuditPage() {
           <option value="">All actions</option>
           {ACTIONS.map((value) => (
             <option key={value} value={value}>
-              {sentence(value)}
+              {sentence(recordName(value))}
             </option>
           ))}
         </Select>
@@ -151,7 +154,7 @@ export default function AuditPage() {
           <option value="">All records</option>
           {TARGETS.map((value) => (
             <option key={value} value={value}>
-              {sentence(value)}
+              {sentence(recordName(value))}
             </option>
           ))}
         </Select>

@@ -6,6 +6,7 @@ import { Gauge, Meter } from '../../components/charts';
 import { Reveal, RevealItem } from '../../components/motion';
 import { SearchField } from '../../components/parts';
 import { Alert, Button, EmptyState, LoadingBlock, Select, cn, useAsync } from '../../components/ui';
+import { useScope } from '../../lib/scope';
 import { api } from '../../lib/api';
 import { formatDate } from '../../lib/format';
 
@@ -50,12 +51,13 @@ interface Sheet {
 
 export default function AdminResultsPage() {
   const [query, setQuery] = useState('');
+  const scope = useScope();
   const [studentId, setStudentId] = useState<number | null>(null);
   const [semesterId, setSemesterId] = useState<number | ''>('');
 
   const students = useAsync(
-    () => api.get<{ users: StudentRow[] }>(`/users?role=student${query ? `&q=${encodeURIComponent(query)}` : ''}`),
-    [query],
+    () => api.get<{ users: StudentRow[]; total: number }>(`/users?limit=200&role=student${query ? `&q=${encodeURIComponent(query)}` : scope.people}`),
+    [query, scope.people],
   );
   const sheet = useAsync(
     () =>
@@ -80,6 +82,7 @@ export default function AdminResultsPage() {
         </Link>
       </div>
 
+      {query ? null : scope.bar}
       <div className="mt-5 grid items-start gap-5 xl:grid-cols-[19rem_1fr]">
         <section className="sheet p-3 xl:sticky xl:top-20" aria-label="Students">
           <SearchField aria-label="Search students" placeholder="Name or roll number" value={query} onChange={(event) => setQuery(event.target.value)} />
@@ -106,6 +109,7 @@ export default function AdminResultsPage() {
               </li>
             ))}
           </ul>
+          {students.data && students.data.users.length < students.data.total ? <p className="p-3 text-center text-xs text-muted">The first {students.data.users.length} of {students.data.total}. Choose a section or type a name.</p> : null}
         </section>
 
         <div className={cn('min-w-0 transition-opacity', sheet.loading && data && 'opacity-60')}>

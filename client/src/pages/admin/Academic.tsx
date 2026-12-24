@@ -22,7 +22,7 @@ type Row = Record<string, unknown>;
 
 const TITLES: Record<Kind, string> = {
   department: 'Department',
-  programme: 'Programme',
+  programme: 'Branch',
   batch: 'Batch',
   semester: 'Semester',
   section: 'Section',
@@ -42,7 +42,7 @@ const FIELDS: Record<Kind, Array<{ name: string; label: string; type?: string; l
   ],
   batch: [
     { name: 'name', label: 'Batch name' },
-    { name: 'programme_id', label: 'Programme', list: 'programme' },
+    { name: 'programme_id', label: 'Branch', list: 'programme' },
     { name: 'start_year', label: 'Start year', type: 'number', min: 2000, max: 2100 },
     { name: 'end_year', label: 'End year', type: 'number', min: 2000, max: 2100 },
   ],
@@ -126,7 +126,7 @@ export default function AcademicAdminPage() {
           <div>
             <h1 className="text-3xl font-semibold tracking-tight">Academic setup</h1>
             <p className="mt-1 text-on-deep">
-              Departments, programmes, batches, semesters and sections. Subjects, teachers and students go in under class setup.
+              Departments, branches, batches, semesters and sections. Subjects, teachers and students go in under class setup.
             </p>
           </div>
           <Button variant="secondary" onClick={() => add('semester')}>
@@ -157,7 +157,7 @@ export default function AcademicAdminPage() {
         {message ? <Alert tone="green">{message}</Alert> : null}
       </div>
       <div className="my-5 flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted">A new section starts with the subjects its programme takes in that semester.</p>
+        <p className="text-sm text-muted">A new section starts with the subjects its branch takes in that semester.</p>
         <span className="flex gap-2">
           <Link to="/setup" className="btn btn-plain inline-flex min-h-11 items-center rounded-lg px-4 text-sm font-medium">
             Class setup
@@ -168,7 +168,7 @@ export default function AcademicAdminPage() {
           </Button>
         </span>
       </div>
-      {data.departments.length === 0 ? <div className="sheet"><EmptyState title="Nothing here yet" description="Start with a department. Programmes, batches and sections go inside it." /></div> : null}
+      {data.departments.length === 0 ? <div className="sheet"><EmptyState title="Nothing here yet" description="Start with a department. Branches, batches and sections go inside it." /></div> : null}
         <Reveal className="grid items-start gap-5 xl:grid-cols-2">
           {data.departments.map((dept) => (
             <RevealItem key={dept.id} className="sheet p-5">
@@ -230,7 +230,7 @@ export default function AcademicAdminPage() {
                   </div>
                 ))}
               <div className="mt-4">
-                <AddButton label="Programme" onClick={() => add('programme', { department_id: dept.id })} />
+                <AddButton label="Branch" onClick={() => add('programme', { department_id: dept.id })} />
               </div>
             </RevealItem>
           ))}

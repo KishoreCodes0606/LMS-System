@@ -96,7 +96,7 @@ function StaffQr() {
           <h1 className="text-3xl font-semibold">QR check-in</h1>
           <p className="mt-0.5 text-muted">{canRun ? 'Show the code in class. Students scan it or type six characters.' : 'Another teacher runs these check-ins. You can look but not start one.'}</p>
         </div>
-        <Select value={courseId ?? ''} onChange={(event) => setChosen(Number(event.target.value))} aria-label="Course" className="sm:w-64">
+        <Select value={courseId ?? ''} onChange={(event) => setChosen(Number(event.target.value))} aria-label="Subject" className="sm:w-64">
           {(courses.data?.courses ?? []).map((course) => (
             <option key={course.id} value={course.id}>
               {course.title}
@@ -125,7 +125,7 @@ function StaffQr() {
       {sessions.loading && !sessions.data ? <LoadingBlock /> : null}
       {sessions.error ? <Alert>{sessions.error}</Alert> : null}
       <h2 className="mb-3 mt-7 text-lg font-semibold">Earlier check-ins</h2>
-      {sessions.data && rows.length === 0 ? <p className="text-muted">None for this course yet.</p> : null}
+      {sessions.data && rows.length === 0 ? <p className="text-muted">None for this subject yet.</p> : null}
       <Reveal className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         {rows.map((row) => (
           <RevealItem key={row.id}>

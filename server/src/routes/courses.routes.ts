@@ -91,13 +91,13 @@ coursesRouter.get(
   '/:id',
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
-    if (!(await canAccessCourse(req.user!, id))) throw new HttpError(403, 'You cannot access this course');
+    if (!(await canAccessCourse(req.user!, id))) throw new HttpError(403, 'You cannot access this subject');
     const course = await db.one(
       `SELECT c.*, d.code AS department_code, d.name AS department_name
          FROM courses c JOIN departments d ON d.id = c.department_id WHERE c.id = ?`,
       [id],
     );
-    if (!course) throw new HttpError(404, 'Course not found');
+    if (!course) throw new HttpError(404, 'Subject not found');
     const teachers = await db.all(
       `SELECT u.id, u.full_name, u.email, s.name AS section_name, s.id AS section_id
          FROM faculty_courses fc JOIN users u ON u.id = fc.teacher_id
@@ -145,7 +145,7 @@ coursesRouter.get(
   '/:id/summary',
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
-    if (!(await canAccessCourse(req.user!, id))) throw new HttpError(403, 'You cannot access this course');
+    if (!(await canAccessCourse(req.user!, id))) throw new HttpError(403, 'You cannot access this subject');
     // A student sees the figures of their own class, staff those of the classes they may read.
     const own = (x: string) =>
       req.user!.role === 'student'

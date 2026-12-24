@@ -23,7 +23,7 @@ another person chose, only `/auth/me`, `/auth/change-password` and `/settings` a
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /catalog` | any | Departments, programmes, batches, semesters, sections and courses |
+| `GET /catalog` | any | Departments, branches, batches, semesters, sections and subjects |
 | `POST /departments` | admin | Add |
 | `PUT /departments/:id` | admin | Change |
 | `DELETE /departments/:id` | admin | Delete, only while nothing uses it |
@@ -48,23 +48,23 @@ another person chose, only `/auth/me`, `/auth/change-password` and `/settings` a
 | Route | Who | What |
 | --- | --- | --- |
 | `GET /setup` | hod, admin | Every section in reach, and what is still missing |
-| `GET /programmes/:id/plan` | hod, admin | Subjects of a programme for each semester |
-| `PUT /programmes/:id/plan` | HOD of the programme, admin | Change the plan |
+| `GET /programmes/:id/plan` | hod, admin | Subjects of a branch for each semester |
+| `PUT /programmes/:id/plan` | HOD of the branch, admin | Change the plan |
 | `GET /sections/:id/setup` | hod, admin | One section: subjects, teachers, students and timetable |
-| `POST /sections/:id/copy-subjects` | HOD of the programme, admin | Take the subjects from the plan |
-| `PUT /sections/:id/classes/:courseId` | HOD of the programme, admin | Run a subject in the section, or make it an elective |
-| `DELETE /sections/:id/classes/:courseId` | HOD of the programme, admin | Take a subject out, only while it has no records |
-| `PUT /sections/:id/classes/:courseId/teachers` | HOD of the programme, admin | Who teaches the class |
-| `POST /sections/:id/students` | HOD of the programme, admin | A pasted list of students, first as a preview |
-| `PUT /students/:id/section` | HOD of the programme, admin | Move a student. Earlier marks and attendance stay |
+| `POST /sections/:id/copy-subjects` | HOD of the branch, admin | Take the subjects from the plan |
+| `PUT /sections/:id/classes/:courseId` | HOD of the branch, admin | Run a subject in the section, or make it an elective |
+| `DELETE /sections/:id/classes/:courseId` | HOD of the branch, admin | Take a subject out, only while it has no records |
+| `PUT /sections/:id/classes/:courseId/teachers` | HOD of the branch, admin | Who teaches the class |
+| `POST /sections/:id/students` | HOD of the branch, admin | A pasted list of students, first as a preview |
+| `PUT /students/:id/section` | HOD of the branch, admin | Move a student. Earlier marks and attendance stay |
 | `GET /students/:id/subjects` | hod, admin | What a student takes, dropped, or could add |
 | `GET /enrollments` | staff in reach | Students of a class |
-| `POST /enrollments` | HOD of the programme, admin | Add an elective or a repeated subject |
-| `DELETE /enrollments/:id` | HOD of the programme, admin | Drop a subject |
+| `POST /enrollments` | HOD of the branch, admin | Add an elective or a repeated subject |
+| `DELETE /enrollments/:id` | HOD of the branch, admin | Drop a subject |
 | `GET /timetable` | any | Own weekly slots |
-| `POST /timetable` | HOD of the programme, admin | Add a slot. A clash is named |
-| `PUT /timetable/:id` | HOD of the programme, admin | Change a slot |
-| `DELETE /timetable/:id` | HOD of the programme, admin | Remove a slot |
+| `POST /timetable` | HOD of the branch, admin | Add a slot. A clash is named |
+| `PUT /timetable/:id` | HOD of the branch, admin | Change a slot |
+| `DELETE /timetable/:id` | HOD of the branch, admin | Remove a slot |
 | `POST /timetable/:id/class` | class teacher, admin | Start or cancel the class of a slot on a date |
 | `GET /my-classes` | staff | Running classes a person may open, and what they may do in each |
 
@@ -95,46 +95,46 @@ another person chose, only `/auth/me`, `/auth/change-password` and `/settings` a
 | `POST /users/me/photo` | any | Add or replace it |
 | `DELETE /users/me/photo` | any | Remove it |
 
-## Courses and materials
+## Subjects and materials
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /courses` | any | Own courses |
-| `GET /courses/:id` | any with access | One course and its teachers |
+| `GET /courses` | any | Own subjects |
+| `GET /courses/:id` | any with access | One subject and its teachers |
 | `GET /courses/:id/roster` | staff in reach | Students with attendance |
 | `GET /courses/:id/summary` | any with access | Classes, assignments and materials |
 | `GET /resources` | any with access | Notes and past papers of `course_id` |
 | `GET /resources/:id` | any with access | One material with its text |
-| `POST /resources` | course teachers, HOD, admin | Add a file or text. `kind` is `notes` or `past_paper`, and a paper needs `exam_year` |
-| `PATCH /resources/:id` | course teachers, HOD, admin | Title, description and readers |
-| `POST /resources/:id/reindex` | course teachers, HOD, admin | Prepare a note for the tutor again |
+| `POST /resources` | subject teachers, HOD, admin | Add a file or text. `kind` is `notes` or `past_paper`, and a paper needs `exam_year` |
+| `PATCH /resources/:id` | subject teachers, HOD, admin | Title, description and readers |
+| `POST /resources/:id/reindex` | subject teachers, HOD, admin | Prepare a note for the tutor again |
 | `GET /resources/:id/download` | any with access | The original file |
-| `DELETE /resources/:id` | course teachers, HOD, admin | Delete it, also from the tutor |
+| `DELETE /resources/:id` | subject teachers, HOD, admin | Delete it, also from the tutor |
 | `GET /search` | any | Search inside the notes and past papers one may read, with `q` |
 
-## Course map
+## Subject map
 
 | Route | Who | What |
 | --- | --- | --- |
 | `GET /courses/:id/map` | any with access | The published map. Students get their own state of each concept, staff also the draft |
-| `PUT /courses/:id/map/draft` | course teachers, HOD, admin | Save the draft |
-| `DELETE /courses/:id/map/draft` | course teachers, HOD, admin | Throw it away |
-| `POST /courses/:id/map/from-notes` | course teachers, HOD, admin | Units and concepts from the headings of notes. Nothing is saved |
-| `POST /courses/:id/map/approve` | course teachers, HOD, admin | Publish the draft |
-| `GET /courses/:id/map/questions` | course teachers, HOD, admin | Questions and their concepts |
-| `PUT /practice-questions/:id/concepts` | course teachers, HOD, admin | Say which concepts a question tests |
+| `PUT /courses/:id/map/draft` | subject teachers, HOD, admin | Save the draft |
+| `DELETE /courses/:id/map/draft` | subject teachers, HOD, admin | Throw it away |
+| `POST /courses/:id/map/from-notes` | subject teachers, HOD, admin | Units and concepts from the headings of notes. Nothing is saved |
+| `POST /courses/:id/map/approve` | subject teachers, HOD, admin | Publish the draft |
+| `GET /courses/:id/map/questions` | subject teachers, HOD, admin | Questions and their concepts |
+| `PUT /practice-questions/:id/concepts` | subject teachers, HOD, admin | Say which concepts a question tests |
 
 ## Attendance
 
 | Route | Who | What |
 | --- | --- | --- |
-| `GET /sessions` | any with access | Classes of a course |
+| `GET /sessions` | any with access | Classes of a subject |
 | `POST /sessions` | class teacher, admin | Add a class |
 | `GET /sessions/:id/roster` | class teacher, admin | Students with their marks |
 | `PUT /sessions/:id` | class teacher, admin | Save attendance, topic and state |
 | `GET /attendance/register` | class teacher, admin | The register of a class |
 | `GET /attendance/class-history` | staff in reach | Attendance class by class |
-| `GET /attendance/me` | student | Own attendance by course |
+| `GET /attendance/me` | student | Own attendance by subject |
 | `GET /attendance/me/records` | student | Own records, page by page |
 | `GET /attendance/me/pdf` | student | Own attendance as a PDF |
 | `POST /attendance-sessions` | class teacher, admin | Open a QR check-in |
@@ -214,7 +214,7 @@ another person chose, only `/auth/me`, `/auth/change-password` and `/settings` a
 | `PATCH /focus/:id` | student | End it |
 | `GET /focus/summary` | student | Own focus time |
 | `DELETE /focus` | student | Delete own focus history |
-| `GET /polls/questions` | course teachers, HOD, admin | Questions that can be asked |
+| `GET /polls/questions` | subject teachers, HOD, admin | Questions that can be asked |
 | `POST /polls` | class teacher, admin | Ask one |
 | `GET /polls` | staff in reach | Questions asked before |
 | `GET /polls/live` | student | The question on now |
@@ -233,11 +233,11 @@ another person chose, only `/auth/me`, `/auth/change-password` and `/settings` a
 | `POST /ai/tutor` | any with access | An answer from the notes one may read, with quotes |
 | `GET /ai/tutor/history` | any | Own questions |
 | `POST /ai/summarize` | any with access | A summary by section. The first one is kept |
-| `POST /ai/quiz` | course teachers, HOD, admin | Draft questions about a concept or a material |
+| `POST /ai/quiz` | subject teachers, HOD, admin | Draft questions about a concept or a material |
 | `GET /ai/quizzes` | staff | Drafts |
-| `POST /ai/quizzes/:id/decide` | course teachers, HOD, admin | Keep, correct or leave out each question |
-| `POST /ai/quizzes/:id/review` | course teachers, HOD, admin | Decide about a whole draft |
-| `POST /ai/insights` | staff in reach | A few sentences about the numbers of a course |
+| `POST /ai/quizzes/:id/decide` | subject teachers, HOD, admin | Keep, correct or leave out each question |
+| `POST /ai/quizzes/:id/review` | subject teachers, HOD, admin | Decide about a whole draft |
+| `POST /ai/insights` | staff in reach | A few sentences about the numbers of a subject |
 
 ## Notices, dashboards and reports
 
@@ -254,11 +254,11 @@ another person chose, only `/auth/me`, `/auth/change-password` and `/settings` a
 | `GET /dashboard` | any | The first page of each role |
 | `GET /student/calendar` | student | Everything with a date |
 | `GET /insights/me` | student | Own numbers and rule-based advice |
-| `GET /reports/overview` | hod, admin | Attendance by course |
+| `GET /reports/overview` | hod, admin | Attendance by subject |
 | `GET /reports/attendancereport` | staff in reach | Attendance as CSV |
-| `GET /reports/course-report` | staff in reach | Course as CSV |
+| `GET /reports/course-report` | staff in reach | Subject as CSV |
 | `GET /reports/department-report` | hod, admin | Department as CSV |
-| `GET /reports/my-history` | student | Own earlier courses |
+| `GET /reports/my-history` | student | Own earlier subjects |
 | `GET /reports/audit-log` | admin | Who changed what |
 
 ## AI service
@@ -274,4 +274,4 @@ Listens on this computer only and needs the `x-ai-key` header. The browser never
 | `POST /summarize` | Summary by section |
 | `POST /questions/draft` | Draft and check multiple-choice questions |
 | `POST /feedback/suggest` | Comments on student work, local model only |
-| `POST /insights` | Sentences about course numbers |
+| `POST /insights` | Sentences about subject numbers |

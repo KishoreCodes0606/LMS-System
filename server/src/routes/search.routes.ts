@@ -40,7 +40,9 @@ searchRouter.get(
                      (to_tsvector('english', r.title) @@ asked.words OR r.title ILIKE '%' || ? || '%') AS in_title,
                      ts_rank(material_words(r.title, r.text_content), asked.words) AS score
                 FROM resources r JOIN courses c ON c.id = r.course_id CROSS JOIN asked
-               WHERE (material_words(r.title, r.text_content) @@ asked.words OR r.title ILIKE '%' || ? || '%')
+               -- Two lookups in place of an OR, so that the first can use its index.
+               WHERE r.id IN (SELECT w.id FROM resources w, asked WHERE material_words(w.title, w.text_content) @@ asked.words
+                              UNION SELECT w.id FROM resources w WHERE w.title ILIKE '%' || ? || '%')
                  AND ${mine.sql} AND ${readable.sql}
                ORDER BY in_title DESC, score DESC, r.id LIMIT 8)
        SELECT id, title, kind, exam_year, course_id, code,

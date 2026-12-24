@@ -122,7 +122,7 @@ catalogRouter.put(
       'UPDATE programmes SET code = ?, name = ?, department_id = ?, duration_years = ? WHERE id = ?',
       [body.code.toUpperCase(), body.name, body.department_id, body.duration_years, id],
     );
-    if (!changed) throw new HttpError(404, 'Programme not found');
+    if (!changed) throw new HttpError(404, 'Branch not found');
     audit(req.user!.id, 'update', 'programme', id, body.code);
     res.json({ ok: true });
   }),
@@ -133,9 +133,9 @@ catalogRouter.delete(
   requireRole('admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
-    await assertUnused('programmes', id, 'programme', ['programme_courses']);
+    await assertUnused('programmes', id, 'branch', ['programme_courses']);
     const changed = await db.exec('DELETE FROM programmes WHERE id = ?', [id]);
-    if (!changed) throw new HttpError(404, 'Programme not found');
+    if (!changed) throw new HttpError(404, 'Branch not found');
     audit(req.user!.id, 'delete', 'programme', id, '');
     res.json({ ok: true });
   }),
@@ -314,7 +314,7 @@ catalogRouter.put(
     ]);
     if (!batch) throw new HttpError(400, 'Batch does not exist');
     if (Number(batch.programme_id) !== body.programme_id) {
-      throw new HttpError(400, 'The chosen batch belongs to another programme');
+      throw new HttpError(400, 'The chosen batch belongs to another branch');
     }
     const before = await db.one<{ batch_id: number; semester_id: number }>('SELECT batch_id, semester_id FROM sections WHERE id = ?', [id]);
     if (!before) throw new HttpError(404, 'Section not found');
@@ -430,7 +430,7 @@ catalogRouter.delete(
     ownDepartment(req.user!, course.department_id);
     await assertUnused('courses', id, 'subject');
     const changed = await db.exec('DELETE FROM courses WHERE id = ?', [id]);
-    if (!changed) throw new HttpError(404, 'Course not found');
+    if (!changed) throw new HttpError(404, 'Subject not found');
     audit(req.user!.id, 'delete', 'course', id, '');
     res.json({ ok: true });
   }),

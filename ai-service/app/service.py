@@ -160,7 +160,7 @@ def learning_insights(payload: dict[str, Any]) -> dict[str, Any]:
     if total:
         parts.append(f"{submitted} submission(s) received for {total} assignment(s); {graded} reviewed.")
     else:
-        parts.append("No assignments have been published for this course yet.")
+        parts.append("No assignments have been published for this subject yet.")
     if average is not None:
         parts.append(f"Average reviewed marks are {average}.")
     parts.append("Consider a short recap of the weakest topic in the next class and keep AI drafts under review.")

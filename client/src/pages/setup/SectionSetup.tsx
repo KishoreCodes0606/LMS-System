@@ -183,7 +183,7 @@ function Subjects({ data, onDone, onError }: { data: SetupData } & Notes) {
         </Select>
         <span className="flex flex-wrap gap-2">
           <Button variant="secondary" onClick={() => void copy(null)}>
-            Add from the programme plan
+            Add from the branch plan
           </Button>
           {data.copy_from.length ? (
             <Select aria-label="Copy the subjects of another section" value="" onChange={(event) => void copy(Number(event.target.value))} className="w-auto!">
@@ -199,7 +199,7 @@ function Subjects({ data, onDone, onError }: { data: SetupData } & Notes) {
       </div>
       {!data.classes.length ? (
         <div className="sheet">
-          <EmptyState title="No subjects yet" description="Add them from the programme plan, copy another section, or pick them one by one." />
+          <EmptyState title="No subjects yet" description="Add them from the branch plan, copy another section, or pick them one by one." />
         </div>
       ) : null}
       <Reveal className="grid gap-4 lg:grid-cols-2">

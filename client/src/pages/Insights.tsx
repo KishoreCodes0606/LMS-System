@@ -135,7 +135,7 @@ export default function InsightsPage() {
             <p className="text-sm text-muted">The chart appears after two months of classes.</p>
           )}
         </Tile>
-        <Tile title="Attendance by course" icon={ClipboardCheck} tone="green" className="xl:col-span-5">
+        <Tile title="Attendance by subject" icon={ClipboardCheck} tone="green" className="xl:col-span-5">
           <ul className="space-y-4">
             {data.attendance.courses.map((course) => (
               <li key={course.id}>

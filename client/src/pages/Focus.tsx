@@ -156,7 +156,7 @@ export default function FocusPage() {
         </>
       ) : (
         <div className="sheet mt-5">
-          <EmptyState title="Nothing to work on yet" description="Your courses and assignments appear here once you are enrolled." />
+          <EmptyState title="Nothing to work on yet" description="Your subjects and assignments appear here once you are enrolled." />
         </div>
       )}
     </div>
@@ -311,7 +311,7 @@ function Notes({ courseId, brief, className }: { courseId: number | null; brief:
             ))}
           </Select>
         ) : (
-          <p className="text-sm text-muted">{list.loading ? 'Opening the notes' : 'This course has no notes yet.'}</p>
+          <p className="text-sm text-muted">{list.loading ? 'Opening the notes' : 'This subject has no notes yet.'}</p>
         )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-6 py-6 sm:px-10" tabIndex={0} role="region" aria-label="Note text">
@@ -396,7 +396,7 @@ function SideTutor({ courseId, className }: { courseId: number | null; className
           }}
           rows={1}
           aria-label="Ask the tutor"
-          placeholder="Ask about this course"
+          placeholder="Ask about this subject"
           disabled={off || !courseId}
           className="min-h-11! resize-none"
         />

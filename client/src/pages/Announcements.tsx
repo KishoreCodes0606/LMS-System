@@ -242,9 +242,9 @@ function PublishModal({ onClose, onCreated }: { onClose: () => void; onCreated: 
               <option value="department">Department</option>
             </Select>
           </Field>
-          <Field label="Course (optional)">
+          <Field label="Subject (optional)">
             <Select name="course_id" defaultValue="">
-              <option value="">No course</option>
+              <option value="">No subject</option>
               {(courses.data?.courses ?? []).map((course) => (
                 <option key={course.id} value={course.id}>
                   {course.code}

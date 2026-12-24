@@ -149,7 +149,7 @@ function TeacherView({ data, name }: { data: TeacherDash; name: string }) {
       </RevealItem>
 
       <RevealItem className="grid gap-4 sm:grid-cols-2 lg:gap-5 xl:grid-cols-4">
-        <Stat icon={BookOpen} tone="blue" label="Your courses" value={data.stats.courses} />
+        <Stat icon={BookOpen} tone="blue" label="Your subjects" value={data.stats.courses} />
         <Stat icon={Users} tone="sky" label="Your classes" value={data.stats.classes} hint="Counting each section" />
         <Stat icon={NotebookPen} tone="orange" label="Submissions to review" value={data.stats.pending_submissions} hint="Across your assignments" />
         <Stat icon={PencilRuler} tone="violet" label="Question drafts" value={data.stats.draft_quizzes} hint="Waiting for your approval" />
@@ -186,7 +186,7 @@ function TeacherView({ data, name }: { data: TeacherDash; name: string }) {
 
       <Tile title="Question drafts to approve" icon={PencilRuler} tone="violet" to="/quizzes">
         {data.drafts.length === 0 ? (
-          <p className="text-muted">No drafts are waiting. Open a course material to draft questions from it.</p>
+          <p className="text-muted">No drafts are waiting. Open a subject material to draft questions from it.</p>
         ) : (
           <ul className="grid gap-2 sm:grid-cols-2">
             {data.drafts.map((draft) => (
@@ -291,7 +291,7 @@ function HodView({ data }: { data: HodDash }) {
       <RevealItem className="grid gap-4 sm:grid-cols-2 lg:gap-5 xl:grid-cols-4">
         <Stat icon={GraduationCap} tone="blue" label="Students" value={data.stats.students} />
         <Stat icon={Presentation} tone="orange" label="Faculty" value={data.stats.faculty} />
-        <Stat icon={BookOpen} tone="violet" label="Courses" value={data.stats.courses} hint={`Programmes: ${data.stats.programmes}`} />
+        <Stat icon={BookOpen} tone="violet" label="Subjects" value={data.stats.courses} hint={`Branches: ${data.stats.programmes}`} />
         <Stat
           icon={ClipboardCheck}
           tone="green"
@@ -303,7 +303,7 @@ function HodView({ data }: { data: HodDash }) {
 
       <Card>
         <CardHeader
-          title="Course overview"
+          title="Subject overview"
           subtitle="Enrolment and assigned faculty"
           action={
             <Link to="/reports" className="text-xs font-medium text-brand-600 hover:underline">
@@ -314,7 +314,7 @@ function HodView({ data }: { data: HodDash }) {
         <Table>
           <thead>
             <tr>
-              <Th>Course</Th>
+              <Th>Subject</Th>
               <Th>Title</Th>
               <Th>Students</Th>
               <Th>Faculty</Th>
@@ -339,7 +339,7 @@ function HodView({ data }: { data: HodDash }) {
 function AdminView({ data }: { data: AdminDash }) {
   const cards = [
     ['Users', data.stats.users, `${data.stats.students} students, ${data.stats.faculty} faculty`, Users, 'sky'],
-    ['Courses', data.stats.courses, 'In the catalogue', BookOpen, 'blue'],
+    ['Subjects', data.stats.courses, 'In the catalogue', BookOpen, 'blue'],
     ['Materials the tutor can read', data.stats.indexed_resources, `Of ${data.stats.resources} uploaded`, Library, 'green'],
     ['Tutor questions', data.stats.ai_questions, 'Asked so far', MessageCircleQuestion, 'violet'],
   ] as const;

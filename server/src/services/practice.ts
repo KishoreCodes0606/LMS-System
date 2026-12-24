@@ -114,7 +114,9 @@ export const inOpenQuiz = (alias: string): string => `EXISTS (
  */
 export function visibleToStudent(studentId: number): { sql: string; params: unknown[] } {
   return {
-    sql: `EXISTS (
+    // First the subjects of the student, so that the questions of the rest of the college are never looked at.
+    sql: `pq.course_id = ANY(ARRAY(SELECT own.course_id FROM enrollments own WHERE own.student_id = ? AND own.status = 'active'))
+      AND EXISTS (
         SELECT 1 FROM enrollments en
          WHERE en.student_id = ? AND en.course_id = pq.course_id AND en.status = 'active'
            AND (pq.section_id IS NULL OR en.section_id = pq.section_id))
@@ -135,7 +137,7 @@ export function visibleToStudent(studentId: number): { sql: string; params: unkn
         SELECT 1 FROM live_polls lp
          WHERE lp.course_id = pq.course_id AND lower(btrim(lp.prompt)) = lower(btrim(pq.prompt))
            AND lp.revealed_at IS NULL AND lp.closes_at > now())`,
-    params: [studentId, studentId],
+    params: [studentId, studentId, studentId],
   };
 }
 

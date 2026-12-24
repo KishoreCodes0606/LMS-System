@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { Reveal, RevealItem, Segmented } from '../../components/motion';
 import { DeepPanel, IconButton } from '../../components/parts';
 import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, Textarea, cn, useAsync } from '../../components/ui';
+import { useScope } from '../../lib/scope';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { confirmAction } from '../../lib/confirm';
@@ -85,7 +86,7 @@ export default function ClassSetupPage() {
           options={[
             { id: 'sections', label: 'Sections', count: running.length },
             { id: 'subjects', label: 'Subjects' },
-            { id: 'plan', label: 'Programme plan' },
+            { id: 'plan', label: 'Branch plan' },
           ]}
         />
       </div>
@@ -100,10 +101,10 @@ export default function ClassSetupPage() {
 function NewCollege({ counts }: { counts: Setup['counts'] }) {
   const steps: Array<[string, string, string, boolean]> = [
     ['Departments', 'Code and name', '/admin/academic', counts.departments > 0],
-    ['Programmes and batches', 'For example B.Tech CSE, 2026 to 2030', '/admin/academic', counts.programmes > 0 && counts.batches > 0],
+    ['Branches and batches', 'For example B.Tech CSE, 2026 to 2030', '/admin/academic', counts.programmes > 0 && counts.batches > 0],
     ['Semesters', 'Number and academic year', '/admin/academic', counts.semesters > 0],
     ['HODs and teachers', 'One account each', '/admin/users', counts.hods > 0 && counts.teachers > counts.hods],
-    ['Subjects and programme plan', 'The HOD can do this', '/setup?view=subjects', counts.courses > 0],
+    ['Subjects and branch plan', 'The HOD can do this', '/setup?view=subjects', counts.courses > 0],
     ['Sections', 'They start with the subjects of the plan', '/admin/academic', counts.sections > 0],
   ];
   const next = steps.findIndex(([, , , ok]) => !ok);
@@ -128,8 +129,10 @@ function NewCollege({ counts }: { counts: Setup['counts'] }) {
 
 function Sections({ data, isAdmin, onDone, onError }: { data: Setup; isAdmin: boolean; onDone: (text: string) => void; onError: (err: unknown) => void }) {
   const [reopening, setReopening] = useState<SectionCard | null>(null);
-  const running = data.sections.filter((row) => !row.closed_at);
-  const finished = data.sections.filter((row) => row.closed_at);
+  const scope = useScope();
+  const all = data.sections.filter((row) => !row.closed_at);
+  const running = all.filter((row) => scope.has(row.id));
+  const finished = data.sections.filter((row) => row.closed_at && scope.has(row.id));
   const batches = [...new Map(running.map((row) => [`${row.batch_id}-${row.semester_number}`, row])).values()];
 
   async function place(studentId: number, name: string, sectionId: number) {
@@ -153,6 +156,7 @@ function Sections({ data, isAdmin, onDone, onError }: { data: Setup; isAdmin: bo
 
   return (
     <div className="space-y-8">
+      <div className="-mt-5">{scope.bar}</div>
       {data.unplaced.length ? (
         <section className="sheet p-5" aria-label="Students without a section">
           <h2 className="flex items-center gap-2.5 font-semibold">
@@ -168,7 +172,7 @@ function Sections({ data, isAdmin, onDone, onError }: { data: Setup; isAdmin: bo
                 </span>
                 <Select aria-label={`Section for ${student.full_name}`} value="" onChange={(event) => void place(student.id, student.full_name, Number(event.target.value))} className="w-full sm:w-80">
                   <option value="">Place in a section</option>
-                  {running.map((row) => (
+                  {all.map((row) => (
                     <option key={row.id} value={row.id}>
                       {row.label}
                     </option>
@@ -367,7 +371,7 @@ function Subjects({ catalog, departmentId, onDone, onError }: { catalog: Catalog
         />
       ) : (
         <div className="sheet">
-          <EmptyState title="No subjects yet" description="Add the subjects of the running semester first. Then put them into the programme plan." />
+          <EmptyState title="No subjects yet" description="Add the subjects of the running semester first. Then put them into the branch plan." />
         </div>
       )}
       {form ? (
@@ -379,7 +383,7 @@ function Subjects({ catalog, departmentId, onDone, onError }: { catalog: Catalog
             if (form.row.id) await api.put(`/courses/${String(form.row.id)}`, payload);
             else await api.post('/courses', payload);
             setForm(null);
-            onDone(form.row.id ? 'Subject saved.' : 'Subject added. Put it into the programme plan, or straight into a section.');
+            onDone(form.row.id ? 'Subject saved.' : 'Subject added. Put it into the branch plan, or straight into a section.');
           }}
         />
       ) : null}
@@ -406,7 +410,7 @@ function Plan({ catalog, departmentId }: { catalog: Catalog; departmentId: numbe
   if (!programme) {
     return (
       <div className="sheet">
-        <EmptyState title="No programme yet" description="The administrator adds programmes under Academic setup." />
+        <EmptyState title="No branch yet" description="The administrator adds branches under Academic setup." />
       </div>
     );
   }
@@ -425,8 +429,8 @@ function Plan({ catalog, departmentId }: { catalog: Catalog; departmentId: numbe
   return (
     <div>
       <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
-        <p className="max-w-xl text-sm text-muted">What students of a programme take in each semester. A new section starts with these subjects. Changing the plan never changes a section that is already running.</p>
-        <Select aria-label="Programme" value={programmeId} onChange={(event) => setProgrammeId(Number(event.target.value))} className="sm:w-80">
+        <p className="max-w-xl text-sm text-muted">What students of a branch take in each semester. A new section starts with these subjects. Changing the plan never changes a section that is already running.</p>
+        <Select aria-label="Branch" value={programmeId} onChange={(event) => setProgrammeId(Number(event.target.value))} className="sm:w-80">
           {programmes.map((row) => (
             <option key={row.id} value={row.id}>
               {row.name}

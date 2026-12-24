@@ -35,7 +35,7 @@ focusRouter.post(
              JOIN enrollments en ON en.course_id = c.id AND en.student_id = ? AND en.status = 'active' WHERE c.id = ?`,
           [student, body.course_id ?? 0],
         );
-    if (!task) throw new HttpError(404, 'This task is not in your courses');
+    if (!task) throw new HttpError(404, 'This task is not in your subjects');
     const session = await transaction(async (tx) => {
       await tx.exec('UPDATE focus_sessions SET ended_at = last_seen_at WHERE student_id = ? AND ended_at IS NULL', [student]);
       return tx.one(

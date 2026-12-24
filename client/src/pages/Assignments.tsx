@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { Meter } from '../components/charts';
 import { Reveal, RevealItem } from '../components/motion';
+import { useMore, useScope } from '../lib/scope';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { ClassSelect, pickClass } from '../components/ClassSelect';
@@ -29,6 +30,7 @@ interface Assignment {
   max_marks: number;
   code: string;
   course_title: string;
+  section_id: number;
   section_name: string;
   submission_id?: number | null;
   submission_status?: string | null;
@@ -48,7 +50,8 @@ export default function AssignmentsPage() {
   const mine = useAsync(() => (user && user.role !== 'student' ? api.get<{ classes: ClassInfo[] }>('/my-classes') : Promise.resolve({ classes: [] })), [user?.role]);
   const classes = (mine.data?.classes ?? []).filter((row) => row.can_mark && !row.correcting);
   const isTeacher = classes.length > 0;
-  const assignments = data?.assignments ?? [];
+  const scope = useScope();
+  const assignments = (scope.ready ? (data?.assignments ?? []) : []).filter((row) => scope.has(row.section_id));
 
   return (
     <div>
@@ -67,14 +70,15 @@ export default function AssignmentsPage() {
         ) : null}
       </div>
 
+      {scope.bar}
       {loading ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
-      {data && assignments.length === 0 ? (
+      {data && scope.ready && assignments.length === 0 ? (
         <div className="sheet mt-5">
           <EmptyState title="No assignments yet" description={isTeacher ? 'Create one for a class you teach.' : 'Work appears here when a teacher sets it.'} />
         </div>
       ) : null}
-      {data && assignments.length ? user?.role === 'student' ? <StudentBoard assignments={assignments} /> : <StaffBoard assignments={assignments} /> : null}
+      {data && assignments.length ? user?.role === 'student' ? <StudentBoard assignments={assignments} /> : <StaffBoard key={scope.key} assignments={assignments} /> : null}
 
       {createOpen ? (
         <AssignmentModal classes={classes}
@@ -148,9 +152,11 @@ function StudentBoard({ assignments }: { assignments: Assignment[] }) {
 }
 
 function StaffBoard({ assignments }: { assignments: Assignment[] }) {
+  const more = useMore(assignments, 'assignments');
   return (
+    <>
     <Reveal className="mt-5 grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
-      {assignments.map((row) => {
+      {more.rows.map((row) => {
         const size = row.class_size ?? 0;
         const submitted = row.submission_count ?? 0;
         const waiting = row.reviewed_count === undefined ? null : submitted - row.reviewed_count;
@@ -178,6 +184,8 @@ function StaffBoard({ assignments }: { assignments: Assignment[] }) {
         );
       })}
     </Reveal>
+    {more.button}
+    </>
   );
 }
 

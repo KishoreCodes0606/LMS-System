@@ -134,7 +134,7 @@ export default function ProfilePage() {
       ['Roll number', user.institutional_id],
       ['Registration number', user.registration_number],
       ['Department', user.department_name],
-      ['Programme', user.programme_name],
+      ['Branch', user.programme_name],
       ['Batch', user.batch_name],
       ['Section', user.section_name],
       ['Semester', user.semester_number],

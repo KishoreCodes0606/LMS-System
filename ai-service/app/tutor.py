@@ -13,7 +13,7 @@ from . import embeddings, llm, store
 
 MAX_POINTS = 6
 NOT_COVERED = (
-    "The approved material for this course does not cover that question. "
+    "The approved material for this subject does not cover that question. "
     "Try rephrasing it, or ask your teacher to add a resource on this topic."
 )
 

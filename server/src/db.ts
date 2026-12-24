@@ -1,8 +1,10 @@
 import pg from 'pg';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.js';
+import { forget, writesTo } from './services/memory.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
@@ -11,7 +13,12 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 pg.types.setTypeParser(20, (value: string) => Number(value));
 pg.types.setTypeParser(1700, (value: string) => Number(value));
 
-export const pool = new pg.Pool({ connectionString: config.databaseUrl, max: 10 });
+export const pool = new pg.Pool({
+  connectionString: config.databaseUrl,
+  max: 20,
+  // Compiling a query pays off for reports that run for minutes. Here it cost more than the query itself.
+  options: '-c jit=off',
+});
 pool.on('error', (err) => {
   console.error('PostgreSQL pool error:', err.message);
 });
@@ -28,8 +35,25 @@ function toPostgres(text: string): string {
   return text.replace(/\?/g, () => `$${++index}`);
 }
 
+interface Statement {
+  name: string;
+  text: string;
+  writes: string[];
+}
+
+/** Each text is worked out once. The name lets PostgreSQL keep its plan too, which costs more than many of the queries. */
+const statements = new Map<string, Statement>();
+function statement(text: string): Statement {
+  const known = statements.get(text);
+  if (known) return known;
+  const sql = toPostgres(text);
+  const made = { name: crypto.createHash('sha1').update(sql).digest('hex'), text: sql, writes: writesTo(sql) };
+  if (statements.size < 5000) statements.set(text, made);
+  return made;
+}
+
 interface Runner {
-  query: (text: string, values?: unknown[]) => Promise<{ rows: Row[]; rowCount: number | null }>;
+  query: (query: { name: string; text: string; values: unknown[] }) => Promise<{ rows: Row[]; rowCount: number | null }>;
 }
 
 export interface Queryable {
@@ -43,36 +67,34 @@ export interface Queryable {
   insert(text: string, params?: Params): Promise<number>;
 }
 
-function wrap(runner: Runner): Queryable {
+/** `wrote` hears which tables were changed, once the change is there. */
+function wrap(runner: Runner, wrote: (tables: string[]) => void): Queryable {
+  const run = async (source: string, params: Params) => {
+    const { name, text, writes } = statement(source);
+    const result = await runner.query({ name, text, values: [...params] });
+    if (writes.length) wrote(writes);
+    return result;
+  };
   return {
-    async all(text, params = []) {
-      const result = await runner.query(toPostgres(text), [...params]);
-      return result.rows as never[];
-    },
-    async one(text, params = []) {
-      const result = await runner.query(toPostgres(text), [...params]);
-      return result.rows[0] as never;
-    },
-    async exec(text, params = []) {
-      const result = await runner.query(toPostgres(text), [...params]);
-      return result.rowCount ?? 0;
-    },
-    async insert(text, params = []) {
-      const result = await runner.query(`${toPostgres(text)} RETURNING id`, [...params]);
-      return Number(result.rows[0]?.id ?? 0);
-    },
+    all: async (text, params = []) => (await run(text, params)).rows as never[],
+    one: async (text, params = []) => (await run(text, params)).rows[0] as never,
+    exec: async (text, params = []) => (await run(text, params)).rowCount ?? 0,
+    insert: async (text, params = []) => Number((await run(`${text} RETURNING id`, params)).rows[0]?.id ?? 0),
   };
 }
 
-export const db = wrap(pool as unknown as Runner);
+export const db = wrap(pool as unknown as Runner, forget);
 
 /** Run a set of statements in one transaction. */
 export async function transaction<T>(work: (client: Queryable) => Promise<T>): Promise<T> {
   const client = await pool.connect();
+  const changed = new Set<string>();
   try {
     await client.query('BEGIN');
-    const result = await work(wrap(client as unknown as Runner));
+    const result = await work(wrap(client as unknown as Runner, (tables) => tables.forEach((table) => changed.add(table))));
     await client.query('COMMIT');
+    // Not before: until now everybody else still reads the old rows.
+    forget(changed);
     return result;
   } catch (err) {
     await client.query('ROLLBACK');

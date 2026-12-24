@@ -83,8 +83,8 @@ export function CourseMap({ courseId }: { courseId: number }) {
       ) : (
         <div className="sheet">
           <EmptyState
-            title={data.draft ? 'Not published yet' : 'No course map yet'}
-            description={data.can_edit ? 'List the units and concepts of this subject, and say what builds on what. Your note headings can give you a start.' : 'Your teacher has not made one for this course. Materials and practice work without it.'}
+            title={data.draft ? 'Not published yet' : 'No subject map yet'}
+            description={data.can_edit ? 'List the units and concepts of this subject, and say what builds on what. Your note headings can give you a start.' : 'Your teacher has not made one for this subject. Materials and practice work without it.'}
           />
         </div>
       )}
@@ -324,7 +324,7 @@ function ConceptPanel({
       {chips('Leads to', after)}
       <div className="-mx-2 border-t border-rule/70 pt-2">
         {note ? (
-          <Link to={`/courses/${courseId}?note=${note.id}`} className={action}>
+          <Link to={`/subjects/${courseId}?note=${note.id}`} className={action}>
             <BookOpenText size={17} className="text-blue-mark" aria-hidden />
             <span className="min-w-0 truncate">Read {note.title}</span>
           </Link>

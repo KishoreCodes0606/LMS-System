@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, isDuplicate, transaction } from '../db.js';
-import { hashPassword } from '../auth.js';
+import { hashPasswordAsync } from '../auth.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import fs from 'node:fs';
@@ -189,8 +189,20 @@ usersRouter.get(
       filters.push(teacherReach);
       params.push(req.user!.id);
     }
+    const number = (value: unknown) => (Number.isInteger(Number(value)) && Number(value) > 0 ? Number(value) : null);
+    // Year and section belong to students. Staff of the branch stay in the list.
+    for (const [field, value] of [['department_id', number(req.query.department_id)], ['batch_id', number(req.query.batch_id)], ['section_id', number(req.query.section_id)]] as const) {
+      if (!value) continue;
+      filters.push(field === 'department_id' ? 'u.department_id = ?' : `(u.${field} = ? AND u.role = 'student')`);
+      params.push(value);
+    }
     const where = filters.length ? `WHERE ${filters.join(' AND ')}` : '';
-    res.json({ users: await db.all(`${isTeacher ? directorySelect : userSelect} ${where} ORDER BY u.role, u.full_name`, params) });
+    const limit = Math.min(number(req.query.limit) ?? 60, 600);
+    const [users, total] = await Promise.all([
+      db.all(`${isTeacher ? directorySelect : userSelect} ${where} ORDER BY u.role, u.full_name, u.id LIMIT ?`, [...params, limit]),
+      db.one<{ n: number }>(`SELECT COUNT(*) AS n FROM users u ${where}`, params),
+    ]);
+    res.json({ users, total: Number(total?.n ?? 0) });
   }),
 );
 
@@ -229,7 +241,7 @@ usersRouter.post(
             body.full_name,
             body.email.toLowerCase(),
             body.institutional_id,
-            hashPassword(body.password),
+            await hashPasswordAsync(body.password),
             body.role,
             body.department_id ?? null,
             body.programme_id ?? null,
@@ -338,7 +350,7 @@ usersRouter.post(
     const id = intParam(req.params.id);
     const body = parse(z.object({ password: z.string().min(8) }), req.body);
     const changed = await db.exec('UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = TRUE WHERE id = ?', [
-      hashPassword(body.password),
+      await hashPasswordAsync(body.password),
       id,
     ]);
     if (changed === 0) throw new HttpError(404, 'User not found');

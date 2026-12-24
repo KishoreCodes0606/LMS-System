@@ -3,6 +3,7 @@ import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { EASE, Segmented } from '../components/motion';
+import { useScope } from '../lib/scope';
 import { api } from '../lib/api';
 import {
   Alert,
@@ -45,12 +46,15 @@ export default function TimetablePage() {
   const { data, loading, error, reload } = useAsync(() => api.get<{ timetable: Slot[] }>('/timetable'), []);
   const [chosen, setChosen] = useState<Slot | null>(null);
   const [message, setMessage] = useState<string | null>(null);
-  const [section, setSection] = useState('');
+  const scope = useScope();
+  const section = scope.sectionId;
   const [mine, setMine] = useState(user?.role === 'teacher');
   const all = data?.timetable ?? [];
   const teaches = all.some((slot) => slot.teacher_id === user?.id);
-  const sections = [...new Map(all.map((slot) => [slot.section_id, slot.section_label ?? slot.section_name])).entries()];
-  const slots = all.filter((slot) => (mine ? slot.teacher_id === user?.id : !section || slot.section_id === Number(section)));
+  const wide = user?.role === 'admin' || user?.role === 'hod';
+  const slots = all.filter((slot) => (mine ? slot.teacher_id === user?.id : scope.has(slot.section_id)));
+  // Three sections on top of each other cannot be read.
+  const crowded = wide && !mine && new Set(slots.map((slot) => slot.section_id)).size > 2;
   const canSetUp = user?.role === 'admin' || user?.role === 'hod';
 
   return (
@@ -65,16 +69,6 @@ export default function TimetablePage() {
             {teaches && user?.role !== 'teacher' ? (
               <Segmented id="whose-week" label="Whose week" value={mine ? 'mine' : 'all'} onChange={(value) => setMine(value === 'mine')} options={[{ id: 'mine', label: 'My classes' }, { id: 'all', label: 'All sections' }]} />
             ) : null}
-            {!mine && sections.length > 1 ? (
-              <Select aria-label="Section" value={section} onChange={(event) => setSection(event.target.value)} className="w-full sm:w-80">
-                <option value="">Every section</option>
-                {sections.map(([id, label]) => (
-                  <option key={id} value={id}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            ) : null}
             {canSetUp ? (
               <Link to={section ? `/setup/sections/${section}?view=timetable` : '/setup'} className="btn btn-plain inline-flex min-h-11 items-center gap-2 rounded-lg px-4 text-sm font-medium">
                 <Pencil size={16} aria-hidden />
@@ -87,12 +81,18 @@ export default function TimetablePage() {
       {message ? <div className="mt-4"><Alert tone="green">{message}</Alert></div> : null}
       {loading && !data ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
-      {data && slots.length === 0 ? (
+      {mine ? null : scope.bar}
+      {crowded ? (
+        <div className="sheet mt-5">
+          <EmptyState title="Choose a section" description="Its week opens here." />
+        </div>
+      ) : null}
+      {data && scope.ready && slots.length === 0 ? (
         <div className="sheet mt-5">
           <EmptyState title="The timetable is empty" description={canSetUp ? 'Weekly classes are added for each section under class setup.' : 'Classes appear here once your department publishes them.'} />
         </div>
       ) : null}
-      {slots.length ? <Week slots={slots} showSection={staff} onOpen={(slot) => (user?.role === 'admin' || slot.teacher_id === user?.id ? () => setChosen(slot) : undefined)} /> : null}
+      {scope.ready && slots.length && !crowded ? <Week slots={slots} showSection={staff} onOpen={(slot) => (user?.role === 'admin' || slot.teacher_id === user?.id ? () => setChosen(slot) : undefined)} /> : null}
       {chosen ? (
         <ClassModal
           slot={chosen}

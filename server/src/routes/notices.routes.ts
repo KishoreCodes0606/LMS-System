@@ -117,7 +117,7 @@ noticesRouter.post(
       req.body,
     );
     if (body.course_id && !(await canAccessCourse(req.user!, body.course_id))) {
-      throw new HttpError(403, 'You cannot post to this course');
+      throw new HttpError(403, 'You cannot post to this subject');
     }
     if (body.audience === 'department' && !body.department_id) {
       throw new HttpError(400, 'Choose a department for a department notice');
@@ -189,7 +189,7 @@ noticesRouter.put(
       throw new HttpError(403, 'Only the author or an administrator can edit this notice');
     }
     if (body.course_id && !(await canAccessCourse(req.user!, body.course_id))) {
-      throw new HttpError(403, 'You cannot post to this course');
+      throw new HttpError(403, 'You cannot post to this subject');
     }
     const audience = body.audience ?? String(row.audience);
     const departmentId =
@@ -441,7 +441,7 @@ noticesRouter.get(
       results_published: boolean;
     }>('SELECT * FROM exams WHERE id = ?', [id]);
     if (!exam) throw new HttpError(404, 'Exam not found');
-    if (!(await canReadClass(req.user!, exam.course_id, exam.section_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canReadClass(req.user!, exam.course_id, exam.section_id))) throw new HttpError(403, 'Not your subject');
     const roster = await db.all(
       `SELECT u.id AS student_id, u.full_name, u.institutional_id, er.marks, er.graded_at
          FROM enrollments e
@@ -479,7 +479,7 @@ noticesRouter.put(
       [id],
     );
     if (!exam) throw new HttpError(404, 'Exam not found');
-    if (!(await canManageClass(req.user!, exam.course_id, exam.section_id))) throw new HttpError(403, 'Not your course');
+    if (!(await canManageClass(req.user!, exam.course_id, exam.section_id))) throw new HttpError(403, 'Not your subject');
 
     const roster = await db.all<{ student_id: number }>(
       `SELECT student_id FROM enrollments

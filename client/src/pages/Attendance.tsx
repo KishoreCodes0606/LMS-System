@@ -87,7 +87,7 @@ function StudentAttendance() {
         </span>
       </div>
       <div className="mt-4">
-        <Segmented id="course-pill" label="Course" value={courseId} onChange={choose} options={[{ id: 'all', label: 'All courses' }, ...courses.map((course) => ({ id: String(course.course_id), label: course.title }))]} />
+        <Segmented id="course-pill" label="Subject" value={courseId} onChange={choose} options={[{ id: 'all', label: 'All subjects' }, ...courses.map((course) => ({ id: String(course.course_id), label: course.title }))]} />
       </div>
 
       {marks.length === 0 ? (
@@ -104,7 +104,7 @@ function StudentAttendance() {
             </div>
             <div>
               <p className="text-2xl font-semibold leading-tight tracking-tight">{attendancePlan(present, marks.length, required)}</p>
-              <p className="mt-2 text-sm text-on-deep">{chosen ? chosen.title : 'Across all your courses'}. Present and late both count.</p>
+              <p className="mt-2 text-sm text-on-deep">{chosen ? chosen.title : 'Across all your subjects'}. Present and late both count.</p>
             </div>
           </RevealItem>
           <RevealItem className="sheet p-5 xl:col-span-7">
@@ -222,9 +222,9 @@ function HodAttendance() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-3xl font-semibold">Attendance</h1>
-          <p className="mt-0.5 text-muted">Every course in your department, class by class.</p>
+          <p className="mt-0.5 text-muted">Every subject in your department, class by class.</p>
         </div>
-        <Select value={courseId ?? ''} onChange={(event) => setChosen(Number(event.target.value))} aria-label="Course" className="sm:w-72">
+        <Select value={courseId ?? ''} onChange={(event) => setChosen(Number(event.target.value))} aria-label="Subject" className="sm:w-72">
           {(courses.data?.courses ?? []).map((course) => (
             <option key={course.id} value={course.id}>
               {course.title}

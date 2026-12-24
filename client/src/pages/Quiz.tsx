@@ -10,6 +10,7 @@ import { IconButton } from '../components/parts';
 import { glow } from '../components/Tile';
 import { Suggestions, type Point } from '../components/Suggestions';
 import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, Textarea, cn, useAsync } from '../components/ui';
+import { useScope } from '../lib/scope';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { usePauseJumps } from '../lib/shortcuts';
@@ -568,11 +569,13 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
 
 function StaffQuizzes() {
   const mine = useMyClasses();
+  const scope = useScope();
+  const [count, setCount] = useState(60);
   const [courseId, setCourseId] = useState<number | ''>('');
   const [selected, setSelected] = useState<number | null>(null);
   const [creating, setCreating] = useState(false);
   const [fresh, setFresh] = useState(false);
-  const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string }> }>('/courses'), []);
+  const courses = useAsync(() => api.get<{ courses: Array<{ id: number; code: string; title: string; department_id: number; semester_number: number }> }>('/courses'), []);
   const quizzes = useAsync(() => api.get<{ quizzes: Quiz[] }>('/quizzes'), []);
   const markable = mine.classes.filter((row) => row.can_mark && !row.correcting);
   const canManage = markable.length > 0;
@@ -591,7 +594,8 @@ function StaffQuizzes() {
     );
   }
 
-  const rows = (quizzes.data?.quizzes ?? []).filter((quiz) => !courseId || quiz.course_id === courseId);
+  const rows = (scope.ready ? (quizzes.data?.quizzes ?? []) : []).filter((quiz) => scope.has(quiz.section_id) && (!courseId || quiz.course_id === courseId));
+  const shown = rows.slice(0, count);
 
   return (
     <div>
@@ -601,9 +605,9 @@ function StaffQuizzes() {
           <p className="mt-0.5 text-muted">Students see a quiz once you publish it.</p>
         </div>
         <div className="flex w-full flex-wrap gap-2 sm:w-auto">
-          <Select value={courseId} onChange={(event) => setCourseId(Number(event.target.value) || '')} aria-label="Course" className="min-w-0 flex-1 sm:w-56">
-            <option value="">All courses</option>
-            {(courses.data?.courses ?? []).map((course) => (
+          <Select value={courseId} onChange={(event) => setCourseId(Number(event.target.value) || '')} aria-label="Subject" className="min-w-0 flex-1 sm:w-56">
+            <option value="">All subjects</option>
+            {(courses.data?.courses ?? []).filter(scope.hasSubject).map((course) => (
               <option key={course.id} value={course.id}>
                 {course.title}
               </option>
@@ -617,15 +621,16 @@ function StaffQuizzes() {
           ) : null}
         </div>
       </div>
+      {scope.bar}
       {quizzes.loading ? <LoadingBlock /> : null}
       {quizzes.error ? <Alert>{quizzes.error}</Alert> : null}
       {quizzes.data && rows.length === 0 ? (
         <div className="sheet mt-5">
-          <EmptyState title="No quizzes here" description={canManage ? 'Create one, add questions, then publish it.' : 'No quiz has been created for these courses.'} />
+          <EmptyState title="No quizzes here" description={canManage ? 'Create one, add questions, then publish it.' : 'No quiz has been created for these subjects.'} />
         </div>
       ) : null}
       <Reveal className="mt-5 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
-        {rows.map((quiz) => {
+        {shown.map((quiz) => {
           const now = Date.now();
           const live = quiz.is_published && now >= Date.parse(quiz.start_at) && now <= Date.parse(quiz.end_at);
           return (
@@ -652,6 +657,13 @@ function StaffQuizzes() {
           );
         })}
       </Reveal>
+      {rows.length > count ? (
+        <p className="mt-6 text-center">
+          <Button variant="secondary" onClick={() => setCount(count + 60)}>
+            Show more, {rows.length - count} left
+          </Button>
+        </p>
+      ) : null}
 
       {creating ? (
         <QuizModal

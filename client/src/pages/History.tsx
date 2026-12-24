@@ -30,15 +30,15 @@ export default function HistoryPage() {
   return (
     <div>
       <h1 className="text-3xl font-semibold">Academic history</h1>
-      <p className="mt-0.5 text-muted">Every course you have taken, newest semester first.</p>
+      <p className="mt-0.5 text-muted">Every subject you have taken, newest semester first.</p>
       {rows.length === 0 ? (
         <div className="sheet mt-5">
-          <EmptyState title="No records yet" description="Your courses appear here once you are enrolled." />
+          <EmptyState title="No records yet" description="Your subjects appear here once you are enrolled." />
         </div>
       ) : (
         <Reveal className="mt-5 space-y-8">
           <RevealItem className="grid gap-4 sm:grid-cols-3 lg:gap-5">
-            <Stat icon={BookOpen} tone="blue" label="Courses" value={rows.length} />
+            <Stat icon={BookOpen} tone="blue" label="Subjects" value={rows.length} />
             <Stat icon={GraduationCap} tone="violet" label="Credits" value={rows.reduce((sum, row) => sum + row.credits, 0)} />
             <Stat icon={Percent} tone="amber" label="Average on marked assignments" value={average === null ? 'None yet' : `${average.toFixed(1)}%`} />
           </RevealItem>

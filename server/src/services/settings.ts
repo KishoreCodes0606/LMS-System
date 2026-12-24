@@ -1,4 +1,5 @@
 import { db, transaction } from '../db.js';
+import { remember } from './memory.js';
 
 export interface AppSettings {
   institution_name: string;
@@ -25,7 +26,11 @@ const NUMERIC_KEYS = new Set([
 ]);
 
 /** Settings stored in the database, with the packaged defaults as fallback. */
-export async function loadSettings(): Promise<AppSettings> {
+export const loadSettings = (): Promise<AppSettings> => kept('all').then((settings) => ({ ...settings }));
+
+const kept = remember(['settings'], 30_000, readSettings);
+
+async function readSettings(): Promise<AppSettings> {
   const rows = await db.all<{ key: string; value: string | null }>('SELECT key, value FROM settings');
   const merged: Record<string, string | number> = { ...DEFAULTS };
   for (const row of rows) {

@@ -205,7 +205,7 @@ semesterRouter.post(
       type: 'semester_started',
       title: 'Your new semester has started',
       body: 'Your subjects and sections are up to date. Your finished semester stays in your results.',
-      link: '/courses',
+      link: '/subjects',
       dedupeKey: `semester-move-${result.id}`,
     });
     res.status(201).json({ ok: true, id: result.id, sections: result.sections, moved: result.moved.length });

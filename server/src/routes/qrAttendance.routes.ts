@@ -167,7 +167,7 @@ qrAttendanceRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id) || null;
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view this course');
+    if (!(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'You cannot view this subject');
     const reach = classReach(req.user!, 'cs');
     const rows = await db.all(
       `SELECT qs.*, cs.session_date, cs.start_time, cs.topic, c.code, c.title, s.name AS section_name,

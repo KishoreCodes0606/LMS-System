@@ -183,7 +183,7 @@ export default function ResultSheetPage() {
               value={STATUS_LABEL[data.summary?.status ?? 'pending'] ?? 'Awaiting marks'}
               hint={data.pending_exams ? `${data.pending_exams} ${data.pending_exams === 1 ? 'exam' : 'exams'} not published` : 'All published records shown'}
             />
-            <Stat icon={BookOpen} tone="blue" label="Courses" value={courses.length} hint={`Semester ${selected.number}`} />
+            <Stat icon={BookOpen} tone="blue" label="Subjects" value={courses.length} hint={`Semester ${selected.number}`} />
           </div>
 
           {!data.grading_configured ? (
@@ -195,7 +195,7 @@ export default function ResultSheetPage() {
 
           {courses.length === 0 ? (
             <Card>
-              <EmptyState title="No courses in this semester" />
+              <EmptyState title="No subjects in this semester" />
             </Card>
           ) : (
             <Reveal className="grid gap-5 md:grid-cols-2">

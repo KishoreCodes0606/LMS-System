@@ -3,6 +3,8 @@
 Schema source: `server/src/db/schema.sql`, applied to PostgreSQL 18 at every start. It only adds, so an existing
 database keeps its data. This page explains the main tables. One more table, `ai_chunks`, belongs to the AI service.
 
+The app says **subject** for a row of `courses` and **branch** for a row of `programmes`. The tables kept their first names.
+
 ## Academic master data
 
 | Table | Key fields | Relationships |

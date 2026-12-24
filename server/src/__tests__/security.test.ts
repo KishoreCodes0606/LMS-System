@@ -10,7 +10,7 @@ import pg from 'pg';
 const base = new URL(process.env.DATABASE_URL ?? 'postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn');
 const admin = new URL(base);
 admin.pathname = '/postgres';
-const name = `smartlearn_security_${Date.now()}`;
+const name = `smartlearn_security_${process.pid}_${Date.now()}`;
 base.pathname = `/${name}`;
 process.env.DATABASE_URL = base.toString();
 process.env.JWT_SECRET = 'test-secret';
@@ -76,7 +76,7 @@ before(async () => {
 });
 
 after(async () => {
-  await close();
+  await close?.();
   await sql(admin, `DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
   fs.rmSync(process.env.UPLOAD_DIR!, { recursive: true, force: true });
 });
@@ -96,22 +96,38 @@ describe('guessing passwords', () => {
   });
 
   it('does not let one device lock out somebody else', async () => {
-    const { beginAttempt, attemptWasRight, LIMITS } = await import('../services/loginGuard.js');
-    for (let at = 0; at < 100; at += 1) beginAttempt('victim', 'phone of the attacker');
-    assert.equal(beginAttempt('victim', 'phone of the victim'), 0);
-    attemptWasRight('victim', 'phone of the victim');
+    const { beginAttempt, endAttempt, LIMITS } = await import('../services/loginGuard.js');
+    const guess = (account: string, address: string, right = false) => {
+      const wait = beginAttempt(account, address);
+      if (!wait) endAttempt(account, address, right);
+      return wait;
+    };
+    for (let at = 0; at < 100; at += 1) guess('victim', 'phone of the attacker');
+    assert.equal(guess('victim', 'phone of the victim', true), 0);
     // Many devices together still meet a limit, and so does one device that tries many accounts.
     let checked = 0;
-    for (let at = 0; at < 500; at += 1) if (!beginAttempt('target', `device ${at}`)) checked += 1;
+    for (let at = 0; at < 500; at += 1) if (!guess('target', `device ${at}`)) checked += 1;
     assert.equal(checked, LIMITS.account);
     checked = 0;
-    for (let at = 0; at < 500; at += 1) if (!beginAttempt(`person ${at}`, 'one device')) checked += 1;
+    for (let at = 0; at < 500; at += 1) if (!guess(`person ${at}`, 'one device')) checked += 1;
     assert.equal(checked, LIMITS.address);
-    // A whole class signing in from one address is no attack.
-    for (let at = 0; at < 1000; at += 1) {
-      assert.equal(beginAttempt(`class ${at}`, 'college'), 0);
-      attemptWasRight(`class ${at}`, 'college');
-    }
+    // A few hundred people signing in at the same moment from one address are no attack.
+    for (let at = 0; at < 900; at += 1) assert.equal(beginAttempt(`class ${at}`, 'college'), 0);
+    for (let at = 0; at < 900; at += 1) endAttempt(`class ${at}`, 'college', true);
+    assert.equal(guess('one more', 'college'), 0);
+  });
+
+  it('answers others while a class signs in', async () => {
+    let worst = 0;
+    let last = performance.now();
+    const beat = setInterval(() => {
+      worst = Math.max(worst, performance.now() - last);
+      last = performance.now();
+    }, 5);
+    const all = await Promise.all(Array.from({ length: 40 }, () => signIn('student@s.edu', PASSWORD)));
+    clearInterval(beat);
+    assert.ok(all.filter((res) => res.status === 200).length >= 8);
+    assert.ok(worst < 250, `the server stood still for ${Math.round(worst)} ms`);
   });
 
   it('checks a password also when the account does not exist', async () => {

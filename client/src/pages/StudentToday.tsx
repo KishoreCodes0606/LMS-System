@@ -142,7 +142,7 @@ function Hero({ data, now, name }: { data: StudentDash; now: Date; name: string 
   const states = slotStates(data.today_classes, now);
   const current = data.today_classes[states.indexOf('now')];
   const first = data.open_work[0];
-  const live = usePolling(() => api.get<{ poll: { status: string; prompt: string; my_answer: string | null; course_title: string } | null }>('/polls/live'), 6000, 'hero').data?.poll;
+  const live = usePolling(() => api.get<{ poll: { status: string; prompt: string; my_answer: string | null; course_title: string } | null }>('/polls/live'), 15_000, 'hero').data?.poll;
   const practice = useAsync(() => api.get<{ questions: Array<{ reason: string }>; pool: number }>('/practice/today'), []).data;
   const ready = practice?.questions.length ?? 0;
 
@@ -174,7 +174,7 @@ function Hero({ data, now, name }: { data: StudentDash; now: Date; name: string 
     lead = {
       label: 'All clear',
       title: 'No work is waiting',
-      detail: 'Everything set for your courses is submitted. This is a good time to revise.',
+      detail: 'Everything set for your subjects is submitted. This is a good time to revise.',
       action: <HeroLink to="/tutor">Ask the tutor</HeroLink>,
     };
   }
@@ -431,7 +431,7 @@ function TutorTile() {
       <h2 id="ask-heading" className="mt-4 text-2xl font-semibold leading-tight tracking-tight">
         Stuck on something?
       </h2>
-      <p className="mt-1.5 text-sm text-muted">The tutor answers from your own course notes and shows the source.</p>
+      <p className="mt-1.5 text-sm text-muted">The tutor answers from your own subject notes and shows the source.</p>
       <form
         className="mt-auto pt-5"
         onSubmit={(event) => {

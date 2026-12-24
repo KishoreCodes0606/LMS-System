@@ -1,5 +1,5 @@
 import { Suspense, lazy } from 'react';
-import { Navigate, Route, Routes } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import type { ReactElement } from 'react';
 import { ConfirmHost } from './components/ConfirmHost';
 import { useAuth, type Role } from './lib/auth';
@@ -50,7 +50,7 @@ const InsightsPage = lazy(() => import('./pages/Insights'));
 /** Fetch the code of a page while the pointer is still on its link. */
 const AHEAD: Record<string, () => Promise<unknown>> = {
   '/': () => import('./pages/Dashboard'),
-  '/courses': () => import('./pages/Courses'),
+  '/subjects': () => import('./pages/Courses'),
   '/timetable': () => import('./pages/Timetable'),
   '/attendance': () => import('./pages/Attendance'),
   '/assignments': () => import('./pages/Assignments'),
@@ -78,6 +78,11 @@ function Protected({ roles, children }: { roles?: Role[]; children: ReactElement
   return children;
 }
 
+function OldSubjectLink() {
+  const { pathname, search } = useLocation();
+  return <Navigate to={`${pathname.replace('/courses', '/subjects')}${search}`} replace />;
+}
+
 export default function App() {
   const { user, loading } = useAuth();
 
@@ -95,8 +100,10 @@ export default function App() {
         }
       >
         <Route index element={<DashboardPage />} />
-        <Route path="/courses" element={<CoursesPage />} />
-        <Route path="/courses/:id" element={<CourseDetailPage />} />
+        <Route path="/subjects" element={<CoursesPage />} />
+        <Route path="/subjects/:id" element={<CourseDetailPage />} />
+        {/* Links in older notices. */}
+        <Route path="/courses/*" element={<OldSubjectLink />} />
         <Route path="/timetable" element={<TimetablePage />} />
         <Route path="/attendance" element={<Protected roles={['student', 'teacher', 'hod']}><AttendancePage /></Protected>} />
         <Route path="/assignments" element={<AssignmentsPage />} />

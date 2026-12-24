@@ -65,7 +65,7 @@ export default function DocumentsPage() {
   function downloadAttendance() {
     const rows = attendance.data?.history ?? [];
     const csv = [
-      ['Date', 'Course', 'Topic', 'Status'],
+      ['Date', 'Subject', 'Topic', 'Status'],
       ...rows.map((row) => [row.session_date, row.code, (row.topic ?? '').replace(/"/g, '""'), row.status]),
     ]
       .map((line) => line.map((cell) => `"${/^[=+\-@]/.test(cell) ? `'${cell}` : cell}"`).join(','))
@@ -118,8 +118,8 @@ export default function DocumentsPage() {
       </Reveal>
 
       <div className="mb-3 mt-8 flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-lg font-semibold">Course notes</h2>
-        <SearchField aria-label="Search notes" placeholder="Title or course" value={query} onChange={(event) => setQuery(event.target.value)} className="w-full sm:w-72" />
+        <h2 className="text-lg font-semibold">Subject notes</h2>
+        <SearchField aria-label="Search notes" placeholder="Title or subject" value={query} onChange={(event) => setQuery(event.target.value)} className="w-full sm:w-72" />
       </div>
       {resources.loading ? <LoadingBlock /> : null}
       {resources.error ? <Alert>{resources.error}</Alert> : null}

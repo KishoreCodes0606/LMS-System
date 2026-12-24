@@ -74,7 +74,7 @@ export default function SemesterEndPage() {
     const nobody = held;
     const sure = await confirmAction({
       title: `Finish semester ${data!.from!.number} for ${data!.batch.programme_code} ${data!.batch.name}?`,
-      body: `${going} ${going === 1 ? 'student' : 'students'} ${finishing ? 'finish the programme' : `move to semester ${toNumber}`}, ${heldCount} ${heldCount === 1 ? 'stays' : 'stay'} behind. Marks and attendance of this semester are locked. You can undo this until the new semester has its first records.`,
+      body: `${going} ${going === 1 ? 'student' : 'students'} ${finishing ? 'finish the degree' : `move to semester ${toNumber}`}, ${heldCount} ${heldCount === 1 ? 'stays' : 'stay'} behind. Marks and attendance of this semester are locked. You can undo this until the new semester has its first records.`,
       action: 'Finish the semester',
     });
     if (!sure) return;
@@ -167,7 +167,7 @@ export default function SemesterEndPage() {
                     </option>
                   ))}
                   {!data.targets.length && !data.last ? <option value="">Add semester {toNumber} under Academic setup</option> : null}
-                  <option value="finish">None, the batch has finished the programme</option>
+                  <option value="finish">None, the batch has finished the degree</option>
                 </Select>
               </Field>
               {finishing ? null : (
@@ -178,7 +178,7 @@ export default function SemesterEndPage() {
             </div>
             {finishing ? null : (
               <p className="mt-3 text-sm text-muted">
-                {data.plan.length ? `They start with ${data.plan.map((row) => row.code).join(', ')} from the programme plan. Teachers and timetable come next in class setup.` : `The programme plan has no subjects for semester ${toNumber} yet. You can add them now or afterwards in class setup.`}
+                {data.plan.length ? `They start with ${data.plan.map((row) => row.code).join(', ')} from the branch plan. Teachers and timetable come next in class setup.` : `The branch plan has no subjects for semester ${toNumber} yet. You can add them now or afterwards in class setup.`}
               </p>
             )}
           </section>
@@ -284,7 +284,7 @@ export default function SemesterEndPage() {
               <li key={row.id} className="flex flex-wrap items-center gap-3 px-5 py-3 text-sm">
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium">
-                    Semester {row.from_number} {row.to_number ? `to ${row.to_number}` : 'finished the programme'}
+                    Semester {row.from_number} {row.to_number ? `to ${row.to_number}` : 'finished the degree'}
                   </span>
                   <span className="text-xs text-muted">
                     {formatDate(row.moved_at)}, {row.moved_by_name}

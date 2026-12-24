@@ -35,11 +35,11 @@ reportsRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (req.user!.role === 'student' || !(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'Not allowed for this course');
+    if (req.user!.role === 'student' || !(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'Not allowed for this subject');
     const reach = classReach(req.user!, 'e');
     const sectionId = Number(req.query.section_id) || null;
     const rows = await db.all(
-      `SELECT u.institutional_id AS roll_number, u.full_name AS student, c.code AS course, s.name AS section,
+      `SELECT u.institutional_id AS roll_number, u.full_name AS student, c.code AS subject, s.name AS section,
               COUNT(a.id) AS sessions_marked,
               SUM(CASE WHEN a.status = 'present' THEN 1 ELSE 0 END) AS present,
               SUM(CASE WHEN a.status = 'late' THEN 1 ELSE 0 END) AS late,
@@ -60,7 +60,7 @@ reportsRouter.get(
       [courseId, sectionId, sectionId, ...reach.params],
     );
     audit(req.user!.id, 'export', 'report', courseId, 'attendance csv');
-    sendCsv(res, `attendance-course-${courseId}.csv`, rows);
+    sendCsv(res, `attendance-subject-${courseId}.csv`, rows);
   }),
 );
 
@@ -69,7 +69,7 @@ reportsRouter.get(
   asyncHandler(async (req, res) => {
     const courseId = Number(req.query.course_id);
     if (!courseId) throw new HttpError(400, 'course_id is required');
-    if (req.user!.role === 'student' || !(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'Not allowed for this course');
+    if (req.user!.role === 'student' || !(await canAccessCourse(req.user!, courseId))) throw new HttpError(403, 'Not allowed for this subject');
     const reach = classReach(req.user!, 'e');
     const rows = await db.all(
       `SELECT u.institutional_id AS roll_number, u.full_name AS student,
@@ -85,8 +85,8 @@ reportsRouter.get(
         ORDER BY u.full_name`,
       [courseId, ...reach.params],
     );
-    audit(req.user!.id, 'export', 'report', courseId, 'course csv');
-    sendCsv(res, `course-${courseId}-progress.csv`, rows);
+    audit(req.user!.id, 'export', 'report', courseId, 'subject csv');
+    sendCsv(res, `subject-${courseId}-progress.csv`, rows);
   }),
 );
 
@@ -97,18 +97,20 @@ reportsRouter.get(
     const departmentId = req.user!.role === 'hod' ? req.user!.department_id : Number(req.query.department_id) || null;
     if (!departmentId) throw new HttpError(400, 'department_id is required');
     const rows = await db.all(
-      `SELECT c.code AS course, c.title, c.semester_number, d.code AS department,
+      `WITH held AS (
+         SELECT cs.course_id, COUNT(*) AS marked, COUNT(*) FILTER (WHERE a.status IN ('present', 'late')) AS attended
+           FROM class_sessions cs JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL JOIN attendance a ON a.session_id = cs.id
+           JOIN courses c ON c.id = cs.course_id AND (?::int IS NULL OR c.department_id = ?::int)
+          WHERE cs.status = 'completed' GROUP BY cs.course_id)
+       SELECT c.code AS subject, c.title, c.semester_number, d.code AS department,
               (SELECT COUNT(DISTINCT e.student_id) FROM enrollments e WHERE e.course_id = c.id AND e.status = 'active') AS students,
               (SELECT string_agg(DISTINCT u.full_name, ',') FROM faculty_courses fc JOIN users u ON u.id = fc.teacher_id JOIN sections s ON s.id = fc.section_id AND s.closed_at IS NULL WHERE fc.course_id = c.id) AS faculty,
               (SELECT COUNT(*) FROM assignments a JOIN sections s ON s.id = a.section_id AND s.closed_at IS NULL WHERE a.course_id = c.id) AS assignments,
               (SELECT COUNT(*) FROM resources r WHERE r.course_id = c.id) AS resources,
-              ROUND(CASE WHEN (SELECT COUNT(a.id) FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL WHERE cs.course_id = c.id AND cs.status = 'completed') > 0
-                THEN (SELECT SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL WHERE cs.course_id = c.id AND cs.status = 'completed') * 100.0
-                     / (SELECT COUNT(a.id) FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL WHERE cs.course_id = c.id AND cs.status = 'completed')
-                ELSE NULL END, 1) AS attendance_percent
-         FROM courses c JOIN departments d ON d.id = c.department_id
+              ROUND(held.attended * 100.0 / NULLIF(held.marked, 0), 1) AS attendance_percent
+         FROM courses c JOIN departments d ON d.id = c.department_id LEFT JOIN held ON held.course_id = c.id
         WHERE c.department_id = ? ORDER BY c.semester_number, c.code`,
-      [departmentId],
+      [departmentId, departmentId, departmentId],
     );
     audit(req.user!.id, 'export', 'report', departmentId, 'department csv');
     sendCsv(res, `department-${departmentId}.csv`, rows);
@@ -185,20 +187,23 @@ reportsRouter.get(
   requireRole('admin', 'hod'),
   asyncHandler(async (req, res) => {
     const departmentId = req.user!.role === 'hod' ? req.user!.department_id : null;
-    const rows = await db.all<{ code: string; title: string; marked: number; attended: number | null }>(
-      `SELECT c.code, c.title,
-              (SELECT COUNT(a.id) FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
-                JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL WHERE cs.course_id = c.id AND cs.status = 'completed') AS marked,
-              (SELECT SUM(CASE WHEN a.status IN ('present','late') THEN 1 ELSE 0 END) FROM attendance a
-                JOIN class_sessions cs ON cs.id = a.session_id JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL WHERE cs.course_id = c.id AND cs.status = 'completed') AS attended
-         FROM courses c WHERE (?::int IS NULL OR c.department_id = ?::int)
+    const rows = await db.all<{ code: string; title: string; department_id: number; semester_number: number; marked: number; attended: number | null }>(
+      `WITH held AS (
+         SELECT cs.course_id, COUNT(*) AS marked, COUNT(*) FILTER (WHERE a.status IN ('present', 'late')) AS attended
+           FROM class_sessions cs JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL JOIN attendance a ON a.session_id = cs.id
+           JOIN courses c ON c.id = cs.course_id AND (?::int IS NULL OR c.department_id = ?::int)
+          WHERE cs.status = 'completed' GROUP BY cs.course_id)
+       SELECT c.code, c.title, c.department_id, c.semester_number, COALESCE(held.marked, 0) AS marked, held.attended
+         FROM courses c LEFT JOIN held ON held.course_id = c.id WHERE (?::int IS NULL OR c.department_id = ?::int)
         ORDER BY c.code`,
-      [departmentId, departmentId],
+      [departmentId, departmentId, departmentId, departmentId],
     );
     res.json({
       attendance_by_course: rows.map((r) => ({
         course: r.code,
         title: r.title,
+        department_id: r.department_id,
+        semester_number: r.semester_number,
         percent: r.marked ? Math.round(((r.attended ?? 0) / r.marked) * 1000) / 10 : null,
       })),
     });

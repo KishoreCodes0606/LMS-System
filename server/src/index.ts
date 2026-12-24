@@ -11,6 +11,12 @@ if (lan && config.jwtSecret.length < 24) {
   process.exit(1);
 }
 
+/** Pages ask again every few seconds. Longer than their pause, so that a connection is not closed under a request. */
+const keepOpen = (server: { keepAliveTimeout: number; headersTimeout: number }) => {
+  server.keepAliveTimeout = 75_000;
+  server.headersTimeout = 80_000;
+};
+
 const app = await createApp();
 const target = new URL(config.databaseUrl);
 const database = `Database: PostgreSQL ${target.hostname}:${target.port}${target.pathname}`;
@@ -36,8 +42,9 @@ if (lan) {
     console.log(database);
   });
 } else {
-  app.listen(config.port, '127.0.0.1', () => {
+  const server = app.listen(config.port, '127.0.0.1', () => {
     console.log(`SmartLearn API listening on http://127.0.0.1:${config.port}`);
     console.log(database);
   });
+  keepOpen(server);
 }

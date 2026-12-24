@@ -110,7 +110,7 @@ export default function CourseDetailPage() {
   const detail = useAsync(() => api.get<CourseDetail>(`/courses/${courseId}`), [courseId]);
   const isStaff = user?.role !== 'student';
 
-  if (detail.loading) return <LoadingBlock label="Opening the course" />;
+  if (detail.loading) return <LoadingBlock label="Opening the subject" />;
   if (detail.error) return <Alert>{detail.error}</Alert>;
   if (!detail.data) return null;
   const { course, teachers, canManage } = detail.data;
@@ -119,7 +119,7 @@ export default function CourseDetailPage() {
 
   return (
     <div>
-      <BackLink to="/courses">All courses</BackLink>
+      <BackLink to="/subjects">All subjects</BackLink>
       <div className="deep aurora rounded-3xl p-6 shadow-float sm:p-8">
         <span aria-hidden className="absolute -bottom-12 right-2 -z-1 select-none text-[13rem] font-bold leading-none tracking-tighter text-white/7">
           {course.code.replace(/\D/g, '')}
@@ -148,12 +148,12 @@ export default function CourseDetailPage() {
       <div className="my-5 flex flex-wrap items-center justify-between gap-3">
         <Segmented<Tab>
           id="course-tab"
-          label="Course sections"
+          label="Subject sections"
           value={tab}
           onChange={setTab}
           options={[
             { id: 'materials', label: 'Materials' },
-            { id: 'map', label: 'Course map' },
+            { id: 'map', label: 'Subject map' },
             { id: 'attendance', label: 'Attendance' },
             ...(isStaff ? ([{ id: 'students', label: 'Students' }, { id: 'drafts', label: 'Question drafts' }] as Array<{ id: Tab; label: string }>) : []),
           ]}
@@ -339,7 +339,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
       {data && !shown.length ? (
         <div className="sheet">
           {kind === 'notes' ? (
-            <EmptyState title="No study material yet" description={canManage ? 'Add your unit notes. The tutor can then answer from them.' : 'Your teacher has not added notes for this course yet.'} />
+            <EmptyState title="No study material yet" description={canManage ? 'Add your unit notes. The tutor can then answer from them.' : 'Your teacher has not added notes for this subject yet.'} />
           ) : (
             <EmptyState title="No past papers yet" description={canManage ? 'Add papers of earlier years, so students see how questions are asked. The tutor does not read them.' : 'Your teacher has not added papers of earlier years yet.'} />
           )}
