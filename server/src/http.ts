@@ -29,7 +29,7 @@ export function parse<T extends ZodTypeAny>(schema: T, value: unknown): z.output
 
 export function intParam(value: string | undefined): number {
   const parsed = Number(value);
-  if (!Number.isInteger(parsed) || parsed <= 0) {
+  if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 2_147_483_647) {
     throw new HttpError(400, 'Invalid identifier');
   }
   return parsed;

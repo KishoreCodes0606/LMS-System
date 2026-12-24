@@ -1,33 +1,43 @@
-import { Router } from 'express';
+import crypto from 'node:crypto';
+import { Router, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { db } from '../db.js';
 import { hashPassword, signToken, verifyPassword } from '../auth.js';
 import { asyncHandler, HttpError, parse } from '../http.js';
 import { authenticate } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
-import { clearFailures, recordFailure, retryAfterSeconds } from '../services/loginGuard.js';
+import { attemptWasRight, beginAttempt } from '../services/loginGuard.js';
 
 export const authRouter = Router();
+
+// Checked when an account does not exist, so that the time of the answer does not tell.
+const NOBODY = hashPassword(crypto.randomUUID());
+
+/** Refuses when there were too many wrong passwords. Every attempt counts until it proves right. */
+function guard(req: Request, res: Response, account: string): void {
+  const wait = beginAttempt(account, req.ip ?? '');
+  if (!wait) return;
+  res.setHeader('retry-after', String(wait));
+  throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.ceil(wait / 60)} minutes.`);
+}
 
 authRouter.post(
   '/login',
   asyncHandler(async (req, res) => {
     const body = parse(
-      z.object({ email: z.string().min(3), password: z.string().min(1) }),
+      z.object({ email: z.string().min(3).max(200), password: z.string().min(1).max(200) }),
       req.body,
     );
     const account = body.email.trim().toLowerCase();
-    const wait = retryAfterSeconds(account);
-    if (wait > 0) {
-      res.setHeader('retry-after', String(wait));
-      throw new HttpError(429, `Too many wrong passwords. Try again in ${Math.ceil(wait / 60)} minutes.`);
-    }
+    guard(req, res, account);
     const row = await db.one('SELECT * FROM users WHERE lower(email) = ?', [account]);
-    if (!row || !(await verifyPassword(body.password, String(row.password_hash)))) {
-      recordFailure(account);
+    const right = await verifyPassword(body.password, String(row?.password_hash ?? NOBODY));
+    if (!row || !right) {
+      // Only for accounts that exist: an administrator can see that somebody is trying.
+      if (row) audit(null, 'login_failed', 'user', Number(row.id), `Wrong password from ${req.ip}`);
       throw new HttpError(401, 'Invalid email or password.');
     }
-    clearFailures(account);
+    attemptWasRight(account, req.ip ?? '');
     if (row.status !== 'active') throw new HttpError(403, 'This account is not active');
     const token = signToken({ id: Number(row.id), email: String(row.email), role: String(row.role), token_version: Number(row.token_version) });
     audit(Number(row.id), 'login', 'user', Number(row.id), 'User signed in');
@@ -65,16 +75,19 @@ authRouter.post(
   authenticate,
   asyncHandler(async (req, res) => {
     const body = parse(
-      z.object({ current_password: z.string().min(1), new_password: z.string().min(8) }),
+      z.object({ current_password: z.string().min(1).max(200), new_password: z.string().min(8).max(200) }),
       req.body,
     );
     if (body.new_password === body.current_password) throw new HttpError(400, 'Choose a password that is different from the old one');
     const row = await db.one<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = ?', [
       req.user!.id,
     ]);
+    // Somebody at an unlocked computer must not be able to try passwords either.
+    guard(req, res, `user ${req.user!.id}`);
     if (!row || !(await verifyPassword(body.current_password, row.password_hash))) {
       throw new HttpError(400, 'Current password is incorrect');
     }
+    attemptWasRight(`user ${req.user!.id}`, req.ip ?? '');
     const updated = await db.one<{ token_version: number }>(
       'UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = FALSE WHERE id = ? RETURNING token_version',
       [hashPassword(body.new_password), req.user!.id],

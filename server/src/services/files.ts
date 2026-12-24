@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import type { RequestHandler } from 'express';
 import multer from 'multer';
 import { config } from '../config.js';
 import { HttpError } from '../http.js';
+import { pdfText } from './pdfText.js';
 
 const allowedExtensions = new Set(['.pdf', '.txt', '.md', '.csv']);
 
@@ -15,7 +17,7 @@ const storage = multer.diskStorage({
   },
 });
 
-export const upload = multer({
+const upload = multer({
   storage,
   limits: { fileSize: 10 * 1024 * 1024 },
   fileFilter: (_req, file, cb) => {
@@ -27,6 +29,17 @@ export const upload = multer({
     cb(null, true);
   },
 });
+
+/** Takes one file. When the request is refused in the end, the file goes too. */
+export const uploadFile = (field: string): RequestHandler[] => [
+  upload.single(field),
+  (req, res, next) => {
+    res.once('finish', () => {
+      if (res.statusCode >= 400) removeFile(req.file?.filename);
+    });
+    next();
+  },
+];
 
 export const imageUpload = multer({
   storage: multer.memoryStorage(),
@@ -65,28 +78,19 @@ export function saveProfilePhoto(buffer: Buffer): { storedName: string; mime: st
   return { storedName, mime };
 }
 
+/** PostgreSQL cannot store this character. */
+const NUL = /\0/g;
+
 /** Extract plain text from an uploaded file for AI indexing. */
 export async function extractText(filePath: string): Promise<string> {
   const ext = path.extname(filePath).toLowerCase();
   if (ext === '.txt' || ext === '.md' || ext === '.csv') {
     const text = fs.readFileSync(filePath, 'utf8');
-    return text.trim();
+    return text.replace(NUL, '').trim();
   }
   if (ext === '.pdf') {
-    const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
-    const data = new Uint8Array(fs.readFileSync(filePath));
-    const doc = await pdfjs.getDocument({ data, useSystemFonts: true }).promise;
-    const parts: string[] = [];
-    for (let page = 1; page <= doc.numPages; page += 1) {
-      const pageObj = await doc.getPage(page);
-      const content = await pageObj.getTextContent();
-      const text = content.items
-        .map((item: unknown) => ('str' in (item as object) ? (item as { str: string }).str : ''))
-        .join(' ');
-      parts.push(text);
-    }
-    await doc.destroy();
-    return parts.join('\n').replace(/[ \t]+/g, ' ').trim();
+    const text = await pdfText(new Uint8Array(fs.readFileSync(filePath)));
+    return text.replace(NUL, '').replace(/[ \t]+/g, ' ').trim();
   }
   throw new HttpError(400, 'Unsupported file type');
 }

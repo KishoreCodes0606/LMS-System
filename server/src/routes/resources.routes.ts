@@ -6,7 +6,7 @@ import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { canAccessCourse, canManageClass, canManageCourse, canReadResource, readableResourceFilter } from '../services/access.js';
-import { extractText, filePathFor, removeFile, upload } from '../services/files.js';
+import { extractText, filePathFor, removeFile, uploadFile } from '../services/files.js';
 import { deleteDocument, indexDocument } from '../services/aiClient.js';
 import { courseStudentIds, enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
@@ -55,7 +55,7 @@ resourcesRouter.get(
 resourcesRouter.post(
   '/',
   requireRole('teacher', 'hod', 'admin'),
-  upload.single('file'),
+  uploadFile('file'),
   asyncHandler(async (req, res) => {
     const body = parse(
       z.object({

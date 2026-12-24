@@ -124,8 +124,10 @@ already have `vector` and need no superuser call.
 
 ## Security
 
+What was attacked, fixed and accepted is in [SECURITY.md](SECURITY.md).
+
 - Passwords are hashed with bcrypt. A password that another person chose works once, to choose an own one. Eight wrong passwords in
-  15 minutes make the account wait. A new password signs out every other device.
+  15 minutes make that device wait for that account. A new password signs out every other device.
 - Every route checks role and ownership on the server. One rule for reading a class and one for changing it live in
   `server/src/services/access.ts`.
 - Each installation makes its own secret for signing logins (`server/.secret`), unless `JWT_SECRET` is set.

@@ -203,5 +203,6 @@ is needed because phones allow the camera only on a secure address, and the chec
 - `docs/DATABASE.md` — entities, keys and relationships
 - `docs/API.md` — REST endpoint reference with roles
 - `docs/TESTING.md` — what is tested, how, and what is not
+- `docs/SECURITY.md` — what was attacked, what was fixed and what is accepted
 - `ai-service/eval/RESULTS.md` — how good the AI answers, questions, comments and summaries are
 - `docs/archive/` — reports of earlier stages

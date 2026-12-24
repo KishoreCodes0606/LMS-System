@@ -5,6 +5,7 @@ import { copyDraft } from '../services/practice.js';
 import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import type { SessionUser } from '../auth.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
+import { withAi } from '../services/aiLimit.js';
 import { audit } from '../services/audit.js';
 import { canAccessCourse, canManageCourse, canReadResource, readableResourceFilter, scopeFor } from '../services/access.js';
 import {
@@ -73,13 +74,13 @@ aiRouter.post(
         ORDER BY id DESC LIMIT 1`,
       [req.user!.id, body.course_id],
     );
-    const result = await askTutor({
+    const result = await withAi(req.user!.id, () => askTutor({
       question: body.question,
       course_id: body.course_id,
       course_title: `${course.code} — ${course.title}`,
       allowed_document_ids: documentIds,
       previous: previous ?? null,
-    });
+    }));
     await db.exec(
       `INSERT INTO ai_interactions (user_id, course_id, mode, question, answer, sources_json, latency_ms, grounded, provider)
        VALUES (?, ?, 'tutor', ?, ?, ?, ?, ?, ?)`,
@@ -135,11 +136,12 @@ aiRouter.post(
       res.json(row.summary_json);
       return;
     }
-    const result = await summarize({
-      text: row.text_content.slice(0, 60_000),
+    const text = row.text_content.slice(0, 60_000);
+    const result = await withAi(req.user!.id, () => summarize({
+      text,
       allowed_document_ids: [`resource-${row.id}`],
       document_id: `resource-${row.id}`,
-    });
+    }));
     // Quotes are only the stand-in while the model is not running.
     if (result.provider !== 'quotes') await db.exec('UPDATE resources SET summary_json = ? WHERE id = ?', [JSON.stringify(result), row.id]);
     res.json(result);
@@ -178,13 +180,13 @@ aiRouter.post(
       `SELECT item->>'question' AS prompt FROM ai_quizzes q, jsonb_array_elements(q.questions_json::jsonb) item WHERE q.course_id = ? AND q.status <> 'approved' LIMIT 200`,
       [target.course_id],
     );
-    const result = await draftQuestions({
+    const result = await withAi(req.user!.id, () => draftQuestions({
       course_id: target.course_id,
       allowed_document_ids: documents.map((row) => `resource-${row.id}`),
       topic: body.concept_id ? target.name : null,
       count: body.count,
       known: [...drafted, ...known].map((row) => row.prompt).filter(Boolean).slice(0, 300),
-    });
+    }));
     if (!result.covered) throw new HttpError(409, `Your notes do not cover "${target.name}" yet. Add a note about it first.`);
     const { questions } = result;
     if (!questions.length) throw new HttpError(409, 'No new question passed the checks. There may already be a question for every fact in these notes.');

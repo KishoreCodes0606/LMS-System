@@ -15,6 +15,7 @@ Each run makes its own temporary database and drops it. The demo data is never t
 | `server/src/__tests__/api.test.ts` | 95 | Sign-in, rights of each role, attendance, assignments, quizzes, QR check-in, practice, class questions, results, notices, reports |
 | `server/src/__tests__/college.test.ts` | 35 | One college from an empty database to its second semester: setup, enrolment, timetable, teaching, end of semester, undo, locks, corrections, course map, question drafts, suggested comments, past papers, search, summaries |
 | `server/src/__tests__/lan.test.ts`, `ai-fallback.test.ts` | 7 | HTTPS for phones, and the app without its AI service |
+| `server/src/__tests__/security.test.ts` | 11 | Attacks that worked once: parallel guessing, lock-outs, left-over uploads, heavy PDFs, quiz hints, strange input |
 | `server/src/__tests__/docs.test.ts` | 1 | `docs/API.md` names every route of the code, and no other |
 | `ai-service/tests/test_rag.py` | 27 | Only allowed notes are used, invented quotes are dropped, student work never goes to a hosted model, question, comment and summary checks |
 

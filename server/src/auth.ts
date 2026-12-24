@@ -34,7 +34,7 @@ export function signToken(user: { id: number; email: string; role: string; token
 
 export function verifyToken(token: string): { userId: number; tokenVersion: number } | null {
   try {
-    const payload = jwt.verify(token, config.jwtSecret) as jwt.JwtPayload;
+    const payload = jwt.verify(token, config.jwtSecret, { algorithms: ['HS256'] }) as jwt.JwtPayload;
     const userId = Number(payload.sub);
     if (!Number.isFinite(userId)) return null;
     return { userId, tokenVersion: Number(payload.tv ?? 0) };

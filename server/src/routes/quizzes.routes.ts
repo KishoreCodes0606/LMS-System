@@ -126,6 +126,17 @@ function resultVisible(quiz: QuizRow, attempt: AttemptRow | undefined): boolean 
   return quiz.results_released || quiz.result_visibility === 'immediate';
 }
 
+/**
+ * Which answers were right. Hidden while the student could still use it in another attempt, although the
+ * total is shown already.
+ */
+async function detailsVisible(quiz: QuizRow, attempt: AttemptRow | undefined): Promise<boolean> {
+  if (!attempt || !resultVisible(quiz, attempt)) return false;
+  if (new Date(quiz.end_at).getTime() <= Date.now()) return true;
+  const used = await db.one<{ n: number }>('SELECT COUNT(*) AS n FROM quiz_attempts WHERE quiz_id = ? AND student_id = ?', [quiz.id, attempt.student_id]);
+  return Number(used?.n) >= quiz.max_attempts;
+}
+
 /** The attempt as its student may see it: no score before the result is visible. */
 function studentView(quiz: QuizRow, attempt: AttemptRow): AttemptRow {
   return resultVisible(quiz, attempt) ? attempt : { ...attempt, score: null, feedback: null } as AttemptRow;
@@ -357,20 +368,19 @@ quizzesRouter.get(
       )?.n ?? 0,
     );
 
+    const showDetails = await detailsVisible(quiz, attempt);
     const answers =
       attempt && req.user!.role === 'student'
         ? await db.all<{ question_id: number; answer: string[] }>(
             // Marks and comments of the teacher come with the result, not before it.
-            `SELECT question_id, answer${resultVisible(quiz, attempt) && attempt.status === 'evaluated' ? ', awarded_marks, feedback, ai_helped' : ''}
+            `SELECT question_id, answer${showDetails && attempt.status === 'evaluated' ? ', awarded_marks, feedback, ai_helped' : ''}
                FROM quiz_answers WHERE attempt_id = ?`,
             [attempt.id],
           )
         : [];
 
     const isStudent = req.user!.role === 'student';
-    // Answers stay hidden while the student could still use them in another attempt.
-    const noAttemptLeft = attemptCount >= quiz.max_attempts || new Date(quiz.end_at).getTime() <= Date.now();
-    const answersVisible = !isStudent || (resultVisible(quiz, attempt) && noAttemptLeft);
+    const answersVisible = !isStudent || showDetails;
 
     // Questions are sent only after an attempt starts, so the timer covers reading them.
     const readable = isStudent && !attempt ? [] : questions;
@@ -672,7 +682,7 @@ quizzesRouter.get(
       'SELECT question_id, answer, awarded_marks, is_correct, feedback, marked_for_review FROM quiz_answers WHERE attempt_id = ?',
       [attempt.id],
     );
-    const answers = resultVisible(quiz, attempt)
+    const answers = (await detailsVisible(quiz, attempt))
       ? rows
       : rows.map((row) => ({ ...row, awarded_marks: null, is_correct: null, feedback: null }));
     res.json({
@@ -721,6 +731,9 @@ quizzesRouter.put(
     }
     if (body.answers.length || body.marked_question_ids.length) {
       await transaction(async (tx) => {
+        // An answer that arrives while the attempt is being handed in must not slip in behind it.
+        const now = await tx.one<{ status: string }>('SELECT status FROM quiz_attempts WHERE id = ? FOR UPDATE', [attempt.id]);
+        if (now?.status !== 'in_progress') throw new HttpError(409, 'This attempt is already submitted');
         // Clear the flag first, then set it only for the submitted list. This keeps
         // the flag stable across refreshes and makes un-marking work.
         await tx.exec('UPDATE quiz_answers SET marked_for_review = FALSE WHERE attempt_id = ?', [attempt.id]);
@@ -836,7 +849,7 @@ quizzesRouter.post(
       [attempt.id, question_id, quiz.id],
     );
     if (!row) throw new HttpError(404, 'This question has no written answer');
-    const points = await commentsOn({ task: row.prompt, work: (row.answer ?? []).join(' '), least: 4, courseId: quiz.course_id, sectionId: quiz.section_id });
+    const points = await commentsOn({ userId: req.user!.id, task: row.prompt, work: (row.answer ?? []).join(' '), least: 4, courseId: quiz.course_id, sectionId: quiz.section_id });
     audit(req.user!.id, 'suggest', 'quiz_answer', attempt.id, `question ${question_id}, ${points.length} comments`);
     res.json({ points });
   }),

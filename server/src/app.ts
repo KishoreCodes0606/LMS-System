@@ -133,6 +133,11 @@ export async function createApp() {
       res.status(409).json({ error: code === '23505' ? 'That already exists.' : 'Something this depends on was changed or removed. Reload the page and try again.' });
       return;
     }
+    // Class 22: the database cannot store or compare this value, such as a number that is far too large.
+    if (typeof code === 'string' && /^22/.test(code)) {
+      res.status(400).json({ error: 'A value in this request is not valid' });
+      return;
+    }
     if (err instanceof SyntaxError) {
       res.status(400).json({ error: 'Malformed JSON body' });
       return;

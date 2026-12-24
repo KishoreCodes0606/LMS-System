@@ -68,7 +68,7 @@ export default function DocumentsPage() {
       ['Date', 'Course', 'Topic', 'Status'],
       ...rows.map((row) => [row.session_date, row.code, (row.topic ?? '').replace(/"/g, '""'), row.status]),
     ]
-      .map((line) => line.map((cell) => `"${cell}"`).join(','))
+      .map((line) => line.map((cell) => `"${/^[=+\-@]/.test(cell) ? `'${cell}` : cell}"`).join(','))
       .join('\n');
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
     const url = URL.createObjectURL(blob);

@@ -7,7 +7,7 @@ import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { canAccessCourse, canManageClass, canReadClass, classReach, isActiveInClass, isEnrolled, openSection } from '../services/access.js';
-import { filePathFor, upload, extractText } from '../services/files.js';
+import { extractText, filePathFor, removeFile, uploadFile } from '../services/files.js';
 import { aiHealth } from '../services/aiClient.js';
 import { commentsOn } from '../services/comments.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
@@ -192,7 +192,7 @@ assignmentsRouter.delete(
 assignmentsRouter.post(
   '/:id/submit',
   requireRole('student'),
-  upload.single('file'),
+  uploadFile('file'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const assignment = await db.one<{ id: number; course_id: number; section_id: number; due_at: string }>(
@@ -203,7 +203,8 @@ assignmentsRouter.post(
     if (!(await isActiveInClass(req.user!.id, assignment.course_id, assignment.section_id))) {
       throw new HttpError(403, 'You are not enrolled in this class');
     }
-    if (!req.file && !req.body.note) throw new HttpError(400, 'Attach a file or write a note');
+    const { note } = parse(z.object({ note: z.string().max(40_000, 'This text is too long. Hand it in as a file.').optional() }), req.body ?? {});
+    if (!req.file && !note) throw new HttpError(400, 'Attach a file or write a note');
 
     const existing = await db.one<{ id: number; status: string; stored_name: string | null }>(
       'SELECT id, status, stored_name FROM submissions WHERE assignment_id = ? AND student_id = ?',
@@ -222,11 +223,13 @@ assignmentsRouter.post(
         [
           req.file?.originalname ?? null,
           req.file?.filename ?? null,
-          req.body.note ?? null,
+          note ?? null,
           status,
           existing.id,
         ],
       );
+      // The new file takes the place of the old one.
+      if (req.file) removeFile(existing.stored_name);
       res.json({ id: existing.id, status });
       return;
     }
@@ -238,7 +241,7 @@ assignmentsRouter.post(
         req.user!.id,
         req.file?.originalname ?? null,
         req.file?.filename ?? null,
-        req.body.note ?? null,
+        note ?? null,
         status,
       ],
     );
@@ -319,7 +322,7 @@ assignmentsRouter.post(
     const id = intParam(req.params.id);
     const work = await submittedWork(id);
     if (!(await canManageClass(req.user!, work.course_id, work.section_id))) throw new HttpError(403, 'Not your class');
-    const points = await commentsOn({ task: `${work.title}. ${work.description ?? ''}`, work: work.text, least: 8, courseId: work.course_id, sectionId: work.section_id });
+    const points = await commentsOn({ userId: req.user!.id, task: `${work.title}. ${work.description ?? ''}`, work: work.text, least: 8, courseId: work.course_id, sectionId: work.section_id });
     audit(req.user!.id, 'suggest', 'feedback', id, `${points.length} comments`);
     res.json({ points });
   }),

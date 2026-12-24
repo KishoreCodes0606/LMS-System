@@ -13,7 +13,7 @@ another person chose, only `/auth/me`, `/auth/change-password` and `/settings` a
 
 | Route | Who | What |
 | --- | --- | --- |
-| `POST /auth/login` | public | Email and password. Returns the token and the user. Eight wrong passwords in 15 minutes make the account wait |
+| `POST /auth/login` | public | Email and password. Returns the token and the user. Eight wrong passwords in 15 minutes make that device wait for that account |
 | `GET /auth/me` | any | Who is signed in, with academic labels |
 | `POST /auth/change-password` | any | Choose an own password. Other devices are signed out |
 | `GET /settings` | any | Name of the institution and academic defaults |
