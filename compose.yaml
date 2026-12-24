@@ -15,6 +15,11 @@ services:
       AI_SERVICE_URL: http://ai:8000
       AI_SERVICE_KEY: ${AI_SERVICE_KEY:-smartlearn-inside-docker}
       JWT_SECRET: ${JWT_SECRET:-}
+      AI_PATIENCE: ${AI_PATIENCE:-1}
+      AI_AT_ONCE: ${AI_AT_ONCE:-2}
+      AI_IN_TEN_MINUTES: ${AI_IN_TEN_MINUTES:-40}
+      DATABASE_POOL: ${DATABASE_POOL:-20}
+      PASSWORD_THREADS: ${PASSWORD_THREADS:-4}
     volumes:
       - files:/data
       - ./backups:/backups
@@ -33,7 +38,7 @@ services:
       POSTGRES_USER: smartlearn
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-smartlearn}
       POSTGRES_DB: smartlearn
-    command: ["postgres", "-c", "shared_buffers=512MB", "-c", "effective_cache_size=2GB", "-c", "work_mem=8MB", "-c", "random_page_cost=1.1"]
+    command: ["postgres", "-c", "shared_buffers=${DATABASE_MEMORY:-512MB}", "-c", "effective_cache_size=${DATABASE_CACHE:-2GB}", "-c", "work_mem=${DATABASE_WORK_MEMORY:-8MB}", "-c", "random_page_cost=1.1"]
     shm_size: 256mb
     volumes:
       - database:/var/lib/postgresql
@@ -58,10 +63,15 @@ services:
       LOCAL_CHAT_URL: http://model:8080
       LOCAL_EMBED_URL: http://search-model:8080
       LOCAL_AI_KEY: ${LOCAL_AI_KEY:-smartlearn-inside-docker}
+      LOCAL_SEATS: ${LOCAL_SEATS:-2}
+      LOCAL_WAIT_SECONDS: ${LOCAL_WAIT_SECONDS:-20}
+      LOCAL_SLOWEST_SPEED: ${LOCAL_SLOWEST_SPEED:-18}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-40}
       # Only for a hosted model. Student work never goes to one.
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-3-small}
     depends_on:
       database: { condition: service_healthy }
     networks: [outside, inside]
@@ -71,14 +81,15 @@ services:
     security_opt: ["no-new-privileges:true"]
 
   # The language model of the tutor, on an NVIDIA card with 4 GB or more. Turned on by COMPOSE_PROFILES=tutor.
+  # Without such a card add compose.cpu.yaml.
   model:
     image: &engine ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:c6ad467a2ce52c369a72e9f81140c0ebfd725b176f1351dfdb247d8d96d79f47
     profiles: [tutor]
     restart: unless-stopped
     gpus: all
     environment: { LLAMA_API_KEY: "${LOCAL_AI_KEY:-smartlearn-inside-docker}" }
-    command: ["--model", "/models/Qwen3.5-4B-Q4_K_M.gguf", "--alias", "smartlearn-chat", "--host", "0.0.0.0", "--port", "8080",
-      "--no-ui", "--no-slots", "--ctx-size", "12288", "--parallel", "2", "--n-gpu-layers", "99", "--jinja", "--cache-ram", "0"]
+    command: ["--model", "/models/${LOCAL_CHAT_MODEL:-Qwen3.5-4B-Q4_K_M.gguf}", "--alias", "smartlearn-chat", "--host", "0.0.0.0", "--port", "8080",
+      "--no-ui", "--no-slots", "--ctx-size", "${LOCAL_CONTEXT:-12288}", "--parallel", "${LOCAL_SEATS:-2}", "--n-gpu-layers", "${LOCAL_GPU_LAYERS:-99}", "--jinja", "--cache-ram", "0"]
     volumes: ["./models:/models:ro"]
     networks: [inside]
 

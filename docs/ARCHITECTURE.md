@@ -1,142 +1,133 @@
-# SmartLearn architecture
+# Architecture
 
-Design, DFD level 0/1 and the presentation module map: `docs/DESIGN.md`.
+How the parts of SmartLearn work together. Objectives and data flow diagrams are in [DESIGN.md](DESIGN.md), tables in [DATABASE.md](DATABASE.md).
 
-## Layers
+## The parts
 
+```mermaid
+flowchart TB
+  B[Browser: React app] -->|HTTPS, JSON, login token| A
+  subgraph Server computer
+    A[API: Express] -->|SQL| D[(PostgreSQL + pgvector)]
+    A -->|service key| I[AI service: FastAPI]
+    A -->|own process| P[PDF reader]
+    A -->|threads| W[Password checks]
+    A --> F[Uploaded files]
+    I --> D
+    I -->|model key| M[Language model]
+    I -->|model key| S[Search model]
+  end
+  I -.->|optional, never student work| H[Hosted model]
 ```
-Browser (React 18 + TypeScript, responsive)
-        │  HTTPS / JSON  (Bearer JWT)
-        ▼
-Express API  ──  auth, RBAC, validation, business rules, audit log
-        │  SQL                          │  HTTP (shared service key)
-        ▼                               ▼
-PostgreSQL 18                      FastAPI AI service
-(academic records, files meta,     chunking + embeddings + LLM client
- ai_chunks with pgvector)
-        │                               │
-        ▼                               ▼
-uploads/ (approved documents)      provider API (optional)
-```
 
-Core academic transactions never depend on the AI service. If the AI service is
-down, attendance, marks, materials, notices and reports still work; AI features show
-a clear error.
-
-## Request flow
-
-- Browser → React → Express API → database.
-- AI: Browser → Express (authorization and course scope) → FastAPI → retrieval
-  restricted to permitted document ids → answer with sources → Express logs the
-  interaction and returns it.
-
-The AI service never receives a role from the client. Express sends only the
-document ids that the requesting user may read.
-
-## Role scope
-
-| Role | Data scope |
-| --- | --- |
-| Student | own enrolments, own submissions, own attendance, approved materials for enrolled courses |
-| Teacher | courses/sections assigned in `faculty_courses`; submissions for those assignments |
-| HOD | courses, staff, attendance and reports for their department |
-| Administrator | institution-wide configuration, users, reports, audit log |
-
-Checks run on the server for every request. Client-side hiding is only cosmetic.
-
-## RAG pipeline
-
-1. Teacher uploads a PDF/TXT/MD/CSV file (max 10 MB).
-2. Express extracts text (`pdfjs-dist` for PDF, UTF-8 read for text formats) and stores
-   the text plus file metadata in the database.
-3. Express calls `POST /ingest` with `document_id`, `course_id`, `title`, `text`.
-4. The AI service cleans the text, starts a new passage at each heading (900 characters at most), gives each passage a
-   vector and stores it with its course, its document and the name of the model that made the vector.
-5. A question arrives at `POST /api/ai/tutor`. Express checks course access and builds
-   the list of indexed resource ids the user may read.
-6. FastAPI ranks the passages of that allowed set by meaning (bge-small-en-v1.5) and by shared words, joins both
-   rankings and keeps the best four. If nothing is near enough, the tutor says that the notes do not cover the question.
-7. The local model (Qwen3.5-4B in llama.cpp) says whether the passages answer the question, and if so gives each
-   sentence with an exact quote. Code drops a sentence whose quote is not in the notes. A second call then checks that
-   each sentence says no more than its quote; one that does is dropped, or replaced by the quote when it is the answer.
-8. The answer returns with the passages used and their quotes. Without a model the tutor quotes the closest sentences.
-
-Vectors of two models are never compared. When the model changes, `refresh_index` prepares the stored passages again
-at start-up. Without the local search model a hashed word vector of the same size (384) is used.
-
-Summaries read a note section by section. Each part is compared with its section, and the first summary is kept in
-`resources.summary_json`. Past papers are never prepared for the tutor.
-
-AI output is advisory. Quizzes are stored as drafts and need a teacher decision.
-AI never writes official marks, attendance or notices.
-
-## Uploads
-
-Files are stored outside the web root in `server/uploads/` with a random name. The
-database keeps the original name, MIME type, size, uploader, course, audience,
-version and processing status. Downloads go through an authorized API route.
-Only PDF, TXT, MD and CSV files are accepted. `.docx` is not supported;
-export to PDF first.
-
-## Database
-
-The synopsis specifies PostgreSQL with pgvector, so the API runs on PostgreSQL 18.
-The schema is `server/src/db/schema.sql`; the data access layer is one module,
-`server/src/db.ts`. It uses a `pg` connection pool and rewrites the readable `?`
-placeholders into PostgreSQL `$1…$n` form, so route code stays short.
-
-The role and database come from `scripts/setup-postgres.ps1` (run once): role
-`smartlearn`, database `smartlearn`. `DATABASE_URL` sets the target. `npm run db:seed`
-drops and rebuilds the `public` schema, then loads the demo data.
-
-Type notes: timestamps use `TIMESTAMPTZ`; `session_date` and `start_time` stay `TEXT`
-so a date-only value does not shift with the server time zone; flags (`is_active`,
-`pinned`, `grounded`) are `BOOLEAN`; `bigint` and `numeric` results are parsed to
-JavaScript numbers so the client keeps receiving numbers.
-
-The `vector` extension (pgvector 1.0.0) is enabled in this server. The AI service owns
-one extra table, `ai_chunks`, in the same database:
-
-| Column | Type | Notes |
+| Part | Job | Folder |
 | --- | --- | --- |
-| `id` | `bigint` identity | primary key |
-| `document_id` | `text` | `resource-<id>`; unique with `chunk_index` |
-| `resource_id` | `integer` | the resource the chunk came from |
-| `course_id` | `integer` | course scope for retrieval |
-| `title` | `text` | resource title shown in citations |
-| `chunk_index` | `integer` | position in the document |
-| `text` | `text` | chunk body, at most about 900 characters |
-| `embedding` | `vector(384)` | embedding of the chunk |
-| `created_at` | `timestamptz` | index time |
+| Web app | Pages, offline answers of a quiz, QR scanner | `client/src` |
+| API | Sign-in, rights, rules, files, audit log. Serves the built web app too | `server/src` |
+| Database | All records, the search, the passages of the notes, the lock of finished semesters | `server/src/db/schema.sql` |
+| AI service | Finds passages, asks the model, checks what it writes | `ai-service/app` |
+| Models | Two `llama-server` programs. The AI service starts them, or finds them in containers | `ai-service/app/runner.py` |
 
-Indexes: `hnsw (embedding vector_cosine_ops)` for nearest-neighbour search, plus
-`document_id` and `course_id` for scope filters. The AI service creates the table if it
-is missing and never joins it to academic records. Retrieval uses the `<=>` cosine
-distance operator inside the allowed document set, so the ranking runs in PostgreSQL.
+Nothing academic depends on the AI service. When it is down, attendance, marks, notes and reports work, and the AI features say that they do not.
 
-Embeddings are 384 dimensions in both providers: the OpenAI-compatible request asks for
-`dimensions: 384`, and the offline hashed embedding already uses that size. A change of
-dimension needs a new column type and a reindex.
+## A request
 
-`scripts/setup-postgres.ps1` enables the extension once in `template1` and in the
-`smartlearn` database. New databases, including the temporary test databases, then
-already have `vector` and need no superuser call.
+1. The browser sends its token. The API looks up who it is, so a blocked person or a changed role counts at once.
+2. zod checks the input. A wrong value is refused with a message for people.
+3. `services/access.ts` decides whether this person may read or change this class. There is one rule for reading and one for changing, and every
+   route uses them. Hiding a button in the browser is comfort, not protection.
+4. SQL runs with parameters only, through `db.ts`, the only place that knows the database driver.
+5. Changes that matter are written into the audit log.
+
+| Role | Reaches |
+| --- | --- |
+| Student | Own subjects, own records, notes for students |
+| Teacher | Classes in `faculty_courses` |
+| HOD | Subjects and sections of the department, and the classes they teach |
+| Administrator | Everything |
+
+Administrators and HODs choose branch, year and section once (`client/src/lib/scope.tsx`), and the lists follow. That choice is a filter, not a right.
+
+## Built for a whole college
+
+| Problem | Answer |
+| --- | --- |
+| The same small question thousands of times: who is this, is a class question open | `services/memory.ts` keeps the answer for seconds. A write through `db.ts` to one of its tables forgets it at once |
+| 4,000 people sign in | Passwords are checked in threads of their own (`services/passwordWork.ts`), so other requests go on |
+| Large lists | Filtered by branch, year and section in the database, and sent in portions |
+| Heavy PDFs | Read in a process of their own with limits for time, memory and pages (`services/pdfText.ts`). A bad file ends that process, not the server |
+| The same SQL again and again | Prepared once for each connection |
+
+It is made for **one** server process. The memory and the counters for wrong passwords live in it. Measurements are in
+[TESTING.md](TESTING.md#a-whole-college).
+
+## The way of an answer
+
+**Before: a note is prepared.** The API reads the text of the file and stores it. The AI service cuts it into passages of up to 900 letters, starting a
+new one at each heading, gives each passage a vector and stores it with the subject and the name of the model that made the vector.
+
+**A question:**
+
+```mermaid
+flowchart TD
+  Q[Question] --> R[API: which notes may this person read?]
+  R --> S[Search these notes by meaning and by words, keep the best four passages]
+  S --> N{Near enough?}
+  N -- no --> X[The notes do not cover it]
+  N -- yes --> M[Model: do the passages answer it? One exact quote for each sentence]
+  M -- no --> X
+  M -- yes --> C[Code: is the quote really in the notes? Otherwise drop the sentence]
+  C --> V[Model, second look: does the sentence say more than its quote?]
+  V --> A[Answer with quotes and sources]
+```
+
+Without a model the tutor shows the closest sentences word for word. The same happens when all seats are taken for too long, or an answer
+takes too long. The seats, waiting times and other settings are in the [README](../README.md#8-tuning-the-ai).
+
+| Feature | File | Check |
+| --- | --- | --- |
+| Tutor | `tutor.py` | Quote is in the notes, and the sentence says no more than the quote |
+| Summary | `summary.py` | Each part against its section. The first summary is kept in `resources.summary_json` |
+| Question drafts | `questions.py` | The model answers its own question without the key. Exactly one option may be right |
+| Comments on work | `feedback.py` | A correction needs two opinions. Nothing about marks. Own model only |
+
+- The AI service is told which notes are allowed. It never decides about rights.
+- Vectors of two models are never compared. When the model changes, the stored passages are prepared again at the start.
+- Past papers are not prepared: a question is not a fact.
+- A person may have two requests running and 40 in ten minutes (`services/aiLimit.ts`).
+- AI writes no mark, no attendance and no notice. Everything it drafts waits for a teacher.
+
+## Files
+
+Uploads get a random name outside the web folder. The database keeps the original name, type, size and owner. A download goes through a route that
+checks the rights. Notes may be PDF, TXT, MD or CSV up to 10 MB.
+
+## Search
+
+`GET /search` looks through the notes and past papers the person may open, by their words, with an index of PostgreSQL (`material_words`). The title
+weighs more. Subjects and assignments in the same window come from their own lists.
+
+## End of a semester
+
+A semester ends for one batch. In one transaction the sections are closed, the students move to new ones, get their compulsory subjects, and the move is
+recorded so that it can be undone. From then on **triggers in the database** refuse changes to the finished classes, so a mistake in a route cannot
+change them. An administrator can open one section for corrections of marks and attendance for up to 14 days.
 
 ## Security
 
-What was attacked, fixed and accepted is in [SECURITY.md](SECURITY.md).
+- Passwords are stored with bcrypt. One that another person chose works once. A new password signs out every other device.
+- Eight wrong passwords in 15 minutes make that device wait for that account.
+- Each installation makes its own secret for logins, unless `JWT_SECRET` is set.
+- Security headers limit scripts, frames and forms to the app itself, and no other site may call the API.
+- The AI service and the models listen on this computer only, or inside Docker, and need keys.
 
-- Passwords are hashed with bcrypt. A password that another person chose works once, to choose an own one. Eight wrong passwords in
-  15 minutes make that device wait for that account. A new password signs out every other device.
-- Every route checks role and ownership on the server. One rule for reading a class and one for changing it live in
-  `server/src/services/access.ts`.
-- Each installation makes its own secret for signing logins (`server/.secret`), unless `JWT_SECRET` is set.
-- The API answers its own web app only, there is no access for other sites. Security headers limit scripts, frames and forms to the
-  app itself.
-- Input is checked with zod and SQL always uses parameters. Uploads have limits for type and size, get random names and are served
-  only after a rights check.
-- Finished semesters are locked by triggers in the database, so a mistake in a route cannot change them.
-- The AI service listens on this computer only and needs a key. Student work goes to the local model only.
-- The audit log keeps sign-ins, changed marks, attendance, corrections, people, publishing, deletions and exports.
+What was attacked, fixed and accepted: [SECURITY.md](SECURITY.md).
 
-`npm run backup` and `npm run restore` save and restore the database with all uploaded files.
+## Ways to run it
+
+| | Web app | API | AI service | Models |
+| --- | --- | --- | --- | --- |
+| `npm run dev` | Vite, 5173 | 4000 | 8000 | 8091 and 8092, started by the AI service |
+| `npm start` | From the API | 4000 | `npm run ai` | the same |
+| `npm run start:wifi` | From the API | 4443, HTTPS | `npm run ai` | the same |
+| Docker | From the API | 8080 | inside only | containers of their own, see [DOCKER.md](DOCKER.md) |

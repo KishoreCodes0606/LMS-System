@@ -2,7 +2,7 @@
   "name": "smartlearn",
   "private": true,
   "version": "1.0.0",
-  "description": "SmartLearn: AI-powered learning management and academic automation system",
+  "description": "SmartLearn: learning management for a whole college, with a tutor that answers from the notes",
   "scripts": {
     "install:all": "npm install && npm --prefix server install && npm --prefix client install && pip install -r ai-service/requirements.txt",
     "setup": "npm run db:seed",

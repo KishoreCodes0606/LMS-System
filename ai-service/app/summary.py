@@ -11,7 +11,7 @@ from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from . import embeddings, feedback, llm, tutor
+from . import embeddings, feedback, llm, runner, tutor
 
 SECTIONS = 12
 SECTION_LENGTH = 1800
@@ -113,7 +113,7 @@ def summarise(text: str) -> dict[str, Any]:
     points: list[dict[str, Any]] = []
     provider = "quotes"
     if read and llm.tutor_provider() != "quotes":
-        with ThreadPoolExecutor(2) as pool:
+        with ThreadPoolExecutor(runner.SEATS) as pool:
             for point, by in pool.map(_point, read):
                 if by is None:
                     points = []

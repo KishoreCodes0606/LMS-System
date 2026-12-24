@@ -10,7 +10,9 @@ Run from the project root:
 
 from __future__ import annotations
 
+import json
 import os
+import subprocess
 import sys
 import time
 import unittest
@@ -408,6 +410,21 @@ class _InOrder:
 
     def map(self, work, rows):
         return map(work, rows)
+
+
+class Settings(unittest.TestCase):
+    def arguments(self, **settings):
+        """The arguments of the language model in a fresh process with these settings."""
+        code = "import json; from app import runner; print(json.dumps([runner.SEATS, runner.ARGS['smartlearn-chat'] + runner.graphics_card()]))"
+        done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                              cwd=Path(__file__).resolve().parents[1], env={**os.environ, **settings})
+        return json.loads(done.stdout)
+
+    def test_processor_only(self):
+        seats, arguments = self.arguments(LOCAL_DEVICE="cpu", LOCAL_SEATS="1", LOCAL_CONTEXT="6144", LOCAL_THREADS="8", LOCAL_GPU_LAYERS="99")
+        given = dict(zip(arguments, arguments[1:]))
+        self.assertEqual(seats, 1)
+        self.assertEqual([given[name] for name in ("--parallel", "--ctx-size", "--threads", "--n-gpu-layers", "--device")], ["1", "6144", "8", "0", "none"])
 
 
 if __name__ == "__main__":

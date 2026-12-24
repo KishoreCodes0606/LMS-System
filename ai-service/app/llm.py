@@ -59,9 +59,11 @@ def complete(prompt: str, system: str = SYSTEM_PROMPT, max_tokens: int = 600) ->
         return None
 
 
-# The graphics card answers two students at a time. Others wait a little, then get quotes instead.
-_seats = threading.BoundedSemaphore(2)
+# The model answers a few students at a time. Others wait a little, then get quotes instead.
+_seats = threading.BoundedSemaphore(runner.SEATS)
 SEAT_WAIT = float(os.getenv("LOCAL_WAIT_SECONDS", "20"))
+# Tokens a second in the slowest case, when every seat is taken. An answer that takes longer than this allows is given up.
+SLOWEST = max(0.5, float(os.getenv("LOCAL_SLOWEST_SPEED", "18")))
 
 
 def tutor_provider() -> str:
@@ -78,8 +80,7 @@ def tutor_json(system: str, user: str, schema: dict[str, Any], max_tokens: int =
     """
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     body = {"messages": messages, "temperature": temperature, "max_tokens": max_tokens}
-    # About 25 words a second in the slowest case, when both seats are taken.
-    timeout = max(TIMEOUT, max_tokens / 18)
+    timeout = max(TIMEOUT, max_tokens / SLOWEST)
     shape = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
     if runner.ready(runner.CHAT) and _seats.acquire(timeout=SEAT_WAIT):
         try:

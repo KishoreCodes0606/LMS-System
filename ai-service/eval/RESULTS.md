@@ -50,7 +50,7 @@ answers about the networks note, was used once after the rules were fixed. Repea
 | Left-out topics named | 1 of 2 |
 
 On the first unseen try, before a second opinion was asked for every correction, it found 4 of 6 mistakes and called one right sentence
-wrong. After the change the same answers gave 5 of 6 and none. The answers are short and written by the same person who wrote the
+wrong. After the change the same answers gave 5 of 6 and none. The answers are short and come from the same source as the
 rules, so real work will be harder: expect missed mistakes and now and then a wrong correction.
 
 ## Short written answers of a quiz

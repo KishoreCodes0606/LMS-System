@@ -10,11 +10,12 @@ import sys
 
 import httpx
 
-from .runner import CHAT, EMBED, MODELS
+from .runner import EMBED, MODELS
 
 FILES = [
     (EMBED[1].name, "https://huggingface.co/ggml-org/bge-small-en-v1.5-Q8_0-GGUF/resolve/main/bge-small-en-v1.5-q8_0.gguf", "f046db1dc724cf4f6f0a0c5917e922823b73eb1d27b8f9a9c2797f7866974804"),
-    (CHAT[1].name, "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf", "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"),
+    # Always this name, so that another model chosen in LOCAL_CHAT_MODEL is never overwritten.
+    ("Qwen3.5-4B-Q4_K_M.gguf", "https://huggingface.co/ggml-org/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf", "217002fa8008ef4fc6d548353a3aebef055a96e6ff8e0e2c0953ef8254a89c14"),
 ]
 
 

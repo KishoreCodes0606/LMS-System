@@ -31,8 +31,9 @@ export interface QuizQuestion {
 }
 
 async function callAi<T>(path: string, body: unknown, timeoutMs = 45_000): Promise<T> {
+  // A computer without a graphics card needs more patience.
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const timer = setTimeout(() => controller.abort(), timeoutMs * config.aiPatience);
   try {
     const res = await fetch(`${config.aiServiceUrl}${path}`, {
       method: 'POST',

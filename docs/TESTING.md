@@ -17,11 +17,11 @@ Each run makes its own temporary database and drops it. The demo data is never t
 | `server/src/__tests__/lan.test.ts`, `ai-fallback.test.ts` | 7 | HTTPS for phones, and the app without its AI service |
 | `server/src/__tests__/security.test.ts` | 13 | Attacks that worked once: parallel guessing, lock-outs, left-over uploads, heavy PDFs, quiz hints, strange input |
 | `server/src/__tests__/docs.test.ts` | 1 | `docs/API.md` names every route of the code, and no other |
-| `ai-service/tests/test_rag.py` | 28 | Only allowed notes are used, invented quotes are dropped, student work never goes to a hosted model, question, comment and summary checks |
+| `ai-service/tests/test_rag.py` | 29 | Only allowed notes are used, invented quotes are dropped, student work never goes to a hosted model, question, comment and summary checks, settings for a computer without a graphics card |
 
 A test fails when a new table with a `section_id` has no lock for finished semesters, unless it is listed as an exception with a reason.
 
-## Test cases of the project presentation
+## Test cases of the synopsis
 
 | ID | Case | Where it is tested |
 | --- | --- | --- |
@@ -86,6 +86,22 @@ On 24 December 2026 the containers were built from a clean copy of the repositor
 Windows. Sign-in, demo data, PDF upload, search, a restart, backup and restore, HTTPS for phones and every AI feature on the graphics card
 worked. It was not tried on Linux, on a Mac or on an AMD card.
 
+## The model with and without a graphics card
+
+Measured on 24 December 2026 on an i7-13700HX laptop with an RTX 4050 (6 GB), in Docker, one request at a time, with the settings of the README.
+
+| | Graphics card | Processor only |
+| --- | --- | --- |
+| Tutor answers | 7 s | 28 s |
+| Tutor refuses | 3 s | 12 s |
+| Summary of a note with 8 sections, first reader | 16 s | 170 s |
+| Comments on a piece of work | 19 s | 132 s |
+| Two drafted questions | 16 s | 122 s |
+
+The model writes 49 tokens a second on the card and 8 to 9 on the processor, with 4, 8 or 16 threads. Before the summary worked on one section at a time
+there, it ran out of time and showed quotes. The processor was measured with the engine for graphics cards and the card switched off. The smaller
+engine that `compose.cpu.yaml` uses has not been run.
+
 ## Backup
 
 A backup of the demo data was restored into an empty database. People, enrolments, attendance, passwords, passages and files were the
@@ -99,4 +115,5 @@ same, and the locks of the finished semester still worked.
 - A screen reader from start to end. Names, order of focus and keyboard use were checked, not a full session.
 - A security review by somebody else.
 - A hosted language model.
+- The engine for processors in `compose.cpu.yaml`, and Linux or Mac in general.
 - The camera check-in on many kinds of phones.

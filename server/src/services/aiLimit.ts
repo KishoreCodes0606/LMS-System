@@ -1,9 +1,10 @@
+import { config } from '../config.js';
 import { HttpError } from '../http.js';
 
 /** One model serves everybody, so nobody may keep it busy alone. */
-const AT_ONCE = 2;
+const AT_ONCE = config.aiAtOnce;
 const WINDOW_MS = 10 * 60_000;
-const IN_WINDOW = 40;
+const IN_WINDOW = config.aiInTenMinutes;
 
 const usage = new Map<number, { running: number; started: number[] }>();
 

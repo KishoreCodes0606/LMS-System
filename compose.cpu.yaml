@@ -1,0 +1,19 @@
+# The tutor's language model without a graphics card. Works on every computer and is much slower.
+#   docker compose -f compose.yaml -f compose.cpu.yaml up -d --build
+# It also sets one seat and longer waiting times. The README explains them under "Tuning the AI".
+services:
+  model:
+    image: &engine ghcr.io/ggml-org/llama.cpp:server@sha256:51eedc876589a6ac3f0d99b62aa37a538250801c3045e9fdf344cd3c3bdd63fe
+    gpus: !reset []
+    command: !override ["--model", "/models/${LOCAL_CHAT_MODEL:-Qwen3.5-4B-Q4_K_M.gguf}", "--alias", "smartlearn-chat", "--host", "0.0.0.0", "--port", "8080",
+      "--no-ui", "--no-slots", "--ctx-size", "${LOCAL_CONTEXT:-6144}", "--parallel", "${LOCAL_SEATS:-1}", "--n-gpu-layers", "0", "--threads", "${LOCAL_THREADS:-8}", "--jinja", "--cache-ram", "0"]
+  search-model:
+    image: *engine
+  ai:
+    environment:
+      LOCAL_SEATS: ${LOCAL_SEATS:-1}
+      LOCAL_SLOWEST_SPEED: ${LOCAL_SLOWEST_SPEED:-4}
+      LOCAL_WAIT_SECONDS: ${LOCAL_WAIT_SECONDS:-60}
+  app:
+    environment:
+      AI_PATIENCE: ${AI_PATIENCE:-2}

@@ -1,11 +1,12 @@
 import os from 'node:os';
 import { Worker } from 'node:worker_threads';
+import { config } from '../config.js';
 
 /**
  * Checking a password is slow on purpose. On the thread that answers requests, a class that signs in would hold
  * up everybody, so it happens on a few threads of its own.
  */
-const THREADS = Math.max(1, Math.min(4, os.availableParallelism() - 1));
+const THREADS = Math.max(1, Math.min(config.passwordThreads, os.availableParallelism() - 1));
 
 const CODE = `
 const { parentPort, workerData } = require('node:worker_threads');

@@ -10,6 +10,7 @@ import atexit
 import os
 import re
 import secrets
+import shlex
 import subprocess
 import threading
 import time
@@ -19,16 +20,26 @@ import httpx
 
 MODELS = Path(os.getenv("MODELS_DIR", str(Path(__file__).resolve().parents[2] / "models")))
 ENABLED = os.getenv("LOCAL_AI", "on").lower() not in {"off", "0", "false"}
-SERVER = MODELS / "llama" / ("llama-server.exe" if os.name == "nt" else "llama-server")
+SERVER = Path(os.getenv("LLAMA_SERVER") or MODELS / "llama" / ("llama-server.exe" if os.name == "nt" else "llama-server"))
 
-# name, file, port, arguments. The name is how a server that is already running is recognised.
-CHAT = ("smartlearn-chat", MODELS / "Qwen3.5-4B-Q4_K_M.gguf", int(os.getenv("LOCAL_CHAT_PORT", "8091")))
+# name, file, port. The name is how a server that is already running is recognised.
+CHAT = ("smartlearn-chat", MODELS / os.getenv("LOCAL_CHAT_MODEL", "Qwen3.5-4B-Q4_K_M.gguf"), int(os.getenv("LOCAL_CHAT_PORT", "8091")))
 EMBED = ("smartlearn-embed", MODELS / "bge-small-en-v1.5-q8_0.gguf", int(os.getenv("LOCAL_EMBED_PORT", "8092")))
+
+# auto takes the separate graphics card, cpu none, and anything else is a name from `llama-server --list-devices`.
+DEVICE = os.getenv("LOCAL_DEVICE", "auto").strip()
+# How many people are answered at the same time. They share the context.
+SEATS = max(1, int(os.getenv("LOCAL_SEATS", "2")))
+# Room for four passages, the question and the answer of everybody together. Below 4096 for each, long answers are cut off.
+CONTEXT = int(os.getenv("LOCAL_CONTEXT", "12288"))
+# Parts of the model on the graphics card. All of them when they fit.
+GPU_LAYERS = "0" if DEVICE.lower() == "cpu" else os.getenv("LOCAL_GPU_LAYERS", "99")
+THREADS = ["--threads", os.environ["LOCAL_THREADS"]] if os.getenv("LOCAL_THREADS") else []
 ARGS = {
-    # Two students at a time, each with room for four passages, the question and the answer.
     # The model goes straight to the graphics card and keeps nothing extra in memory.
-    "smartlearn-chat": ["--ctx-size", "12288", "--parallel", "2", "--n-gpu-layers", "99", "--jinja", "--load-mode", "dio", "--cache-ram", "0"],
-    "smartlearn-embed": ["--embedding", "--pooling", "cls", "--ctx-size", "2048", "--n-gpu-layers", "0", "--ubatch-size", "2048"],
+    "smartlearn-chat": ["--ctx-size", str(CONTEXT), "--parallel", str(SEATS), "--n-gpu-layers", GPU_LAYERS, "--jinja", "--cache-ram", "0",
+                        *(["--load-mode", "dio"] if GPU_LAYERS != "0" else []), *THREADS, *shlex.split(os.getenv("LOCAL_EXTRA_ARGS", ""))],
+    "smartlearn-embed": ["--embedding", "--pooling", "cls", "--ctx-size", "2048", "--n-gpu-layers", "0", "--ubatch-size", "2048", *THREADS],
 }
 
 # In Docker each model runs in a container of its own. Then nothing is started here.
@@ -83,6 +94,10 @@ def ready(server: tuple[str, Path, int]) -> bool:
 
 def graphics_card() -> list[str]:
     """Name the separate graphics card. Laptops list the slow built-in one first."""
+    if DEVICE.lower() == "cpu":
+        return ["--device", "none"]
+    if DEVICE.lower() != "auto":
+        return ["--device", DEVICE]
     try:
         out = subprocess.run([str(SERVER), "--list-devices"], capture_output=True, text=True, timeout=20, creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
     except Exception:

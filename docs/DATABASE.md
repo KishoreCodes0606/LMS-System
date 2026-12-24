@@ -1,87 +1,124 @@
-# Database design
+# Database
 
-Schema source: `server/src/db/schema.sql`, applied to PostgreSQL 18 at every start. It only adds, so an existing
-database keeps its data. This page explains the main tables. One more table, `ai_chunks`, belongs to the AI service.
+PostgreSQL 18 with pgvector. `server/src/db/schema.sql` is the whole schema. The server applies it at every start. It only adds, so an existing database
+keeps its data. One more table, `ai_chunks`, is made by the AI service.
 
 The app says **subject** for a row of `courses` and **branch** for a row of `programmes`. The tables kept their first names.
 
-## Academic master data
+## Overview
 
-| Table | Key fields | Relationships |
+```mermaid
+erDiagram
+  departments ||--o{ programmes : has
+  departments ||--o{ courses : offers
+  programmes ||--o{ batches : admits
+  programmes ||--o{ programme_courses : plans
+  batches ||--o{ sections : "is divided into"
+  semesters ||--o{ sections : "runs in"
+  sections ||--o{ classes : runs
+  courses ||--o{ classes : "is taught as"
+  classes ||--o{ faculty_courses : "taught by"
+  classes ||--o{ enrollments : "taken by"
+  users ||--o{ enrollments : student
+  users ||--o{ faculty_courses : teacher
+  classes ||--o{ class_sessions : holds
+  class_sessions ||--o{ attendance : records
+  classes ||--o{ assignments : gives
+  classes ||--o{ quizzes : gives
+  classes ||--o{ exams : holds
+  courses ||--o{ resources : "has notes"
+  courses ||--o{ concepts : "is mapped by"
+```
+
+A **class** is one subject in one section. Most tables carry its two keys, `course_id` and `section_id`.
+
+## Academic frame
+
+| Table | Holds | Rules |
 | --- | --- | --- |
-| `departments` | `code` (unique), `name` | parent of programmes and courses |
-| `programmes` | `code` (unique), `department_id`, `duration_years` | belongs to a department |
-| `batches` | `name` (unique), `programme_id`, `start_year`, `end_year` | cohort of a programme |
-| `semesters` | `number`, `academic_year`, `is_active`; unique(number, year) | academic period |
-| `sections` | `name`, `programme_id`, `batch_id`, `semester_id`; unique(name, programme, batch, semester) | class group |
-| `courses` | `code` (unique), `title`, `credits`, `department_id`, `semester_number` | belongs to a department |
+| `departments` | Code and name | Code is unique |
+| `programmes` | Branches with department and years | Code is unique |
+| `batches` | Students of a branch who started together | |
+| `semesters` | Number and academic year | Unique together |
+| `sections` | Class group of a batch in one semester, `closed_at`, `reopened_until`, `reopen_reason` | Name is unique in its branch, batch and semester |
+| `courses` | Subjects with code, credits, department and semester | Code is unique |
+| `programme_courses` | Branch plan: what a branch takes in each semester, compulsory or elective | |
+| `classes` | What a section runs, compulsory or elective | |
+| `settings` | Name of the institution and defaults | |
 
-## People and enrolment
+## People
 
-| Table | Key fields | Notes |
+| Table | Holds | Rules |
 | --- | --- | --- |
-| `users` | `email` (unique), `institutional_id` (unique), `password_hash`, `role`, `status`, `phone`, `address`, academic mapping | roles: student, teacher, hod, admin; a user may edit only `phone` and `address` |
-| `faculty_courses` | `teacher_id`, `course_id`, `section_id`, `semester_id`; unique together | a teacher's assigned class |
-| `enrollments` | `student_id`, `course_id`, `section_id`, `semester_id`; unique together | active/dropped/completed |
+| `users` | Everybody, with role, status, place in the frame, contact, photo, `token_version`, `must_change_password` | Email and college number are unique. People change only their phone, address, emergency contact and photo |
+| `faculty_courses` | Who teaches a class | |
+| `enrollments` | Who takes a class: active, dropped or completed | `decided_by` is `rule` or `person`. The automatic enrolment manages only `rule` rows |
 
-## Teaching and assessment
+`token_version` goes up with a new password, which ends every login made before. `must_change_password` is set when somebody else chose the password.
 
-| Table | Key fields | Notes |
+## Teaching
+
+| Table | Holds | Rules |
 | --- | --- | --- |
-| `timetable` | `section_id`, `course_id`, `teacher_id`, `day_of_week`, times, `room` | weekly slots |
-| `class_sessions` | `course_id`, `section_id`, `teacher_id`, `session_date`, `start_time`, `status`; unique(course, section, date, time) | scheduled/completed/cancelled |
-| `attendance` | `session_id`, `student_id`, `status`, `marked_by`; unique(session, student) | present/absent/late/excused; duplicates blocked |
-| `resources` | `course_id`, `uploader_id`, file metadata, `text_content`, `audience`, `kind`, `exam_year`, `status`, `summary_json` | notes or past paper; the search index is on `material_words(title, text_content)` |
-| `assignments` | `course_id`, `section_id`, `teacher_id`, `due_at`, `max_marks` | one per task |
-| `submissions` | `assignment_id`, `student_id`, file, `status`, `marks`, `feedback`; unique(assignment, student) | submitted/late/reviewed |
-| `announcements` | `author_id`, `title`, `body`, `audience`, `course_id`, `department_id`, `pinned` | role-scoped feed |
-| `exams` | `course_id`, `section_id`, `exam_type`, `exam_date`, `start_time`, `duration_minutes`, `max_marks`, `room`, `results_published` | published schedule; marks hidden until results are published |
-| `exam_results` | `exam_id`, `student_id`, `marks`, `graded_by`, `graded_at`; unique(exam, student) | teacher-entered examination marks |
+| `timetable` | Weekly slots of a class | No teacher, room or section twice at the same time |
+| `class_sessions` | One held class with its date | Unique for class, date and time |
+| `attendance` | Present, absent, late or excused | One for each student and session |
+| `attendance_sessions`, `attendance_tokens` | An open QR check-in and its changing codes | Only fingerprints of the codes are stored |
+| `resources` | Notes and past papers with their text, state for the tutor and kept summary | Search index on title and text |
+| `announcements` | Notices for everybody, a department, a subject or a section | |
+| `live_polls`, `live_poll_answers` | Class questions | One open for each class. Staff see counts, not names |
 
-## AI and audit
+## Work and marks
 
-| Table | Key fields | Notes |
+| Table | Holds | Rules |
 | --- | --- | --- |
-| `ai_chunks` | `document_id`, `resource_id`, `course_id`, `title`, `chunk_index`, `text`, `embedding vector(384)` | owned by the AI service; never joined to academic records |
-| `ai_interactions` | `user_id`, `course_id`, `mode`, `question`, `answer`, `sources_json`, `latency_ms`, `grounded` | limited telemetry, not used as model knowledge |
-| `ai_quizzes` | `course_id`, `resource_id`, `created_by`, `questions_json`, `status`, `reviewed_by` | draft/approved/rejected |
-| `audit_logs` | `actor_id`, `action`, `target_type`, `target_id`, `summary`, `created_at` | no passwords or unnecessary personal data |
-| `notifications` | `user_id`, `type`, `title`, `body`, `link`, `course_id`, `dedupe_key`, `read_at` | one row per recipient; unique(user_id, dedupe_key) blocks duplicates |
+| `assignments`, `submissions` | Tasks and hand-ins | One hand-in for each student. Marks not above the maximum. A marked one cannot be replaced |
+| `quizzes`, `quiz_questions` | Quizzes with their times, attempts and rules | |
+| `quiz_attempts`, `quiz_answers` | What a student answered, saved while they write | |
+| `exams`, `exam_results` | Examinations and marks | Hidden until the results are published |
+| `correction_requests` | What a student says is wrong, the answer, the value before and after | One open for each record. `kind` says which table `record_id` belongs to |
 
-## Rules enforced in code
+`ai_helped` on hand-ins and answers says that the teacher used a suggested comment. The student is told.
 
-- Attendance is accepted only for an enrolled student in the session's course and
-  section, and only from the assigned teacher or an administrator.
-- Re-saving attendance updates the existing row instead of inserting a duplicate.
-- Marks cannot exceed the assignment maximum; a reviewed submission cannot be replaced
-  by the student.
-- Students read only their own attendance, submissions and course materials; faculty
-  materials are hidden from them.
-- Department and exam notices are visible only inside the matching scope.
+## Learning
+
+| Table | Holds | Rules |
+| --- | --- | --- |
+| `concepts` | Concepts of a subject. A concept keeps its number for good | |
+| `course_maps` | Versions of the subject map: draft, approved, replaced | One draft and one published for each subject |
+| `question_concepts` | Which question is about which concept | |
+| `practice_questions`, `practice_cards`, `practice_reviews` | Practice, and what one student repeats when | Staff never see the cards of a student |
+| `focus_sessions` | Focus time of a student | One running for each student |
+
+## AI and records
+
+| Table | Holds |
+| --- | --- |
+| `ai_chunks` | Passages of the notes: `document_id`, `resource_id`, `course_id`, `title`, `chunk_index`, `text`, `embedding vector(384)`, `model` |
+| `ai_interactions` | Questions and answers with their sources and time. Never used to teach a model |
+| `ai_quizzes` | Drafted questions until a teacher has decided |
+| `audit_logs` | Who did what. No passwords |
+| `notifications` | One row for each person, never twice for the same thing |
+
+Every vector has 384 numbers. `model` says who made it, and only vectors of the present model are compared. The index is HNSW with cosine distance.
+
+## Finished semesters
+
+`semester_moves` and `semester_move_students` record every move, which makes undo possible. `sections.closed_at` marks a finished section. The triggers
+`closed_class` and `closed_section` then refuse every change with the error `SL001`, which the API returns as 409. While `reopened_until` lies in the
+future, attendance and marks can be corrected, nothing else.
+
+**A new table with a `section_id` needs the trigger `closed_class`.** A test fails when it is missing.
 
 ## Indexes
 
-Users by role, enrolments by student and course, faculty assignment by teacher,
-sessions by course and date, attendance by student, resources by course, assignments by
-course, submissions by assignment, announcements by date, exams by section and date,
-AI interactions by user. `ai_chunks` has an HNSW index on `embedding` (cosine distance)
-and btree indexes on `document_id` and `course_id`.
+Besides the unique keys there are indexes for the questions the app asks all the time: people by role, section and batch; enrolments by student and by
+class; sessions by class and by timetable slot; attendance by student; answers by question; hand-ins by task; newest audit records and
+notices; and the word index of the notes. The last group in `schema.sql`, "For a whole college", came from the load test.
 
-## Classes, semesters and the course map
+## Conventions
 
-- A class is one course in one section. `classes` lists what a section runs, `faculty_courses` who teaches it, `programme_courses`
-  what a programme takes in each semester.
-- A section belongs to one semester. `sections.closed_at` marks it finished; the triggers `closed_class` and `closed_section`
-  then refuse every change with error `SL001`, which the API returns as 409. `reopened_until` allows corrections of marks and
-  attendance only. A new table with a `section_id` needs the trigger, or a test fails.
-- `enrollments.decided_by` is `rule` or `person`. Only `rule` rows are managed by `services/enrolment.ts`.
-- `semester_moves` and `semester_move_students` record each change, which is what makes undo possible.
-- `concepts`, `course_maps` (draft, approved, replaced) and `question_concepts` hold the course map. It belongs to the subject.
-
-## Corrections, practice and class questions
-
-- `correction_requests` holds what a student asked, the value at that time, the answer and the new value. Only one request per record
-  can be open. `record_id` points at `attendance`, `exam_results`, `submissions` or `quiz_attempts`, depending on `kind`.
-- `practice_questions` belong to a subject, `practice_cards` hold what one student has to repeat and when. Staff never see a student's cards.
-- `live_polls` and `live_poll_answers` are the class questions. Staff see counts, not names.
-- `users.must_change_password` is set for every password that somebody else chose.
+- Times are `TIMESTAMPTZ`. Plain dates and clock times are `TEXT`, so that no time zone moves them.
+- Code writes `?` for a parameter. `db.ts` turns it into `$1`.
+- `npm run db:seed` **deletes everything** and loads the demo data.
+- Change the schema only by adding to `schema.sql`, with `IF NOT EXISTS`, so that it can run at every start.

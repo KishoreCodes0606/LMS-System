@@ -1,7 +1,7 @@
 # Security review
 
 24 December 2026. The code was read for ways in, and each idea was tried on a throwaway copy with demo data. The attacks that worked are
-fixed and are tests now (`server/src/__tests__/security.test.ts`). The review was done by the project itself, so it does not replace one by
+fixed and are tests now (`server/src/__tests__/security.test.ts`). This was a review from inside the project, so it does not replace one by
 somebody else.
 
 ## What held
@@ -35,5 +35,6 @@ Failed sign-ins of existing accounts are in the audit log now.
 - Any teacher can write a notice to everybody.
 - There is no second factor and no list of forbidden passwords, only a minimum of 8 characters.
 - With Docker Desktop all phones share one address, so the limit for wrong passwords counts them together. On a Linux server it does not.
+- In Docker the keys between the containers have known defaults until they are set in `.env`. Only the containers reach each other.
 - The counters live in one server process and start again with it. That fits one server, not several.
 - Whoever can use the server computer can read the database, the files and the backups.

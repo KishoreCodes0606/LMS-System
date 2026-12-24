@@ -15,7 +15,7 @@ pg.types.setTypeParser(1700, (value: string) => Number(value));
 
 export const pool = new pg.Pool({
   connectionString: config.databaseUrl,
-  max: 20,
+  max: config.databasePool,
   // Compiling a query pays off for reports that run for minutes. Here it cost more than the query itself.
   options: '-c jit=off',
 });

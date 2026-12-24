@@ -38,6 +38,12 @@ export const config = {
   webDir: resolveFromServer(process.env.WEB_DIR ?? '../client/dist'),
   uploadDir: resolveFromServer(process.env.UPLOAD_DIR ?? './uploads'),
   aiServiceUrl: (process.env.AI_SERVICE_URL ?? 'http://127.0.0.1:8000').replace(/\/$/, ''),
+  // Multiplies every waiting time for the AI service. Node.js itself gives up after five minutes.
+  aiPatience: Math.min(4, Math.max(1, Number(process.env.AI_PATIENCE) || 1)),
+  aiAtOnce: Number(process.env.AI_AT_ONCE) || 2,
+  aiInTenMinutes: Number(process.env.AI_IN_TEN_MINUTES) || 40,
+  databasePool: Number(process.env.DATABASE_POOL) || 20,
+  passwordThreads: Number(process.env.PASSWORD_THREADS) || 4,
   aiServiceKey: process.env.AI_SERVICE_KEY ?? 'smartlearn-dev-key',
   tokenTtlSeconds: 60 * 60 * 12,
 };
