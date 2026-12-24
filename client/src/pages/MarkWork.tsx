@@ -1,5 +1,6 @@
-import { Check, CircleAlert, Download, Plus, Sparkles, type LucideIcon } from 'lucide-react';
+import { Download, Sparkles } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
+import { POINT_KIND, Suggestions, type Point } from '../components/Suggestions';
 import { Alert, Button, Field, Input, LoadingBlock, Modal, Textarea, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 
@@ -21,20 +22,6 @@ interface Work {
   suggestions_available: boolean;
 }
 
-interface Point {
-  kind: 'wrong' | 'missing' | 'right';
-  work: string | null;
-  note: string;
-  title: string;
-  comment: string;
-}
-
-const KIND: Record<Point['kind'], { label: string; icon: LucideIcon; className: string; mark: string }> = {
-  wrong: { label: 'Does not match the notes', icon: CircleAlert, className: 'text-orange-ink', mark: 'bg-orange-soft text-orange-ink' },
-  missing: { label: 'Could be added', icon: Plus, className: 'text-blue-ink', mark: '' },
-  right: { label: 'Done well', icon: Check, className: 'text-green-ink', mark: 'bg-green-soft text-green-ink' },
-};
-
 /** The student's text with the sentence of a comment marked. Line breaks may fall inside a sentence. */
 function WithMark({ text, sentence, className }: { text: string; sentence: string | null; className: string }): ReactNode {
   if (!sentence) return text;
@@ -44,7 +31,11 @@ function WithMark({ text, sentence, className }: { text: string; sentence: strin
   return (
     <>
       {text.slice(0, found.index)}
-      <mark ref={(element) => element?.scrollIntoView({ block: 'nearest' })} className={cn('rounded px-0.5', className)}>
+      <mark
+        ref={(element) => {
+          element?.scrollIntoView({ block: 'nearest' });
+        }}
+        className={cn('rounded px-0.5', className)}>
         {found[0]}
       </mark>
       {text.slice(found.index + found[0].length)}
@@ -120,7 +111,7 @@ export function MarkWork({ submission, maxMarks, onClose, onSaved }: { submissio
           {data?.unreadable ? <div className="mb-3"><Alert tone="amber">{data.unreadable}</Alert></div> : null}
           {data?.text ? (
             <div tabIndex={0} className="well max-h-[26rem] overflow-y-auto whitespace-pre-wrap rounded-xl p-4 font-serif text-[0.95rem] leading-[1.75]">
-              <WithMark text={data.text} sentence={chosen?.work ?? null} className={chosen ? KIND[chosen.kind].mark : ''} />
+              <WithMark text={data.text} sentence={chosen?.work ?? null} className={chosen ? POINT_KIND[chosen.kind].mark : ''} />
             </div>
           ) : null}
         </section>
@@ -135,36 +126,8 @@ export function MarkWork({ submission, maxMarks, onClose, onSaved }: { submissio
                 {thinking ? 'Reading and checking' : 'Suggest comments'}
               </Button>
             </div>
-          ) : points.length === 0 ? (
-            <div className="ai-draft p-4 text-sm">No comment passed the checks. The work may be about something your notes do not cover.</div>
           ) : (
-            <div>
-              <p className="mb-2 text-xs text-muted">Suggested by AI and possibly wrong. Read the marked sentence, then use what you agree with.</p>
-              <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
-                {points.map((point, index) => {
-                  const { label, icon: Icon, className } = KIND[point.kind];
-                  const added = used.includes(index);
-                  return (
-                    <li key={index} className={cn('rounded-xl border p-3 transition', shown === index ? 'border-action' : 'border-rule', added && 'opacity-60')}>
-                      <p className={cn('flex items-center gap-1.5 text-xs font-medium', className)}>
-                        <Icon size={14} strokeWidth={2.5} aria-hidden />
-                        {label}
-                      </p>
-                      <p className="mt-1 text-sm leading-snug">{point.comment}</p>
-                      {shown === index ? <p className="mt-2 border-l-2 border-violet-mark/50 pl-3 font-serif text-sm text-muted">{point.note}</p> : null}
-                      <span className="mt-2 flex gap-2">
-                        <Button type="button" size="sm" variant="ghost" aria-expanded={shown === index} onClick={() => setShown(shown === index ? null : index)}>
-                          {shown === index ? 'Hide the note' : point.work ? 'Show where' : 'Show the note'}
-                        </Button>
-                        <Button type="button" size="sm" variant="secondary" disabled={added} onClick={() => add(index)}>
-                          {added ? 'Added' : 'Use this'}
-                        </Button>
-                      </span>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
+            <Suggestions points={points} used={used} shown={shown} onShow={setShown} onUse={add} />
           )}
           <Field label="Feedback" hint={used.length ? 'Read it once more. The student sees that AI helped and that you checked it.' : undefined}>
             <Textarea rows={7} value={feedback} maxLength={3000} onChange={(event) => setFeedback(event.target.value)} placeholder="What was strong, what to improve" />

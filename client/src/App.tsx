@@ -6,6 +6,7 @@ import { useAuth, type Role } from './lib/auth';
 import { AppShell } from './components/Layout';
 import { LoadingBlock } from './components/ui';
 import LoginPage from './pages/Login';
+import FirstPasswordPage from './pages/FirstPassword';
 
 // Each page is downloaded when it is first opened.
 const DashboardPage = lazy(() => import('./pages/Dashboard'));
@@ -23,6 +24,7 @@ const QuizPage = lazy(() => import('./pages/Quiz'));
 const QrAttendancePage = lazy(() => import('./pages/QrAttendance'));
 const CalendarPage = lazy(() => import('./pages/Calendar'));
 const DocumentsPage = lazy(() => import('./pages/Documents'));
+const CorrectionsPage = lazy(() => import('./pages/Corrections'));
 const HistoryPage = lazy(() => import('./pages/History'));
 const ProfilePage = lazy(() => import('./pages/Profile'));
 const ReportsPage = lazy(() => import('./pages/Reports'));
@@ -71,6 +73,7 @@ function Protected({ roles, children }: { roles?: Role[]; children: ReactElement
   const { user, loading } = useAuth();
   if (loading) return <LoadingBlock label="Checking your session…" />;
   if (!user) return <Navigate to="/login" replace />;
+  if (user.must_change_password) return <FirstPasswordPage />;
   if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />;
   return children;
 }
@@ -106,6 +109,7 @@ export default function App() {
         <Route path="/qr-attendance" element={<QrAttendancePage />} />
         <Route path="/calendar" element={<Protected roles={['student']}><CalendarPage /></Protected>} />
         <Route path="/documents" element={<Protected roles={['student']}><DocumentsPage /></Protected>} />
+        <Route path="/corrections" element={<CorrectionsPage />} />
         <Route path="/history" element={user?.role === 'student' ? <HistoryPage /> : <PastClassesPage />} />
         <Route path="/history/:section/:course" element={<PastClassPage />} />
         <Route path="/setup" element={<Protected roles={['hod', 'admin']}><ClassSetupPage /></Protected>} />

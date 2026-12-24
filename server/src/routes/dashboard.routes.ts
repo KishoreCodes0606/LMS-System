@@ -112,6 +112,11 @@ async function teachingDay(user: SessionUser, today: string) {
                      WHERE fc.teacher_id = ? AND fc.course_id = a.course_id AND fc.section_id = a.section_id)`,
     [user.id],
   );
+  const corrections = await db.one<{ n: number }>(
+    `SELECT COUNT(*) AS n FROM correction_requests q WHERE q.status = 'open'
+        AND EXISTS (SELECT 1 FROM faculty_courses f WHERE f.teacher_id = ? AND f.course_id = q.course_id AND f.section_id = q.section_id)`,
+    [user.id],
+  );
   const todaysClasses = await db.all(
     `SELECT t.*, c.code, c.title, s.name AS section_name
        FROM timetable t JOIN courses c ON c.id = t.course_id JOIN sections s ON s.id = t.section_id
@@ -139,6 +144,7 @@ async function teachingDay(user: SessionUser, today: string) {
       classes: sections.length,
       pending_submissions: pendingSubmissions?.n ?? 0,
       draft_quizzes: drafts.length,
+      corrections: Number(corrections?.n ?? 0),
     },
     today_classes: todaysClasses,
     sessions_needing_marks: sessionsNeedingMarks,
@@ -343,7 +349,7 @@ dashboardRouter.get(
          (SELECT COUNT(*) FROM users WHERE role = 'student' AND status = 'active') AS students,
          (SELECT COUNT(*) FROM users WHERE role IN ('teacher','hod') AND status = 'active') AS faculty,
          (SELECT COUNT(*) FROM courses) AS courses,
-         (SELECT COUNT(*) FROM resources) AS resources,
+         (SELECT COUNT(*) FROM resources WHERE kind = 'notes') AS resources,
          (SELECT COUNT(*) FROM resources WHERE status = 'indexed') AS indexed_resources,
          (SELECT COUNT(*) FROM ai_interactions) AS ai_questions`,
     );

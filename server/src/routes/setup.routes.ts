@@ -533,7 +533,7 @@ setupRouter.post(
         let studentId = row.user_id;
         if (row.action === 'create') {
           studentId = await tx.insert(
-            `INSERT INTO users (full_name, email, institutional_id, password_hash, role) VALUES (?, ?, ?, ?, 'student')`,
+            `INSERT INTO users (full_name, email, institutional_id, password_hash, role, must_change_password) VALUES (?, ?, ?, ?, 'student', TRUE)`,
             [row.full_name, row.email, row.institutional_id, hashes[index]],
           );
           created.push({ full_name: row.full_name, institutional_id: row.institutional_id, email: row.email, password: passwords[index] });

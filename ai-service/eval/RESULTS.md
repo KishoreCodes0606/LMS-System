@@ -52,3 +52,33 @@ answers about the networks note, was used once after the rules were fixed. Repea
 On the first unseen try, before a second opinion was asked for every correction, it found 4 of 6 mistakes and called one right sentence
 wrong. After the change the same answers gave 5 of 6 and none. The answers are short and written by the same person who wrote the
 rules, so real work will be harder: expect missed mistakes and now and then a wrong correction.
+
+## Short written answers of a quiz
+
+Eight invented answers of one or two sentences, measured once on 24 December 2026 with `python ai-service/eval/feedback.py quiz`. No rule
+was changed for them.
+
+| | |
+|---|---|
+| Planted mistakes found | 4 of 6 |
+| Right sentences called wrong | 0 |
+| Left-out topics named | 1 of 1 |
+
+It missed "the processor gets more useful work done" and a router that "works inside one local network". So no comment does not mean
+that an answer is right.
+
+# How good the summaries are
+
+Measured on 24 December 2026 by reading every sentence. Asked for a whole note at once, the model copied its first seven sentences and
+never reached the end, although every sentence passed the checks. Now it reads one section at a time. The note `eval/notes/systems.txt` was
+used once, after the rules were fixed. Repeat it with `python ai-service/eval/summaries.py systems`.
+
+| Unseen note with 6 sections | |
+|---|---|
+| Sections with a part of their own | 6 of 6 |
+| Written in other words, and accepted by the check | 6 |
+| Parts that contradict the note | 0 |
+
+Parts leave things out: the one about scheduling does not mention first come, first served. On two of the demo notes, before the last
+rule, a part said that "students" must do what the note asks of programmers. On the demo notes 16 of 38 parts did not pass the
+check and show sentences of the note instead.

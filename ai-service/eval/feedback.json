@@ -160,5 +160,75 @@
    ],
    "gap": []
   }
+ ],
+ "quiz": [
+  {
+   "notes": "systems",
+   "task": "Why can a faulty thread harm other threads of the same process?",
+   "work": "Because all threads of a process share the same memory, so one can overwrite the data of another.",
+   "wrong": [],
+   "gap": []
+  },
+  {
+   "notes": "systems",
+   "task": "What happens in round robin when the time slice is very short?",
+   "work": "The processor gets more useful work done because every process runs sooner. There are no context switches.",
+   "wrong": [
+    "more useful work done",
+    "no context switches"
+   ],
+   "gap": []
+  },
+  {
+   "notes": "systems",
+   "task": "Name the four conditions of a deadlock and one way to prevent it.",
+   "work": "Mutual exclusion, hold and wait, no preemption and circular wait are needed at the same time.",
+   "wrong": [],
+   "gap": [
+    "order|removing|prevent"
+   ]
+  },
+  {
+   "notes": "systems",
+   "task": "What is the difference between internal and external fragmentation in paging?",
+   "work": "Paging removes external fragmentation. The last page can be partly empty and that is internal fragmentation.",
+   "wrong": [],
+   "gap": []
+  },
+  {
+   "notes": "systems",
+   "task": "What is thrashing?",
+   "work": "Thrashing means that a process has too many frames and therefore finishes too quickly.",
+   "wrong": [
+    "too many frames"
+   ],
+   "gap": []
+  },
+  {
+   "notes": "systems",
+   "task": "What does an inode store?",
+   "work": "An inode stores the name of the file and all the data about it.",
+   "wrong": [
+    "stores the name"
+   ],
+   "gap": []
+  },
+  {
+   "notes": "networks",
+   "task": "How does a router differ from a switch?",
+   "work": "A switch connects different networks with IP addresses. A router works inside one local network with MAC addresses.",
+   "wrong": [
+    "A switch connects different networks",
+    "A router works inside one"
+   ],
+   "gap": []
+  },
+  {
+   "notes": "networks",
+   "task": "Why does a video call often use UDP?",
+   "work": "A packet that comes too late is useless, so it is better to lose it than to wait for it.",
+   "wrong": [],
+   "gap": []
+  }
  ]
 }

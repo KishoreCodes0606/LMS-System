@@ -42,7 +42,7 @@ courseMapRouter.get(
     const approved = await mapOf(courseId, 'approved');
     // Notes the reader may open. A concept keeps no link to a file they cannot read.
     const readable = readableResourceFilter(user, 'r');
-    const notes = await db.all<{ id: number; title: string }>(`SELECT r.id, r.title FROM resources r WHERE r.course_id = ? AND ${readable.sql} ORDER BY r.created_at`, [courseId, ...readable.params]);
+    const notes = await db.all<{ id: number; title: string }>(`SELECT r.id, r.title FROM resources r WHERE r.course_id = ? AND r.kind = 'notes' AND ${readable.sql} ORDER BY r.created_at`, [courseId, ...readable.params]);
 
     if (user.role === 'student') {
       const visible = visibleToStudent(user.id);
@@ -162,7 +162,7 @@ courseMapRouter.post(
     if (!(await canManageCourse(req.user!, courseId))) throw new HttpError(403, 'Not your course');
     const body = parse(z.object({ resource_ids: z.array(z.coerce.number().int().positive()).min(1).max(20) }), req.body);
     const notes = await db.all<{ id: number; title: string; text_content: string | null }>(
-      "SELECT id, title, text_content FROM resources WHERE course_id = ? AND id = ANY(?::int[]) AND audience <> 'faculty' ORDER BY created_at",
+      "SELECT id, title, text_content FROM resources WHERE course_id = ? AND id = ANY(?::int[]) AND audience <> 'faculty' AND kind = 'notes' ORDER BY created_at",
       [courseId, body.resource_ids],
     );
     const seen = new Set<string>();

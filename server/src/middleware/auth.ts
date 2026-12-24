@@ -12,10 +12,13 @@ declare global {
   }
 }
 
+/** All that works with a password somebody else chose. */
+const OPEN_BEFORE_CHANGE = new Set(['/api/auth/me', '/api/auth/change-password', '/api/settings']);
+
 async function loadUser(id: number, tokenVersion: number): Promise<SessionUser | null> {
   const row = await db.one(
     `SELECT id, email, role, full_name, department_id, programme_id, batch_id, semester_id,
-            section_id, institutional_id, status, token_version
+            section_id, institutional_id, status, token_version, must_change_password
        FROM users WHERE id = ?`,
     [id],
   );
@@ -38,6 +41,10 @@ export function authenticate(req: Request, _res: Response, next: NextFunction): 
     .then((user) => {
       if (!user) {
         next(new HttpError(401, 'Session ended. Please sign in again.'));
+        return;
+      }
+      if ((user as SessionUser & { must_change_password?: boolean }).must_change_password && !OPEN_BEFORE_CHANGE.has(req.originalUrl.split('?')[0])) {
+        next(new HttpError(403, 'Choose your own password first'));
         return;
       }
       req.user = user;

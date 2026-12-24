@@ -1,0 +1,19 @@
+Operating Systems: Unit 2: Processes and Memory
+
+1. Processes and threads
+A process is a running program with its own memory. Threads of one process share that memory, so they can exchange data quickly. Because they share it, one faulty thread can damage the data of the others. Creating a thread costs less than creating a process.
+
+2. Scheduling
+The scheduler decides which ready process gets the processor next. First come, first served is simple, but one long job delays all short ones behind it. Round robin gives every process a fixed time slice in turn. A very short slice wastes time on context switches, and a very long one makes round robin behave like first come, first served.
+
+3. Deadlock
+A deadlock needs four conditions at the same time: mutual exclusion, hold and wait, no preemption and circular wait. Removing any one of them prevents deadlock. A common way is to make all processes request resources in the same fixed order, which removes circular wait.
+
+4. Paging
+Paging divides logical memory into pages and physical memory into frames of the same size. The page table maps each page to its frame. Paging removes external fragmentation, but the last page of a process may be partly empty, which is internal fragmentation.
+
+5. Virtual memory
+With virtual memory only the needed pages are in main memory. When a program uses a page that is not there, a page fault occurs and the operating system loads it from disk. If a process has too few frames it spends more time on page faults than on work, which is called thrashing.
+
+6. File systems
+A file system stores names, sizes and positions of files. An inode holds the data about one file but not its name; the name is kept in the directory. Journaling writes a planned change to a log first, so the file system can recover after a crash.

@@ -1,7 +1,8 @@
+import { AskCorrection } from '../components/AskCorrection';
 import { BookOpen, CircleCheck, Percent, Trophy } from 'lucide-react';
 import { Meter } from '../components/charts';
 import { CountUp, Reveal, RevealItem } from '../components/motion';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { api } from '../lib/api';
 import {
   Alert,
@@ -217,7 +218,9 @@ export default function ResultSheetPage() {
                   <ul className="mt-5 space-y-3.5">
                     <MarkRow label="Assignments" detail={`${course.assignments.submitted} of ${course.assignments.count} submitted`} marks={course.assignments.max_marks ? course.assignments.marks : null} max={course.assignments.max_marks} />
                     {course.exams.map((exam) => (
-                      <MarkRow key={exam.exam_id} label={exam.exam_type.replace('_', ' ')} detail={formatDate(exam.exam_date)} marks={exam.marks} max={exam.max_marks} />
+                      <MarkRow key={exam.exam_id} label={exam.exam_type.replace('_', ' ')} detail={formatDate(exam.exam_date)} marks={exam.marks} max={exam.max_marks}>
+                        {exam.marks === null ? null : <AskCorrection compact kind="exam" of={exam.exam_id} record={`${course.title}, ${exam.exam_type.replace('_', ' ')}`} value={`${exam.marks} of ${exam.max_marks}`} />}
+                      </MarkRow>
                     ))}
                   </ul>
                 </RevealItem>
@@ -230,7 +233,7 @@ export default function ResultSheetPage() {
               Sheet for {data.student.full_name} ({data.student.institutional_id}) · Semester {selected.number},{' '}
               {selected.academic_year}
             </p>
-            <p>Generated {new Date().toLocaleString('en-IN')} · SmartLearn prototype</p>
+            <p>Generated {new Date().toLocaleString('en-IN')}</p>
           </div>
         </div>
       ) : null}
@@ -238,15 +241,16 @@ export default function ResultSheetPage() {
   );
 }
 
-function MarkRow({ label, detail, marks, max }: { label: string; detail: string; marks: number | null; max: number }) {
+function MarkRow({ label, detail, marks, max, children }: { label: string; detail: string; marks: number | null; max: number; children?: ReactNode }) {
   return (
     <li>
-      <p className="flex items-baseline justify-between gap-3 text-sm">
-        <span>
+      <div className="flex items-center gap-2 text-sm">
+        <span className="min-w-0 flex-1">
           <span className="inline-block first-letter:uppercase">{label}</span> <span className="ml-1 text-xs text-muted">{detail}</span>
         </span>
         <span className="font-medium tabular-nums">{marks === null || !max ? 'Not marked yet' : `${marks} / ${max}`}</span>
-      </p>
+        {children}
+      </div>
       <Meter percent={marks === null || !max ? 0 : (marks / max) * 100} tone="amber" className="mt-1.5" />
     </li>
   );

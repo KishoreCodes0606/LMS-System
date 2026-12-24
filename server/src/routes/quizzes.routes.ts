@@ -8,6 +8,8 @@ import { audit } from '../services/audit.js';
 import { canManageClass, canReadClass, classReach, isActiveInClass, isEnrolled, openSection } from '../services/access.js';
 import { gradeQuestion, isAnswered, type QuestionType } from '../services/grading.js';
 import { copyQuiz } from '../services/practice.js';
+import { aiHealth } from '../services/aiClient.js';
+import { commentsOn } from '../services/comments.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
 export const quizzesRouter = Router();
@@ -358,7 +360,9 @@ quizzesRouter.get(
     const answers =
       attempt && req.user!.role === 'student'
         ? await db.all<{ question_id: number; answer: string[] }>(
-            'SELECT question_id, answer FROM quiz_answers WHERE attempt_id = ?',
+            // Marks and comments of the teacher come with the result, not before it.
+            `SELECT question_id, answer${resultVisible(quiz, attempt) && attempt.status === 'evaluated' ? ', awarded_marks, feedback, ai_helped' : ''}
+               FROM quiz_answers WHERE attempt_id = ?`,
             [attempt.id],
           )
         : [];
@@ -809,10 +813,32 @@ quizzesRouter.get(
     const student = await db.one('SELECT full_name, institutional_id FROM users WHERE id = ?', [attempt.student_id]);
     const questions = await questionsFor(quiz.id);
     const answers = await db.all<{ question_id: number; answer: string[]; awarded_marks: number | null; is_correct: boolean | null; feedback: string | null }>(
-      'SELECT question_id, answer, awarded_marks, is_correct, feedback FROM quiz_answers WHERE attempt_id = ?',
+      'SELECT question_id, answer, awarded_marks, is_correct, feedback, ai_helped FROM quiz_answers WHERE attempt_id = ?',
       [attempt.id],
     );
-    res.json({ attempt, quiz, student, questions, answers });
+    res.json({ attempt, quiz, student, questions, answers, suggestions_available: (await aiHealth())?.tutor_provider === 'local' });
+  }),
+);
+
+/** Suggested comments on one written answer. They change nothing: the teacher picks, edits and marks. */
+quizzesRouter.post(
+  '/quiz-attempts/:id/suggestions',
+  requireRole('teacher', 'hod', 'admin'),
+  asyncHandler(async (req, res) => {
+    const { question_id } = parse(z.object({ question_id: z.coerce.number().int().positive() }), req.body);
+    const attempt = await db.one<AttemptRow>('SELECT * FROM quiz_attempts WHERE id = ?', [intParam(req.params.id)]);
+    if (!attempt || attempt.status === 'in_progress') throw new HttpError(404, 'Attempt not found');
+    const quiz = await loadQuiz(attempt.quiz_id);
+    await assertCanManage(req.user!, quiz);
+    const row = await db.one<{ prompt: string; answer: string[] }>(
+      `SELECT q.prompt, a.answer FROM quiz_questions q JOIN quiz_answers a ON a.question_id = q.id AND a.attempt_id = ?
+        WHERE q.id = ? AND q.quiz_id = ? AND q.type = 'short_answer'`,
+      [attempt.id, question_id, quiz.id],
+    );
+    if (!row) throw new HttpError(404, 'This question has no written answer');
+    const points = await commentsOn({ task: row.prompt, work: (row.answer ?? []).join(' '), least: 4, courseId: quiz.course_id, sectionId: quiz.section_id });
+    audit(req.user!.id, 'suggest', 'quiz_answer', attempt.id, `question ${question_id}, ${points.length} comments`);
+    res.json({ points });
   }),
 );
 
@@ -833,7 +859,8 @@ quizzesRouter.post(
             z.object({
               question_id: z.coerce.number().int().positive(),
               awarded_marks: z.coerce.number().min(0).max(100),
-              feedback: z.string().max(500).optional(),
+              feedback: z.string().max(1000).optional(),
+              ai_helped: z.boolean().optional().default(false),
             }),
           )
           .max(200)
@@ -855,8 +882,8 @@ quizzesRouter.post(
     await transaction(async (tx) => {
       for (const row of body.answers) {
         await tx.exec(
-          `UPDATE quiz_answers SET awarded_marks = ?, feedback = ? WHERE attempt_id = ? AND question_id = ?`,
-          [row.awarded_marks, row.feedback ?? null, attemptId, row.question_id],
+          `UPDATE quiz_answers SET awarded_marks = ?, feedback = ?, ai_helped = ? WHERE attempt_id = ? AND question_id = ?`,
+          [row.awarded_marks, row.feedback?.trim() || null, row.ai_helped && Boolean(row.feedback?.trim()), attemptId, row.question_id],
         );
       }
       const sum = await tx.one<{ total: number }>(

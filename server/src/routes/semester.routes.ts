@@ -35,6 +35,8 @@ async function moveBlockers(q: Queryable, sectionIds: number[]) {
         WHERE EXISTS (SELECT 1 FROM quiz_attempts a WHERE a.quiz_id = q.id AND a.status = 'submitted')
        UNION ALL SELECT e.course_id, e.section_id, replace(e.exam_type, '_', ' '), 'Exam marks are not published' FROM exams e
         WHERE NOT e.results_published AND EXISTS (SELECT 1 FROM exam_results r WHERE r.exam_id = e.id AND r.marks IS NOT NULL)
+       UNION ALL SELECT r.course_id, r.section_id, r.label, 'A student waits for an answer about a correction' FROM correction_requests r
+        WHERE r.status = 'open'
        UNION ALL SELECT cs.course_id, cs.section_id, 'QR check-in', 'A check-in is still open' FROM attendance_sessions qs
          JOIN class_sessions cs ON cs.id = qs.class_session_id WHERE qs.status = 'open'
      ) x JOIN courses c ON c.id = x.course_id JOIN sections s ON s.id = x.section_id

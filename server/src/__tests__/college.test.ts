@@ -40,6 +40,16 @@ async function signIn(email: string, password = PASSWORD): Promise<Call> {
   const request = (await import('supertest')).default;
   const login = await request(app).post('/api/auth/login').send({ email, password });
   assert.equal(login.status, 200, `sign in as ${email}`);
+  if (login.body.user.must_change_password) {
+    // Nothing else works until the person has chosen an own password.
+    const early = await request(app).get('/api/courses').set('authorization', `Bearer ${login.body.token}`);
+    assert.deepEqual([early.status, early.body.error], [403, 'Choose your own password first']);
+    const same = await request(app).post('/api/auth/change-password').set('authorization', `Bearer ${login.body.token}`).send({ current_password: password, new_password: password });
+    assert.equal(same.status, 400);
+    const changed = await request(app).post('/api/auth/change-password').set('authorization', `Bearer ${login.body.token}`).send({ current_password: password, new_password: `${password}-own` });
+    assert.equal(changed.status, 200);
+    login.body.token = changed.body.token;
+  }
   return async (method, route, body) => {
     const call = request(app)[method](`/api${route}`).set('authorization', `Bearer ${login.body.token}`);
     return (body === undefined ? await call : await call.send(body as object)) as Reply;
@@ -338,7 +348,8 @@ describe('the end of a semester', () => {
 
   it('locks every table that belongs to a section, or names it as an exception', async () => {
     // Accounts and notices point at a section but are not its records. Practice questions belong to the subject.
-    const exempt = ['users', 'announcements', 'practice_questions'];
+    // A correction request can still be declined later; the record it is about stays locked.
+    const exempt = ['users', 'announcements', 'practice_questions', 'correction_requests'];
     const open = await db.all<{ name: string }>(
       `SELECT c.table_name AS name FROM information_schema.columns c
         WHERE c.table_schema = 'public' AND c.column_name = 'section_id'
@@ -412,6 +423,84 @@ describe('corrections during a running semester', () => {
     await refused(asha('get', `/resources/${id}`), 403);
     await ok(teacher('patch', `/resources/${id}`, { title: 'Trees and graphs', audience: 'students' }));
     assert.equal((await ok(asha('get', `/resources/${id}`))).resource?.title ?? 'Trees and graphs', 'Trees and graphs');
+  });
+
+  it('lets a student ask for a correction, and only the class teacher change the record', async () => {
+    const why = 'I was in the class that day, please check.';
+    const session = await db.insert("INSERT INTO class_sessions (course_id, section_id, teacher_id, session_date, start_time, status) VALUES (?, ?, ?, ?, '08:00', 'completed')", [ids.cs201, ids.newA, ids.teacher, classDay]);
+    const record = await db.insert("INSERT INTO attendance (session_id, student_id, status, marked_by) VALUES (?, ?, 'absent', ?)", [session, ids.asha, ids.teacher]);
+    const others = await db.insert("INSERT INTO attendance (session_id, student_id, status, marked_by) VALUES (?, ?, 'absent', ?)", [session, ids.bimal, ids.teacher]);
+    await refused(asha('post', '/corrections', { kind: 'attendance', of: record, message: 'wrong' }), 400);
+    await refused(asha('post', '/corrections', { kind: 'attendance', of: others, message: why }), 404);
+    await refused(teacher('post', '/corrections', { kind: 'attendance', of: record, message: why }), 403);
+    const first = (await ok(asha('post', '/corrections', { kind: 'attendance', of: record, message: why }))).id;
+    await refused(asha('post', '/corrections', { kind: 'attendance', of: record, message: why }), 409, /already asked/);
+
+    assert.deepEqual((await ok(hod('get', '/corrections'))).requests, [], 'overseeing a class does not mean marking it');
+    const [seen] = (await ok(teacher('get', '/corrections'))).requests;
+    assert.deepEqual([seen.id, seen.value_before, seen.value_now, seen.status], [first, 'absent', 'absent', 'open']);
+    assert.equal((await ok(teacher('get', '/dashboard'))).stats.corrections, 1);
+    await refused(hod('post', `/corrections/${first}/decide`, { accept: true, value: 'present' }), 403);
+    await refused(asha('post', `/corrections/${first}/decide`, { accept: true, value: 'present' }), 403);
+    await refused(teacher('post', `/corrections/${first}/decide`, { accept: true, value: 'absent' }), 400);
+    await refused(teacher('post', `/corrections/${first}/decide`, { accept: false }), 400, /why/);
+    await ok(teacher('post', `/corrections/${first}/decide`, { accept: true, value: 'present' }));
+    await refused(teacher('post', `/corrections/${first}/decide`, { accept: false, reply: 'No, sorry' }), 409);
+    assert.equal((await db.one<{ status: string }>('SELECT status FROM attendance WHERE id = ?', [record]))!.status, 'present');
+    assert.equal((await db.one<{ status: string }>('SELECT status FROM attendance WHERE id = ?', [others]))!.status, 'absent');
+
+    // Marks: hidden ones cannot be asked about, and the new ones stay within the maximum.
+    const exam = await db.insert("INSERT INTO exams (course_id, section_id, semester_id, exam_type, exam_date, start_time, max_marks, published_by) VALUES (?, ?, ?, 'internal', ?, '10:00', 20, ?)", [ids.cs201, ids.newA, ids.sem2, classDay, ids.teacher]);
+    await db.exec('INSERT INTO exam_results (exam_id, student_id, marks) VALUES (?, ?, 8)', [exam, ids.asha]);
+    await refused(asha('post', '/corrections', { kind: 'exam', of: exam, message: why }), 404);
+    await db.exec('UPDATE exams SET results_published = TRUE WHERE id = ?', [exam]);
+    const second = (await ok(asha('post', '/corrections', { kind: 'exam', of: exam, message: why }))).id;
+    await refused(teacher('post', `/corrections/${second}/decide`, { accept: true, value: 21 }), 400);
+    await refused(teacher('post', `/corrections/${second}/decide`, { accept: true }), 400);
+    await ok(teacher('post', `/corrections/${second}/decide`, { accept: true, value: 12.5 }));
+    assert.equal((await db.one<{ marks: number }>('SELECT marks FROM exam_results WHERE exam_id = ?', [exam]))!.marks, 12.5);
+
+    // A quiz score changes only through its answers.
+    const quiz = await db.insert("INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, start_at, end_at, is_published, results_released) VALUES (?, ?, ?, ?, 'Trees', now(), now(), TRUE, TRUE)", [ids.cs201, ids.newA, ids.sem2, ids.teacher]);
+    const attempt = await db.insert("INSERT INTO quiz_attempts (quiz_id, student_id, expires_at, submitted_at, status, score, max_marks) VALUES (?, ?, now(), now(), 'evaluated', 3, 10)", [quiz, ids.asha]);
+    const third = (await ok(asha('post', '/corrections', { kind: 'quiz', of: attempt, message: why }))).id;
+    await refused(teacher('post', `/corrections/${third}/decide`, { accept: true }), 400, /answers/);
+    await db.exec('UPDATE quiz_attempts SET score = 5 WHERE id = ?', [attempt]);
+    await ok(teacher('post', `/corrections/${third}/decide`, { accept: true }));
+
+    const task = (await db.one<{ assignment_id: number; id: number }>("SELECT s.assignment_id, s.id FROM submissions s JOIN assignments a ON a.id = s.assignment_id WHERE s.student_id = ? AND a.section_id = ? AND s.status = 'reviewed'", [ids.asha, ids.newA]))!;
+    const fourth = (await ok(asha('post', '/corrections', { kind: 'assignment', of: task.assignment_id, message: why }))).id;
+    await ok(asha('delete', `/corrections/${fourth}`));
+    const fifth = (await ok(asha('post', '/corrections', { kind: 'assignment', of: task.assignment_id, message: why }))).id;
+    await ok(teacher('post', `/corrections/${fifth}/decide`, { accept: false, reply: 'The mark is right: the example is missing.' }));
+    await refused(asha('delete', `/corrections/${fifth}`), 404);
+    const mine = (await ok(asha('get', '/corrections'))).requests;
+    assert.deepEqual(mine.map((row: { status: string }) => row.status).sort(), ['accepted', 'accepted', 'accepted', 'declined']);
+    const told = await db.all("SELECT 1 FROM notifications WHERE user_id = ? AND type = 'correction_answer'", [ids.asha]);
+    assert.equal(told.length, 4);
+    await db.exec('DELETE FROM quizzes WHERE id = ?', [quiz]);
+  });
+
+  it('keeps past papers beside the notes, searchable, and away from the tutor', async () => {
+    const paper = { course_id: ids.cs201, title: 'Examination paper', text_content: 'Define a balanced tree. Explain the zebra traversal.', kind: 'past_paper' };
+    await refused(teacher('post', '/resources', paper), 400, /year/);
+    const id = (await ok(teacher('post', '/resources', { ...paper, exam_year: 2024, exam_type: 'end_semester' }))).id;
+    const hidden = (await ok(teacher('post', '/resources', { course_id: ids.cs201, title: 'Marking notes', text_content: 'The zebra is only for teachers.', audience: 'faculty' }))).id;
+    const listed = (await ok(asha('get', `/resources?course_id=${ids.cs201}`))).resources.find((row: { id: number }) => row.id === id);
+    assert.deepEqual([listed.kind, listed.exam_year, listed.exam_type], ['past_paper', 2024, 'end_semester']);
+    await refused(teacher('post', `/resources/${id}/reindex`), 400, /tutor/);
+    await refused(asha('post', '/ai/summarize', { resource_id: id }), 400, /question paper/);
+    assert.equal((await ok(teacher('get', `/courses/${ids.cs201}/map`))).notes.some((row: { id: number }) => row.id === id), false);
+
+    const found = async (call: Call, q: string) => (await ok(call('get', `/search?q=${encodeURIComponent(q)}`))).results.map((row: { id: number }) => row.id);
+    assert.deepEqual(await found(asha, 'zebra'), [id], 'a student does not find what only teachers may read');
+    assert.deepEqual((await found(teacher, 'zebras')).sort(), [id, hidden].sort(), 'other forms of a word are found too');
+    assert.deepEqual(await found(otherHod, 'zebra'), [], 'another department finds nothing');
+    assert.deepEqual(await found(asha, "'; drop table users; -- % _ \\"), []);
+    assert.deepEqual(await found(asha, 'aminat'), [id], 'part of a title is enough');
+    await refused(asha('get', '/search?q=a'), 400);
+    const [hit] = (await ok(asha('get', '/search?q=zebra'))).results;
+    assert.match(hit.snippet, /\uE000zebra\uE001 traversal/);
   });
 });
 
@@ -568,5 +657,43 @@ describe('question drafts', () => {
     assert.deepEqual([seen.marks, seen.ai_helped], [7, true], 'the student can see that AI helped');
     reply = { available: false, points: [] };
     await refused(teacher('post', `/assignments/submissions/${sub}/suggestions`), 409, /not running/);
+  });
+
+  it('suggests comments on a written quiz answer, and shows them only with the result', async () => {
+    const quiz = await db.insert("INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, start_at, end_at, is_published) VALUES (?, ?, ?, ?, 'Written', now() - interval '1 hour', now(), TRUE)", [ids.cs201, ids.newA, ids.sem2, ids.teacher]);
+    const written = await db.insert("INSERT INTO quiz_questions (quiz_id, type, prompt, options, correct_answers, marks, position) VALUES (?, 'short_answer', ?, '[]', '[]', 5, 1)", [quiz, 'How many children has a node?']);
+    const choice = await db.insert("INSERT INTO quiz_questions (quiz_id, type, prompt, options, correct_answers, marks, position) VALUES (?, 'true_false', 'A tree has a root.', '[]', '[\"true\"]', 1, 2)", [quiz]);
+    const attempt = await db.insert("INSERT INTO quiz_attempts (quiz_id, student_id, expires_at, submitted_at, status, max_marks) VALUES (?, ?, now(), now(), 'submitted', 6)", [quiz, ids.asha]);
+    await db.exec(`INSERT INTO quiz_answers (attempt_id, question_id, answer) VALUES (?, ?, '["A node has three children at most."]')`, [attempt, written]);
+    await db.exec(`INSERT INTO quiz_answers (attempt_id, question_id, answer, awarded_marks) VALUES (?, ?, '["true"]', 1)`, [attempt, choice]);
+    const ask = (call: Call, question_id: number) => call('post', `/quiz-attempts/${attempt}/suggestions`, { question_id });
+    reply = { available: true, points: [{ kind: 'wrong', work: 'A node has three children at most.', note: 'Each node has two children.', title: 'Trees and graphs', comment: 'Each node has two children, not three.' }] };
+    await refused(ask(asha, written), 403);
+    await refused(ask(hod, written), 403);
+    await refused(ask(teacher, choice), 404);
+    assert.equal((await ok(ask(teacher, written))).points.length, 1);
+    assert.deepEqual([asked.task, asked.work], ['How many children has a node?', 'A node has three children at most.']);
+    assert.equal(/asha|S-1/i.test(JSON.stringify(asked)), false);
+
+    await ok(teacher('post', `/quiz-attempts/${attempt}/evaluate`, { feedback: 'Good start.', answers: [{ question_id: written, awarded_marks: 2, feedback: 'Each node has two children, not three.', ai_helped: true }] }));
+    const view = async () => (await ok(asha('get', `/quizzes/${quiz}`)));
+    const hidden = JSON.stringify(await view());
+    assert.equal(/two children|Good start|awarded_marks/.test(hidden), false, 'nothing of the marking shows before the release');
+    await db.exec('UPDATE quizzes SET results_released = TRUE WHERE id = ?', [quiz]);
+    const seen = await view();
+    const row = seen.saved_answers.find((answer: { question_id: number }) => answer.question_id === written);
+    assert.deepEqual([row.feedback, row.ai_helped, Number(row.awarded_marks), seen.attempt.feedback], ['Each node has two children, not three.', true, 2, 'Good start.']);
+    assert.equal(Number(seen.attempt.score), 3, 'an answer that was not sent keeps its mark');
+  });
+
+  it('writes a summary once and keeps it, but never keeps the stand-in', async () => {
+    const point = { heading: 'Trees', text: 'A node has two children.', quote: 'Each node has two children.', own_words: true };
+    reply = { points: [point], provider: 'quotes', sections: 1, read: 1 };
+    assert.equal((await ok(asha('post', '/ai/summarize', { resource_id: ids.note }))).provider, 'quotes');
+    reply = { points: [point], provider: 'local', sections: 1, read: 1 };
+    assert.equal((await ok(asha('post', '/ai/summarize', { resource_id: ids.note }))).provider, 'local');
+    asked = null;
+    assert.deepEqual((await ok(teacher('post', '/ai/summarize', { resource_id: ids.note }))).points, [point]);
+    assert.equal(asked, null, 'the second reader does not wait for the model');
   });
 });

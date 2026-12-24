@@ -1,4 +1,5 @@
-import { ArrowLeft, Check, Flag, ListChecks, Pencil, Plus, Timer, Trash2, X } from 'lucide-react';
+import { AskCorrection } from '../components/AskCorrection';
+import { ArrowLeft, Check, Flag, ListChecks, Pencil, Plus, Sparkles, Timer, Trash2, X } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { confirmAction } from '../lib/confirm';
@@ -7,6 +8,7 @@ import { Gauge, Meter } from '../components/charts';
 import { EASE, Reveal, RevealItem } from '../components/motion';
 import { IconButton } from '../components/parts';
 import { glow } from '../components/Tile';
+import { Suggestions, type Point } from '../components/Suggestions';
 import { Alert, Badge, Button, EmptyState, Field, Input, LoadingBlock, Modal, Select, Textarea, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
@@ -63,6 +65,7 @@ interface Attempt {
   started_at: string;
   submitted_at: string | null;
   expires_at: string;
+  feedback?: string | null;
 }
 
 interface QuizDetail {
@@ -70,7 +73,7 @@ interface QuizDetail {
   questions: Question[];
   attempt: Attempt | null;
   attempt_count: number;
-  saved_answers: Array<{ question_id: number; answer: string[] }>;
+  saved_answers: Array<{ question_id: number; answer: string[]; awarded_marks?: number | null; feedback?: string | null; ai_helped?: boolean }>;
   marked_questions?: number[];
   server_time: string;
 }
@@ -171,6 +174,9 @@ function StudentQuizzes() {
                         </span>
                       </p>
                       <Meter percent={(Number(attempt!.score) / Number(attempt!.max_marks || quiz.total_marks || 1)) * 100} tone="violet" className="mt-1.5" />
+                      <div className="-ml-2 mt-1">
+                        <AskCorrection kind="quiz" of={attempt!.id} record={quiz.title} value={`${attempt!.score} of ${attempt!.max_marks ?? quiz.total_marks}`} />
+                      </div>
                     </div>
                   ) : (
                     <p className="mb-3 text-xs text-muted">
@@ -368,11 +374,18 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
             ) : null}
           </div>
         </div>
+        {visible && attempt.feedback ? (
+          <section className="sheet mt-5 p-5">
+            <h2 className="font-semibold">From your teacher</h2>
+            <p className="mt-1 whitespace-pre-wrap leading-relaxed">{attempt.feedback}</p>
+          </section>
+        ) : null}
         {visible ? (
           <ol className="mt-5 space-y-3">
             {questions.map((question, index) => {
               const given = answers[question.id] ?? [];
               const correct = question.correct_answers ?? [];
+              const marked = detail.data?.saved_answers.find((row) => row.question_id === question.id);
               const ok = correct.length > 0 && given.length === correct.length && correct.every((value) => given.includes(value));
               const say = (keys: string[]) => keys.map((key) => question.options?.find((option) => option.key === key)?.text ?? (key === 'true' ? 'True' : key === 'false' ? 'False' : key)).join(', ');
               return (
@@ -384,6 +397,17 @@ function StudentQuizRunner({ quizId, onExit }: { quizId: number; onExit: () => v
                     <p className="font-medium leading-snug">{question.prompt}</p>
                     <p className="mt-1.5 text-sm text-muted">You answered: {say(given) || 'nothing'}</p>
                     {correct.length && !ok ? <p className="text-sm font-medium text-green-ink">Right answer: {say(correct)}</p> : null}
+                    {question.type === 'short_answer' && marked?.awarded_marks != null ? (
+                      <p className="mt-1.5 text-sm font-medium tabular-nums">
+                        {marked.awarded_marks} of {question.marks} {Number(question.marks) === 1 ? 'mark' : 'marks'}
+                      </p>
+                    ) : null}
+                    {marked?.feedback ? (
+                      <div className="mt-2 border-l-2 border-rule pl-3 text-sm">
+                        <p className="whitespace-pre-wrap leading-relaxed">{marked.feedback}</p>
+                        {marked.ai_helped ? <p className="mt-1 text-xs text-muted">Written with help from AI and checked by your teacher. The mark is your teacher's own.</p> : null}
+                      </div>
+                    ) : null}
                   </div>
                 </li>
               );
@@ -1089,13 +1113,17 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
     () =>
       api.get<{
         questions: Question[];
-        answers: Array<{ question_id: number; answer: string[]; awarded_marks: number | null; feedback: string | null }>;
+        answers: Array<{ question_id: number; answer: string[]; awarded_marks: number | null; feedback: string | null; ai_helped: boolean }>;
         student: { full_name: string; institutional_id: string };
+        attempt: { feedback: string | null };
+        suggestions_available: boolean;
       }>(`/quiz-attempts/${attemptId}/detail`),
     [attemptId],
   );
   const [awards, setAwards] = useState<Record<number, string>>({});
-  const [feedback, setFeedback] = useState('');
+  const [feedbackDraft, setFeedback] = useState<string | null>(null);
+  const feedback = feedbackDraft ?? detail.data?.attempt.feedback ?? '';
+  const [comments, setComments] = useState<Record<number, { text: string; ai: boolean }>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -1104,7 +1132,11 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
   const [showAll, setShowAll] = useState(false);
   const shortAnswers = all.filter((question) => showAll || question.type === 'short_answer');
   const given = (id: number) => detail.data?.answers.find((row) => row.question_id === id);
-  const award = (id: number) => awards[id] ?? String(given(id)?.awarded_marks ?? '');
+  const answered = (id: number) => (given(id)?.answer ?? []).join(' ').trim() !== '';
+  // No answer earns no marks. Every other written answer waits for a mark, so none becomes 0 by accident.
+  const award = (id: number) => awards[id] ?? String(given(id)?.awarded_marks ?? (detail.data && !answered(id) ? 0 : ''));
+  const unmarked = all.filter((question) => question.type === 'short_answer' && award(question.id) === '').length;
+  const comment = (id: number) => comments[id] ?? { text: given(id)?.feedback ?? '', ai: given(id)?.ai_helped ?? false };
 
   async function save() {
     setBusy(true);
@@ -1113,9 +1145,11 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
       await api.post(`/quiz-attempts/${attemptId}/evaluate`, {
         feedback,
         // Only what a person decided is sent. An automatic mark stays as it is.
-        answers: all.filter((question) => question.type === 'short_answer' || awards[question.id] !== undefined).map((question) => ({
+        answers: all.filter((question) => question.type === 'short_answer' || awards[question.id] !== undefined || comments[question.id] !== undefined).map((question) => ({
           question_id: question.id,
           awarded_marks: Math.max(0, Number(award(question.id) || 0)),
+          feedback: comment(question.id).text,
+          ai_helped: comment(question.id).ai,
         })),
       });
       onSaved();
@@ -1146,8 +1180,12 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
             return (
               <div key={question.id} className="rounded-xl bg-slate-50 p-4">
                 <p className="text-sm font-medium text-slate-800">{question.prompt}</p>
-                <p className="mt-1 text-xs text-slate-500">Answer: {(answer?.answer ?? []).join(' ') || 'Not answered'}</p>
-                <div className="mt-2 flex items-center gap-2">
+                {question.type === 'short_answer' ? (
+                  <p className={cn('mt-2 whitespace-pre-wrap', answered(question.id) ? 'font-serif leading-relaxed' : 'text-sm text-muted')}>{(answer?.answer ?? []).join(' ') || 'Not answered'}</p>
+                ) : (
+                  <p className="mt-1 text-xs text-slate-500">Answer: {(answer?.answer ?? []).join(' ') || 'Not answered'}</p>
+                )}
+                <div className="mt-3 grid grid-cols-[6rem_1fr] items-center gap-2">
                   <Input
                     type="number"
                     min={0}
@@ -1155,21 +1193,75 @@ function EvaluateModal({ attemptId, onClose, onSaved }: { attemptId: number; onC
                     step="0.5"
                     value={award(question.id)}
                     onChange={(event) => setAwards((prev) => ({ ...prev, [question.id]: event.target.value }))}
-                    className="w-24"
                     aria-label={`Marks for ${question.prompt}`}
                   />
                   <span className="text-xs text-slate-500">of {question.marks}</span>
                 </div>
+                <AnswerComment
+                  attemptId={attemptId}
+                  question={question}
+                  canSuggest={question.type === 'short_answer' && detail.data!.suggestions_available && (answer?.answer ?? []).join(' ').trim().split(/\s+/).length >= 4}
+                  value={comment(question.id)}
+                  onChange={(next) => setComments((prev) => ({ ...prev, [question.id]: next }))}
+                />
               </div>
             );
           })}
           <Field label="Overall feedback"><Textarea rows={2} value={feedback} onChange={(event) => setFeedback(event.target.value)} /></Field>
-          <div className="flex justify-end gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            {unmarked ? <p className="mr-auto text-sm text-muted">{unmarked === 1 ? 'One answer has' : `${unmarked} answers have`} no mark yet</p> : null}
             <Button variant="secondary" onClick={onClose}>Cancel</Button>
-            <Button onClick={() => void save()} loading={busy} disabled={shortAnswers.length === 0 && !Object.keys(awards).length}>Save marks</Button>
+            <Button onClick={() => void save()} loading={busy} disabled={unmarked > 0 || (shortAnswers.length === 0 && !Object.keys(awards).length)}>Save marks</Button>
           </div>
         </div>
       ) : null}
     </Modal>
+  );
+}
+
+/** One comment for one answer. The AI may suggest it, the teacher decides, and the mark stays apart. */
+function AnswerComment({ attemptId, question, canSuggest, value, onChange }: { attemptId: number; question: Question; canSuggest: boolean; value: { text: string; ai: boolean }; onChange: (next: { text: string; ai: boolean }) => void }) {
+  const [points, setPoints] = useState<Point[] | null>(null);
+  const [used, setUsed] = useState<number[]>([]);
+  const [shown, setShown] = useState<number | null>(null);
+  const [thinking, setThinking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function suggest() {
+    setThinking(true);
+    setError(null);
+    try {
+      setPoints((await api.post<{ points: Point[] }>(`/quiz-attempts/${attemptId}/suggestions`, { question_id: question.id })).points);
+      setUsed([]);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setThinking(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 space-y-3">
+      {error ? <Alert>{error}</Alert> : null}
+      {points ? (
+        <Suggestions
+          points={points}
+          used={used}
+          shown={shown}
+          onShow={setShown}
+          onUse={(index) => {
+            onChange({ text: `${value.text.trimEnd()}${value.text.trim() ? '\n' : ''}${points[index].comment}`, ai: true });
+            setUsed((now) => [...now, index]);
+          }}
+        />
+      ) : null}
+      <Textarea rows={2} maxLength={1000} value={value.text} onChange={(event) => onChange({ text: event.target.value, ai: value.ai })} aria-label={`Comment on ${question.prompt}`} placeholder="Comment for the student (optional)" />
+      {canSuggest && !points ? (
+        <Button type="button" size="sm" variant="secondary" loading={thinking} onClick={() => void suggest()}>
+          <Sparkles size={15} className="text-violet-mark" aria-hidden />
+          {thinking ? 'Reading and checking' : 'Suggest a comment'}
+        </Button>
+      ) : null}
+    </div>
   );
 }

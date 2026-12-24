@@ -1,8 +1,7 @@
 # SmartLearn
 
-**AI-Powered Learning Management and Academic Automation System** — a working
-prototype of the final-year project synopsis (Bengal College of Engineering &
-Technology, CSE, session 2026–27).
+**AI-Powered Learning Management and Academic Automation System** — the
+final-year project of Bengal College of Engineering & Technology, CSE, session 2026–27.
 
 One responsive website with four role-based workspaces (Student, Teacher, HOD,
 Administrator), one academic database, and a separate AI service that answers only
@@ -22,8 +21,8 @@ from approved course material and cites its sources.
 
 - Node.js 20 or newer (developed on Node 24)
 - Python 3.10 or newer
-- PostgreSQL 18 on port 5432 (installed on this computer), with the pgvector extension
-  (installed and enabled by `npm run db:setup`), and no paid AI key
+- PostgreSQL 18 on port 5432 with the pgvector extension (`npm run db:setup` enables it)
+- Optional: a graphics card with 4 GB for the local language model. No paid key is needed
 
 ## Quick start
 
@@ -34,12 +33,13 @@ npm --prefix server install
 npm --prefix client install
 pip install -r ai-service/requirements.txt
 
-npm run db:seed             # create and seed the database (runs the AI indexer if :8000 is up)
+npm run ai:models           # optional, one time: the local language model, about 3.1 GB
 npm run dev                 # API :4000, web :5173, AI :8000
+npm run db:seed             # in a second terminal: load the demo data (replaces everything in the database)
 ```
 
-If the AI service was not running during seeding, start the app and open a course as
-a teacher. Use **Reindex** on each material, or upload a new one.
+If the AI service was not running while you loaded the demo data, load it again, or choose **Prepare for the tutor again** on a
+material. For a real college leave out the demo data and see [From an empty college](#from-an-empty-college-to-a-running-class).
 
 Open http://127.0.0.1:5173 and sign in.
 
@@ -51,38 +51,30 @@ Password for every demo account: `Passw0rd!`
 | --- | --- |
 | Student | `student@smartlearn.edu` (also `suman.kumari@`, `anand.raj@`, …) |
 | Teacher | `teacher@smartlearn.edu` (CS701 AI, CS702 ML) |
-| Teacher | `swarup.hazra@smartlearn.edu` (CS703 Cloud, CS501 DBMS) |
+| Teacher | `swarup.hazra@smartlearn.edu` (CS703 Cloud) |
 | Teacher | `rita.sen@smartlearn.edu` (CS704 Cyber Security) |
-| HOD | `hod.cse@smartlearn.edu` |
+| HOD | `hod.cse@smartlearn.edu` (also teaches CS501 DBMS) |
 | Administrator | `admin@smartlearn.edu` |
 
 ## Main features
 
-**Student** — dashboard, enrolled courses, study materials, weekly timetable,
-own attendance and history, assignment submission,
-marks and feedback, announcements, examination schedule, academic history,
-course-grounded AI tutor.
+**Student**: today's work with reasons, courses with notes and past papers, search inside notes, course map with the own state of each
+concept, spaced practice, focus sessions, assignments, quizzes that survive a lost connection, QR check-in, attendance and marks
+planner, result sheet, correction requests, calendar, and a tutor that answers from the notes and shows where.
 
-**Teacher** — assigned courses and sections, class sessions and attendance register,
-material upload (PDF/TXT/MD/CSV) with text extraction and AI indexing, assignments,
-submission review with marks and feedback, notices, exam schedule, class history,
-AI summaries, AI quiz drafts for approval, learning insights.
+**Teacher**: today's jobs, attendance register for keyboard and phone, QR check-in, class questions on the projector, assignments and
+quizzes with suggested comments, examination marks, course map editor, question drafts, and answers to correction requests.
 
-**HOD** — department totals, course overview, attendance oversight per course,
-department CSV exports.
+**HOD**: class setup for the sections of the department, attendance and results in reach, reports, and teaching like any teacher.
 
-**Administrator** — user and role management, password reset, academic master data
-(departments, programmes, batches, semesters, sections, courses), active semester,
-audit log, reports.
+**Administrator**: people, academic frame, end of a semester with undo and reopening, reports, settings and audit log.
 
-**AI (RAG)** — documents are chunked, embedded and stored as `vector(384)` rows in the
-`ai_chunks` table (pgvector). A question is answered from the nearest passages of the
-requesting user's permitted resources only, ordered by cosine distance in PostgreSQL. Every answer carries source references and an advisory notice.
-Generated quizzes stay in `draft` until a teacher approves or rejects them.
+Ctrl+K opens the search, `?` shows the shortcuts. Every page works in a light and a dark theme, and on a phone.
 
 ## From an empty college to a running class
 
 1. `npm run create-admin -- "Full Name" name@college.edu ADM-001` makes the first administrator. It refuses once there is one.
+   Every account that somebody else creates starts with a password that works once, to choose an own one.
 2. The administrator adds departments, programmes, batches, semesters, sections and accounts (Academic setup, Users and roles).
 3. The HOD, or the administrator, does the rest under **Class setup**: subjects, the programme plan, and for each section its
    subjects, teachers, students and timetable. The page says what is still missing.
@@ -99,6 +91,8 @@ Generated quizzes stay in `draft` until a teacher approves or rejects them.
 - **Finish this semester** moves a batch to new sections. The old records are locked by the database itself, stay readable under
   Finished classes, and can be undone until the new semester has records. The administrator can open one finished section for up to
   14 days, with a written reason, to correct marks and attendance.
+- **Corrections**: a student can say that an attendance record or a published mark is wrong. The class teacher changes the record or
+  keeps it and says why. A semester cannot be finished while a request waits.
 - **Course map**: a teacher lists units and concepts, says what builds on what, and publishes it. Students see their own state of
   each concept and practise it on its own.
 
@@ -114,15 +108,8 @@ the institution.
 
 ## Configuration
 
-Copy `.env.example` to `server/.env` (the defaults work without it):
-
-```
-PORT=4000
-JWT_SECRET=change-this
-AI_SERVICE_URL=http://127.0.0.1:8000
-AI_SERVICE_KEY=smartlearn-dev-key
-DATABASE_URL=postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn
-```
+Everything works without configuration. To change something, copy `server/.env.example` to `server/.env`. The example explains each
+line. Without `JWT_SECRET` the server makes its own secret and keeps it in `server/.secret`, which is never committed.
 
 The AI service reads the same `DATABASE_URL` to reach the `ai_chunks` table.
 
@@ -148,29 +135,40 @@ While marking, a teacher can ask for suggested comments on written work: what do
 work leaves out, and what was done well. This uses the local model only, never a hosted one, and sends no name. A correction needs two
 opinions of the model. The teacher picks and edits the comments, always gives the mark, and the student sees that AI helped.
 
-Summaries and course insights do not use the local model yet. For a hosted model, set `OPENAI_API_KEY`,
-`OPENAI_BASE_URL`, `OPENAI_MODEL` and `EMBEDDING_MODEL` in the environment of the AI service. The local tutor still comes first.
+Summaries go section by section, so none is skipped. Each part is compared with its section and shows the sentences behind it. The first
+summary of a note is kept, so only its first reader waits. The sentences about the numbers of a course are written by fixed rules.
+
+Past papers are for people only: the tutor does not read them, because a question is not a fact. For a hosted model, set `OPENAI_API_KEY`,
+`OPENAI_BASE_URL`, `OPENAI_MODEL` and `EMBEDDING_MODEL` in the environment of the AI service. The local model still comes first, and student work
+never goes to a hosted one.
 
 ## Scripts
 
 ```bash
 npm run dev          # run all three services
 npm run build        # type-check and build the client, compile the server
-npm test             # API tests (auth, RBAC, attendance rules, grading limits)
-npm run test:ai      # RAG scope and grounding tests for the AI service
+npm test             # API tests
+npm run test:ai      # tests of the AI service, without a model
 npm run test:all     # both test suites
 npm start            # serve the built app and API from one address (run build first)
 npm run start:wifi   # the same over HTTPS, open to phones on your Wi-Fi (see below)
 npm run db:seed      # reset and reseed the demo data
 npm run ai           # run only the AI service
+npm run backup       # save the database and all uploaded files in backups/<date>
+npm run restore -- backups/<date> --yes   # put a backup back (stop the app first)
 ```
+
+### Backups
+
+`npm run backup` needs the PostgreSQL tools (`pg_dump`), which come with PostgreSQL. It looks for them in the usual folder and in `PG_BIN`.
+A backup counts only when it is complete. Restoring first saves what is there now. Keep copies on another disk, and run it daily
+with the Windows Task Scheduler. A backup holds personal data, so protect it like the database.
 
 ### Phones on your Wi-Fi
 
 `npm run build`, then `npm run start:wifi`. It prints one `https://` address to open on a phone. HTTPS
 is needed because phones allow the camera only on a secure address, and the check-in scanner uses it.
 
-- It needs a private `JWT_SECRET` of at least 24 characters in `server/.env`.
 - It uses port 4443, so it can run beside `npm run dev`. Set `LAN_PORT` to change it.
 - This computer makes its own certificate and keeps it in `server/certs` (never committed). A phone
   warns once: on Android choose Advanced, then Proceed; on iPhone choose Show Details, then visit
@@ -178,26 +176,24 @@ is needed because phones allow the camera only on a secure address, and the chec
 - For a real certificate, set `TLS_CERT_FILE` and `TLS_KEY_FILE`.
 - Anyone on the same network can reach the sign-in page. Use it for demos, not for real records.
 
-## Scope and honesty notes
+## Limits
 
-- This is an **academic prototype**, not a production deployment. It uses synthetic
-  demo data. Real student data needs institutional approval.
-- AI output is advisory. It never changes marks, attendance or official records, and
-  quiz drafts need teacher review.
-- The synopsis specifies **PostgreSQL with pgvector**. The prototype runs on the
-  PostgreSQL 18 server of this computer with pgvector 1.0.0. Embeddings live in an
-  `ai_chunks` table (`vector(384)`, HNSW index) inside the same database, separate from
-  the academic records. `docs/ARCHITECTURE.md` gives the table design.
-- Email sending, SSO, ERP integration, biometric attendance and fee modules are
-  outside the synopsis scope and are not implemented.
+- It is built for one college on one computer or server. It was tested with demo data, not with real students and not under heavy load.
+- Before real records go in, the college has to approve the use of the data. Run it with a real certificate, a daily backup, and
+  without the demo accounts.
+- AI is advice. It never gives a mark, never changes a record, and every question or comment it writes waits for a teacher. It can be
+  wrong. How often, on small test sets, is in `ai-service/eval/RESULTS.md`.
+- There is no email, so a forgotten password is reset by the administrator. Single sign-on, ERP, biometrics and fees are not part of it.
 
 ## Screenshots
 
-![Student dashboard](docs/screenshots/dashboard-student.png)
+![The first page of a student: what to do first, attendance and work](docs/screenshots/student-today.jpg)
 
-![Grounded AI tutor answer with sources](docs/screenshots/tutor-grounded-answer.png)
+![Course map with the student's own state of each concept](docs/screenshots/course-map.jpg)
 
-![Teacher attendance register](docs/screenshots/attendance-register.png)
+![Tutor answer with the note it rests on](docs/screenshots/tutor.jpg)
+
+![Marking with suggested comments and the sentence they are about](docs/screenshots/marking.jpg)
 
 ## Documentation
 
@@ -206,4 +202,6 @@ is needed because phones allow the camera only on a secure address, and the chec
   flowchart, module map (the ER diagram is a separate deliverable)
 - `docs/DATABASE.md` — entities, keys and relationships
 - `docs/API.md` — REST endpoint reference with roles
-- `docs/TESTING.md` — automated and browser tests, T1–T10 mapping, limitations
+- `docs/TESTING.md` — what is tested, how, and what is not
+- `ai-service/eval/RESULTS.md` — how good the AI answers, questions, comments and summaries are
+- `docs/archive/` — reports of earlier stages

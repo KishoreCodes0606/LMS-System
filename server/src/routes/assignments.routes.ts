@@ -8,7 +8,8 @@ import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { canAccessCourse, canManageClass, canReadClass, classReach, isActiveInClass, isEnrolled, openSection } from '../services/access.js';
 import { filePathFor, upload, extractText } from '../services/files.js';
-import { aiHealth, suggestComments } from '../services/aiClient.js';
+import { aiHealth } from '../services/aiClient.js';
+import { commentsOn } from '../services/comments.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
 export const assignmentsRouter = Router();
@@ -318,22 +319,9 @@ assignmentsRouter.post(
     const id = intParam(req.params.id);
     const work = await submittedWork(id);
     if (!(await canManageClass(req.user!, work.course_id, work.section_id))) throw new HttpError(403, 'Not your class');
-    if (work.text.trim().split(/\s+/).length < 8) throw new HttpError(409, 'There is too little text to compare with the notes');
-    // The comments quote the notes, so only notes this student may read are used.
-    const documents = await db.all<{ id: number }>(
-      "SELECT id FROM resources WHERE course_id = ? AND status = 'indexed' AND audience <> 'faculty' AND (section_id IS NULL OR section_id = ?)",
-      [work.course_id, work.section_id],
-    );
-    if (!documents.length) throw new HttpError(409, 'This course has no readable notes to compare with');
-    const result = await suggestComments({
-      task: `${work.title}. ${work.description ?? ''}`.slice(0, 2000),
-      work: work.text.slice(0, 12_000),
-      course_id: work.course_id,
-      allowed_document_ids: documents.map((row) => `resource-${row.id}`),
-    });
-    if (!result.available) throw new HttpError(409, 'The AI model on this computer is not running');
-    audit(req.user!.id, 'suggest', 'feedback', id, `${result.points.length} comments`);
-    res.json({ points: result.points });
+    const points = await commentsOn({ task: `${work.title}. ${work.description ?? ''}`, work: work.text, least: 8, courseId: work.course_id, sectionId: work.section_id });
+    audit(req.user!.id, 'suggest', 'feedback', id, `${points.length} comments`);
+    res.json({ points });
   }),
 );
 

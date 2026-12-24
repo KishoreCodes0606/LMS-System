@@ -1,8 +1,7 @@
 # Database design
 
-Schema source: `server/src/db/schema.sql`, applied to PostgreSQL 18. Twenty academic
-tables, with foreign keys, unique constraints and indexes on the common filters. One
-more table, `ai_chunks`, holds the retrieval vectors for the AI service.
+Schema source: `server/src/db/schema.sql`, applied to PostgreSQL 18 at every start. It only adds, so an existing
+database keeps its data. This page explains the main tables. One more table, `ai_chunks`, belongs to the AI service.
 
 ## Academic master data
 
@@ -30,7 +29,7 @@ more table, `ai_chunks`, holds the retrieval vectors for the AI service.
 | `timetable` | `section_id`, `course_id`, `teacher_id`, `day_of_week`, times, `room` | weekly slots |
 | `class_sessions` | `course_id`, `section_id`, `teacher_id`, `session_date`, `start_time`, `status`; unique(course, section, date, time) | scheduled/completed/cancelled |
 | `attendance` | `session_id`, `student_id`, `status`, `marked_by`; unique(session, student) | present/absent/late/excused; duplicates blocked |
-| `resources` | `course_id`, `uploader_id`, file metadata, `text_content`, `audience`, `status`, `version` | pending/indexed/failed |
+| `resources` | `course_id`, `uploader_id`, file metadata, `text_content`, `audience`, `kind`, `exam_year`, `status`, `summary_json` | notes or past paper; the search index is on `material_words(title, text_content)` |
 | `assignments` | `course_id`, `section_id`, `teacher_id`, `due_at`, `max_marks` | one per task |
 | `submissions` | `assignment_id`, `student_id`, file, `status`, `marks`, `feedback`; unique(assignment, student) | submitted/late/reviewed |
 | `announcements` | `author_id`, `title`, `body`, `audience`, `course_id`, `department_id`, `pinned` | role-scoped feed |
@@ -76,3 +75,11 @@ and btree indexes on `document_id` and `course_id`.
 - `enrollments.decided_by` is `rule` or `person`. Only `rule` rows are managed by `services/enrolment.ts`.
 - `semester_moves` and `semester_move_students` record each change, which is what makes undo possible.
 - `concepts`, `course_maps` (draft, approved, replaced) and `question_concepts` hold the course map. It belongs to the subject.
+
+## Corrections, practice and class questions
+
+- `correction_requests` holds what a student asked, the value at that time, the answer and the new value. Only one request per record
+  can be open. `record_id` points at `attendance`, `exam_results`, `submissions` or `quiz_attempts`, depending on `kind`.
+- `practice_questions` belong to a subject, `practice_cards` hold what one student has to repeat and when. Staff never see a student's cards.
+- `live_polls` and `live_poll_answers` are the class questions. Staff see counts, not names.
+- `users.must_change_password` is set for every password that somebody else chose.

@@ -52,7 +52,7 @@ os.environ.pop("OPENAI_API_KEY", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import embeddings, feedback, llm, questions, service, store, tutor  # noqa: E402
+from app import embeddings, feedback, llm, questions, service, store, summary, tutor  # noqa: E402
 from app.main import SERVICE_KEY, app  # noqa: E402
 
 store.init_db()
@@ -335,6 +335,65 @@ class FeedbackTests(unittest.TestCase):
         body = {"task": "Explain.", "work": self.WORK, "course_id": 1, "allowed_document_ids": ["resource-1"]}
         response = client.post("/feedback/suggest", headers=HEADERS, json=body)
         self.assertEqual(response.json(), {"points": [], "available": False})
+
+
+class SummaryTests(unittest.TestCase):
+    NOTE = (
+        "Networks: Unit 1: Transport\n\n1. TCP and UDP\nTCP resends lost segments. UDP does not resend them.\nIt is faster.\n\n"
+        "2. DNS\nDNS translates names into IP addresses. Answers are cached for a time.\n\n"
+        "A paragraph that runs on over the end of the line without any\nheading above it. It has a second sentence."
+    )
+
+    def run_model(self, replies: list[dict], supported: bool = True) -> dict:
+        answers = iter(replies)
+        with mock.patch.object(llm, "tutor_provider", return_value="local"), \
+                mock.patch.object(llm, "tutor_json", side_effect=lambda *a, **k: next(answers)), \
+                mock.patch.object(tutor, "supported", return_value=[supported]), \
+                mock.patch.object(summary, "ThreadPoolExecutor", _InOrder):
+            return summary.summarise(self.NOTE)
+
+    def test_headings_are_found_and_wrapped_lines_are_not_headings(self) -> None:
+        parts = summary.sections(self.NOTE)
+        self.assertEqual([part["heading"] for part in parts], ["TCP and UDP", "DNS"])
+        self.assertIn("A paragraph that runs on over the end of the line without any heading above it.", parts[1]["rows"])
+
+    def test_every_section_gets_a_part_with_its_source(self) -> None:
+        said = lambda text: ({"text": text, "notes": [1, 99]}, "local")  # noqa: E731
+        result = self.run_model([said("Only TCP sends lost data again (N1)."), said("DNS turns names into addresses.")])
+        self.assertEqual([point["text"] for point in result["points"]], ["Only TCP sends lost data again.", "DNS turns names into addresses."])
+        self.assertEqual(result["points"][0]["quote"], "TCP resends lost segments.")
+        self.assertEqual(result["provider"], "local")
+
+    def test_a_part_that_says_more_than_the_note_becomes_a_quote(self) -> None:
+        said = ({"text": "TCP was invented in 1974 by two people.", "notes": [1]}, "local")
+        result = self.run_model([said, said], supported=False)
+        self.assertFalse(any(point["own_words"] or "1974" in point["text"] for point in result["points"]))
+
+    def test_without_a_model_the_whole_summary_is_quotes(self) -> None:
+        result = summary.summarise(self.NOTE)
+        self.assertEqual(result["provider"], "quotes")
+        for point in result["points"]:
+            self.assertEqual(point["text"], point["quote"])
+        self.assertEqual(self.run_model([({"text": "Only TCP sends lost data again.", "notes": [1]}, "local"), None])["provider"], "quotes")
+
+    def test_a_long_note_says_how_much_was_read(self) -> None:
+        text = "\n\n".join(f"{at}. Topic {at}\nThis is one full sentence here." for at in range(1, 21))
+        result = summary.summarise(text)
+        self.assertEqual((result["sections"], result["read"]), (20, summary.SECTIONS))
+
+
+class _InOrder:
+    """Stands in for the two threads, so the answers of the test come in a fixed order."""
+
+    def __init__(self, _count: int) -> None: ...
+
+    def __enter__(self) -> "_InOrder":
+        return self
+
+    def __exit__(self, *_error: object) -> None: ...
+
+    def map(self, work, rows):
+        return map(work, rows)
 
 
 if __name__ == "__main__":

@@ -64,6 +64,9 @@ Checks run on the server for every request. Client-side hiding is only cosmetic.
 Vectors of two models are never compared. When the model changes, `refresh_index` prepares the stored passages again
 at start-up. Without the local search model a hashed word vector of the same size (384) is used.
 
+Summaries read a note section by section. Each part is compared with its section, and the first summary is kept in
+`resources.summary_json`. Past papers are never prepared for the tutor.
+
 AI output is advisory. Quizzes are stored as drafts and need a teacher decision.
 AI never writes official marks, attendance or notices.
 
@@ -72,8 +75,8 @@ AI never writes official marks, attendance or notices.
 Files are stored outside the web root in `server/uploads/` with a random name. The
 database keeps the original name, MIME type, size, uploader, course, audience,
 version and processing status. Downloads go through an authorized API route.
-Only PDF, TXT, MD and CSV files are accepted. `.docx` is not supported in the
-prototype; export to PDF first.
+Only PDF, TXT, MD and CSV files are accepted. `.docx` is not supported;
+export to PDF first.
 
 ## Database
 
@@ -119,15 +122,19 @@ dimension needs a new column type and a reindex.
 `smartlearn` database. New databases, including the temporary test databases, then
 already have `vector` and need no superuser call.
 
-## Security controls in the prototype
+## Security
 
-- Passwords hashed with bcrypt (cost 10); JWT valid for 12 hours.
-- Server-side role and ownership checks on every protected route.
-- Input validation with zod; parameterized SQL everywhere.
-- Upload type, size and access checks; downloads are authenticated.
-- Audit log for logins, role changes, attendance saves, grade changes, publishes,
-  deletions and CSV exports.
-- AI endpoints require a shared service key; the AI service is not exposed to the browser.
+- Passwords are hashed with bcrypt. A password that another person chose works once, to choose an own one. Eight wrong passwords in
+  15 minutes make the account wait. A new password signs out every other device.
+- Every route checks role and ownership on the server. One rule for reading a class and one for changing it live in
+  `server/src/services/access.ts`.
+- Each installation makes its own secret for signing logins (`server/.secret`), unless `JWT_SECRET` is set.
+- The API answers its own web app only, there is no access for other sites. Security headers limit scripts, frames and forms to the
+  app itself.
+- Input is checked with zod and SQL always uses parameters. Uploads have limits for type and size, get random names and are served
+  only after a rights check.
+- Finished semesters are locked by triggers in the database, so a mistake in a route cannot change them.
+- The AI service listens on this computer only and needs a key. Student work goes to the local model only.
+- The audit log keeps sign-ins, changed marks, attendance, corrections, people, publishing, deletions and exports.
 
-Production use would also need HTTPS, secrets management, rate limiting at the edge,
-backups and restore tests, and institutional approval of data retention.
+`npm run backup` and `npm run restore` save and restore the database with all uploaded files.

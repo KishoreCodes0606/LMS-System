@@ -1,6 +1,7 @@
 import { ClipboardCheck, GraduationCap, MessageCircleQuestion, NotebookPen, Presentation, ShieldCheck, Trophy, UsersRound } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { Alert, Button, Field, Input } from '../components/ui';
 import { IconChip } from '../components/Tile';
@@ -23,10 +24,24 @@ const FEATURES = [
 export default function LoginPage() {
   const { login } = useAuth();
   const navigate = useNavigate();
-  const [email, setEmail] = useState('student@smartlearn.edu');
-  const [password, setPassword] = useState('Passw0rd!');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [demo, setDemo] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  // Only an installation with demo data has these accounts.
+  useEffect(() => {
+    api
+      .get<{ demo: boolean }>('/health')
+      .then((data) => {
+        if (!data.demo) return;
+        setDemo(true);
+        setEmail((now) => now || DEMO[0].email);
+        setPassword((now) => now || 'Passw0rd!');
+      })
+      .catch(() => undefined);
+  }, []);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -110,6 +125,7 @@ export default function LoginPage() {
             </Button>
           </form>
 
+          {demo ? (
           <div className="mt-8 rounded-2xl bg-desk p-4">
             <p className="font-semibold">Demo accounts</p>
             <p className="text-xs text-muted">Choose one to fill in the form. The password is Passw0rd!</p>
@@ -136,6 +152,7 @@ export default function LoginPage() {
               ))}
             </ul>
           </div>
+          ) : null}
         </div>
       </div>
     </div>

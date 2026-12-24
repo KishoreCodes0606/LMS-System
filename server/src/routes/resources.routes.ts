@@ -10,6 +10,9 @@ import { extractText, filePathFor, removeFile, upload } from '../services/files.
 import { deleteDocument, indexDocument } from '../services/aiClient.js';
 import { courseStudentIds, enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
+/** The last examination papers may be of next year's session, but not later. */
+const EXAM_YEAR = z.coerce.number().int().min(1950).max(new Date().getFullYear() + 1).optional();
+
 export const resourcesRouter = Router();
 resourcesRouter.use(authenticate);
 
@@ -22,7 +25,7 @@ resourcesRouter.get(
     const readable = readableResourceFilter(req.user!, 'r');
     const rows = await db.all(
       `SELECT r.id, r.course_id, r.title, r.description, r.file_name, r.mime_type, r.size_bytes,
-              r.audience, r.status, r.index_message, r.version, r.created_at,
+              r.audience, r.status, r.index_message, r.version, r.created_at, r.kind, r.exam_year, r.exam_type,
               u.full_name AS uploader, LENGTH(COALESCE(r.text_content, '')) AS text_length
          FROM resources r JOIN users u ON u.id = r.uploader_id
         WHERE r.course_id = ? AND ${readable.sql}
@@ -62,6 +65,9 @@ resourcesRouter.post(
         section_id: z.coerce.number().int().positive().optional(),
         audience: z.enum(['students', 'faculty', 'all']).default('students'),
         text_content: z.string().optional(),
+        kind: z.enum(['notes', 'past_paper']).default('notes'),
+        exam_year: EXAM_YEAR,
+        exam_type: z.enum(['internal', 'midterm', 'end_semester', 'practical']).optional(),
       }),
       req.body,
     );
@@ -69,6 +75,8 @@ resourcesRouter.post(
       throw new HttpError(403, 'You can only add materials to your assigned courses');
     }
     if (body.section_id && !(await canManageClass(req.user!, body.course_id, body.section_id))) throw new HttpError(403, 'This is not your class');
+    const paper = body.kind === 'past_paper';
+    if (paper && !body.exam_year) throw new HttpError(400, 'Say from which year this paper is');
     if (!req.file && !body.text_content) {
       throw new HttpError(400, 'Attach a PDF/TXT/MD/CSV file or provide note text');
     }
@@ -89,8 +97,8 @@ resourcesRouter.post(
 
     const resourceId = await db.insert(
       `INSERT INTO resources (course_id, section_id, uploader_id, title, description, file_name,
-         stored_name, mime_type, size_bytes, text_content, audience, status)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+         stored_name, mime_type, size_bytes, text_content, audience, kind, exam_year, exam_type, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
       [
         body.course_id,
         body.section_id ?? null,
@@ -103,6 +111,9 @@ resourcesRouter.post(
         req.file?.size ?? Buffer.byteLength(text, 'utf8'),
         text,
         body.audience,
+        body.kind,
+        paper ? body.exam_year : null,
+        paper ? (body.exam_type ?? null) : null,
       ],
     );
     audit(req.user!.id, 'create', 'resource', resourceId, body.title);
@@ -112,7 +123,7 @@ resourcesRouter.post(
         : await courseStudentIds(body.course_id);
       await notifyUsers(students, {
         type: 'resource_new',
-        title: `New study material: ${body.title}`,
+        title: `${paper ? 'New past paper' : 'New study material'}: ${body.title}`,
         body: body.description || 'Your teacher published new material for this course.',
         link: `/courses/${body.course_id}`,
         courseId: body.course_id,
@@ -161,10 +172,12 @@ export async function indexResource(resourceId: number): Promise<void> {
     course_id: number;
     text_content: string | null;
     mime_type: string | null;
-  }>('SELECT r.id, r.title, r.course_id, r.text_content, r.mime_type FROM resources r WHERE r.id = ?', [
+    kind: string;
+  }>('SELECT r.id, r.title, r.course_id, r.text_content, r.mime_type, r.kind FROM resources r WHERE r.id = ?', [
     resourceId,
   ]);
-  if (!row) return;
+  // The tutor and the question drafts read only what is indexed, so a paper stays out of both.
+  if (!row || row.kind === 'past_paper') return;
   if (!row.text_content?.trim()) {
     await db.exec("UPDATE resources SET status = 'failed', index_message = ? WHERE id = ?", [
       'No text to index',
@@ -197,9 +210,10 @@ resourcesRouter.post(
   requireRole('teacher', 'hod', 'admin'),
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
-    const row = await db.one<{ course_id: number }>('SELECT course_id FROM resources WHERE id = ?', [id]);
+    const row = await db.one<{ course_id: number; kind: string }>('SELECT course_id, kind FROM resources WHERE id = ?', [id]);
     if (!row) throw new HttpError(404, 'Resource not found');
     if (!(await canManageCourse(req.user!, row.course_id))) throw new HttpError(403, 'Not your course');
+    if (row.kind === 'past_paper') throw new HttpError(400, 'The tutor does not read past papers');
     await db.exec("UPDATE resources SET status = 'pending', index_message = NULL WHERE id = ?", [id]);
     await indexResource(id);
     res.json(await db.one('SELECT status, index_message FROM resources WHERE id = ?', [id]));

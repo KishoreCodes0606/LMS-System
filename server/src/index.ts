@@ -6,8 +6,8 @@ import { createLanServer, localAddresses, mainAddress } from './services/lan.js'
 
 // Only this computer can connect unless the server is started with --lan.
 const lan = process.argv.includes('--lan');
-if (lan && (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 24)) {
-  console.error('Set JWT_SECRET in server/.env to a private value of at least 24 characters before opening the app to your network.');
+if (lan && config.jwtSecret.length < 24) {
+  console.error('JWT_SECRET in server/.env is too short. Remove it, or set at least 24 characters, before opening the app to your network.');
   process.exit(1);
 }
 

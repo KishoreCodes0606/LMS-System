@@ -13,6 +13,7 @@ import {
   draftQuestions,
   insights,
   summarize,
+  type Summary,
 } from '../services/aiClient.js';
 
 export const aiRouter = Router();
@@ -123,15 +124,24 @@ aiRouter.post(
       text_content: string | null;
       section_id: number | null;
       audience: string;
+      kind: string;
+      summary_json: Summary | null;
     }>('SELECT * FROM resources WHERE id = ?', [body.resource_id]);
     if (!row) throw new HttpError(404, 'Resource not found');
     if (!(await canReadResource(req.user!, row))) throw new HttpError(403, 'You cannot open this material');
+    if (row.kind === 'past_paper') throw new HttpError(400, 'A question paper has no summary');
     if (!row.text_content) throw new HttpError(400, 'This resource has no text to summarize');
+    if (row.summary_json) {
+      res.json(row.summary_json);
+      return;
+    }
     const result = await summarize({
-      text: row.text_content.slice(0, 12_000),
+      text: row.text_content.slice(0, 60_000),
       allowed_document_ids: [`resource-${row.id}`],
       document_id: `resource-${row.id}`,
     });
+    // Quotes are only the stand-in while the model is not running.
+    if (result.provider !== 'quotes') await db.exec('UPDATE resources SET summary_json = ? WHERE id = ?', [JSON.stringify(result), row.id]);
     res.json(result);
   }),
 );

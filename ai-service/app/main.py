@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from . import embeddings, feedback, llm, questions, runner, service, store, tutor
+from . import embeddings, feedback, llm, questions, runner, service, store, summary, tutor
 
 _drafting = threading.Lock()
 SERVICE_KEY = os.getenv("AI_SERVICE_KEY", "smartlearn-dev-key")
@@ -139,7 +139,7 @@ def summarize(request: SummarizeRequest) -> dict[str, Any]:
         text = "\n\n".join(chunk["text"] for chunk in chunks)
     if not text:
         raise HTTPException(status_code=400, detail="Provide text or a document_id")
-    return service.summarise(text)
+    return summary.summarise(text)
 
 
 @app.post("/questions/draft", dependencies=[Depends(require_key)])

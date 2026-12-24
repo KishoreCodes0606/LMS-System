@@ -117,7 +117,7 @@ export async function seedFinishedSemester(ids: Ids): Promise<void> {
 
 /** A published map of Artificial Intelligence from the headings of its notes, with the order a teacher would add. */
 export async function seedCourseMap(course: number, teacher: number): Promise<void> {
-  const notes = await db.all<{ id: number; title: string; text_content: string }>("SELECT id, title, text_content FROM resources WHERE course_id = ? AND audience <> 'faculty' ORDER BY id", [course]);
+  const notes = await db.all<{ id: number; title: string; text_content: string }>("SELECT id, title, text_content FROM resources WHERE course_id = ? AND audience <> 'faculty' AND kind = 'notes' ORDER BY id", [course]);
   const seen = new Set<string>();
   const units = [];
   for (const note of notes) {
@@ -149,5 +149,58 @@ export async function seedCourseMap(course: number, teacher: number): Promise<vo
   for (const question of await db.all<{ id: number; prompt: string; options: Array<{ text: string }> }>('SELECT id, prompt, options FROM practice_questions WHERE course_id = ?', [course])) {
     const concept = suggestConcept(`${question.prompt} ${question.options.map((option) => option.text).join(' ')}`, concepts);
     if (concept) await db.exec('INSERT INTO question_concepts (question_id, concept_id, tagged_by) VALUES (?, ?, ?)', [question.id, concept, teacher]);
+  }
+}
+
+/** Invented papers of earlier years, and two students of section A who say that a record is wrong. */
+export async function seedPapersAndCorrections(courses: { ai: number; ml: number }, teacher: number): Promise<void> {
+  const year = new Date().getFullYear();
+  const papers: Array<[number, string, number, string, string]> = [
+    [courses.ai, 'Artificial Intelligence, end semester', year - 1, 'end_semester', 'Time: 3 hours. Full marks: 70\n\nGroup A (answer all, 2 marks each)\n1. What is a token?\n2. Why are positional encodings needed?\n3. Name the three vectors of self-attention.\n4. What does the softmax function do in attention?\n5. Give one use of an encoder-only model.\n\nGroup B (answer any four, 15 marks each)\n6. Explain scaled dot-product attention. Why are the scores divided by the square root of the key size?\n7. Compare encoder-only, decoder-only and encoder-decoder models with one use of each.\n8. Draw the architecture of a transformer block and explain each part.\n9. What is retrieval-augmented generation? How does it reduce unsupported claims?\n10. Discuss the limits of attention for long documents.'],
+    [courses.ai, 'Artificial Intelligence, midterm', year - 2, 'midterm', 'Time: 90 minutes. Full marks: 30\n\n1. Explain tokenisation and embeddings with an example. (10)\n2. What is multi-head attention, and why is one head not enough? (10)\n3. Masked self-attention is used in the decoder. Explain why. (10)'],
+    [courses.ml, 'Machine Learning, end semester', year - 1, 'end_semester', 'Time: 3 hours. Full marks: 70\n\n1. Compare classification and regression with one example of each. (10)\n2. Explain bias and variance. How do you see them in training and validation error? (15)\n3. A test finds 40 of 50 ill people and wrongly marks 10 healthy people. Compute precision, recall and F1. (15)\n4. What is k-fold cross-validation and when is it useful? (15)\n5. How can test data leak into training? Give two ways to prevent it. (15)'],
+  ];
+  for (const [course, title, exam_year, exam_type, text] of papers) {
+    await db.insert(
+      "INSERT INTO resources (course_id, uploader_id, title, description, file_name, mime_type, size_bytes, text_content, audience, kind, exam_year, exam_type) VALUES (?, ?, ?, '', ?, 'text/plain', ?, ?, 'students', 'past_paper', ?, ?)",
+      [course, teacher, title, `${title.toLowerCase().replace(/[^a-z]+/g, '-')}-${exam_year}.txt`, Buffer.byteLength(text), text, exam_year, exam_type],
+    );
+  }
+  const absent = await db.all<{ id: number; student_id: number; section_id: number; session_date: string }>(
+    `SELECT DISTINCT ON (a.student_id) a.id, a.student_id, cs.section_id, cs.session_date FROM attendance a JOIN class_sessions cs ON cs.id = a.session_id
+       JOIN sections s ON s.id = cs.section_id AND s.closed_at IS NULL JOIN users u ON u.id = a.student_id
+      WHERE cs.course_id = ? AND a.status = 'absent' AND s.name = 'A' AND u.email <> 'student@smartlearn.edu' ORDER BY a.student_id, cs.session_date DESC LIMIT 2`,
+    [courses.ai],
+  );
+  const said = ['I was in class that day. I sat in the last row and answered the question about softmax.', 'I came ten minutes late because of the bus, but I was there until the end.'];
+  for (const [at, row] of absent.entries()) {
+    const label = `Attendance on ${new Date(`${row.session_date}T12:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}`;
+    await db.exec("INSERT INTO correction_requests (student_id, kind, record_id, course_id, section_id, label, value_before, message) VALUES (?, 'attendance', ?, ?, ?, ?, 'absent', ?)", [row.student_id, row.id, courses.ai, row.section_id, label, said[at]]);
+  }
+  if (!absent.length) return;
+
+  // A short written quiz that is over and waits for the teacher. Two answers hold a real mistake.
+  const section = absent[0].section_id;
+  const semester = (await db.one<{ semester_id: number }>('SELECT semester_id FROM sections WHERE id = ?', [section]))!.semester_id;
+  const quiz = await db.insert(
+    "INSERT INTO quizzes (course_id, section_id, semester_id, teacher_id, title, description, total_marks, start_at, end_at, duration_minutes, is_published) VALUES (?, ?, ?, ?, 'Unit 3: explain in your own words', 'Two short written answers.', 10, now() - interval '4 days', now() - interval '3 days', 20, TRUE)",
+    [courses.ai, section, semester, teacher],
+  );
+  const prompts = ['Why does a transformer need positional encodings?', 'What happens to the cost of attention when a text gets longer?'];
+  const questions: number[] = [];
+  for (const [at, prompt] of prompts.entries()) {
+    questions.push(await db.insert("INSERT INTO quiz_questions (quiz_id, type, prompt, options, correct_answers, marks, position) VALUES (?, 'short_answer', ?, '[]', '[]', 5, ?)", [quiz, prompt, at + 1]));
+  }
+  const written = [
+    ['Attention by itself does not know the order of the tokens, so the encodings tell the model where each token stands.', 'The cost grows linearly, so a text of double length costs only twice as much.'],
+    ['They make the model smaller and faster to train.', 'It grows with the square of the length, so long documents have to be cut into parts.'],
+    ['Because the order of words matters and attention does not see it.', ''],
+  ];
+  const students = await db.all<{ student_id: number }>("SELECT e.student_id FROM enrollments e JOIN users u ON u.id = e.student_id WHERE e.course_id = ? AND e.section_id = ? AND e.status = 'active' AND u.email <> 'student@smartlearn.edu' ORDER BY e.student_id LIMIT 3", [courses.ai, section]);
+  for (const [at, { student_id }] of students.entries()) {
+    const attempt = await db.insert("INSERT INTO quiz_attempts (quiz_id, student_id, started_at, expires_at, submitted_at, status, max_marks) VALUES (?, ?, now() - interval '80 hours', now() - interval '79 hours', now() - interval '79 hours', 'submitted', 10)", [quiz, student_id]);
+    for (const [place, text] of written[at].entries()) {
+      if (text) await db.exec('INSERT INTO quiz_answers (attempt_id, question_id, answer) VALUES (?, ?, ?::jsonb)', [attempt, questions[place], JSON.stringify([text])]);
+    }
   }
 }

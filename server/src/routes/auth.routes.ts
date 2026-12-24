@@ -41,7 +41,7 @@ authRouter.get(
   authenticate,
   asyncHandler(async (req, res) => {
     const row = await db.one(
-      `SELECT u.id, u.full_name, u.email, u.role, u.institutional_id, u.phone, u.address, u.status,
+      `SELECT u.id, u.full_name, u.email, u.role, u.institutional_id, u.phone, u.address, u.status, u.must_change_password,
               u.department_id, u.programme_id, u.batch_id, u.semester_id, u.section_id,
               u.registration_number, u.emergency_contact_name, u.emergency_contact_relation,
               u.emergency_contact_phone, (u.photo_stored_name IS NOT NULL) AS has_photo,
@@ -68,6 +68,7 @@ authRouter.post(
       z.object({ current_password: z.string().min(1), new_password: z.string().min(8) }),
       req.body,
     );
+    if (body.new_password === body.current_password) throw new HttpError(400, 'Choose a password that is different from the old one');
     const row = await db.one<{ password_hash: string }>('SELECT password_hash FROM users WHERE id = ?', [
       req.user!.id,
     ]);
@@ -75,7 +76,7 @@ authRouter.post(
       throw new HttpError(400, 'Current password is incorrect');
     }
     const updated = await db.one<{ token_version: number }>(
-      'UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ? RETURNING token_version',
+      'UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = FALSE WHERE id = ? RETURNING token_version',
       [hashPassword(body.new_password), req.user!.id],
     );
     audit(req.user!.id, 'password_change', 'user', req.user!.id, 'Password changed');

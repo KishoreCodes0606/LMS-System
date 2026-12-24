@@ -3,7 +3,7 @@ import path from 'node:path';
 import { config } from './config.js';
 import { db, closePool, resetDatabase } from './db.js';
 import { hashPassword } from './auth.js';
-import { seedCourseMap, seedFinishedSemester, seedStructure } from './seedCollege.js';
+import { seedCourseMap, seedFinishedSemester, seedStructure, seedPapersAndCorrections } from './seedCollege.js';
 import { EXTRA_STUDENTS, seedPractice } from './seedPractice.js';
 
 const PASSWORD = 'Passw0rd!';
@@ -757,6 +757,8 @@ async function run(): Promise<void> {
     '1',
     'Semester 7 internal assessment schedule',
   );
+
+  await seedPapersAndCorrections({ ai: courseIds['CS701'], ml: courseIds['CS702'] }, teacherBarun);
 
   console.log('Seed complete:');
   const people = await db.one<{ students: number; staff: number }>("SELECT COUNT(*) FILTER (WHERE role = 'student') AS students, COUNT(*) FILTER (WHERE role <> 'student') AS staff FROM users");

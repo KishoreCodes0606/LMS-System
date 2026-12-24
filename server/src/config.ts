@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +11,14 @@ function resolveFromServer(value: string): string {
   return path.isAbsolute(value) ? value : path.resolve(serverRoot, value);
 }
 
+/** Without a secret of its own, each installation makes one. A secret that stands in the code protects nobody. */
+function signInSecret(): string {
+  if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
+  const file = path.join(serverRoot, '.secret');
+  if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(48).toString('base64url'), { mode: 0o600 });
+  return fs.readFileSync(file, 'utf8').trim();
+}
+
 export const config = {
   port: Number(process.env.PORT) || 4000,
   // The Wi-Fi mode has its own port, so it can run beside the development server.
@@ -18,7 +27,7 @@ export const config = {
   // A real certificate, when there is one, replaces the one this computer makes.
   tlsCertFile: process.env.TLS_CERT_FILE,
   tlsKeyFile: process.env.TLS_KEY_FILE,
-  jwtSecret: process.env.JWT_SECRET ?? 'smartlearn-dev-secret',
+  jwtSecret: signInSecret(),
   databaseUrl:
     process.env.DATABASE_URL ?? 'postgres://smartlearn:smartlearn@127.0.0.1:5432/smartlearn',
   webDir: resolveFromServer(process.env.WEB_DIR ?? '../client/dist'),

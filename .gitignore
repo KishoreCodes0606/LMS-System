@@ -24,3 +24,7 @@ SmartLearn_Student_Portal_Final_Review.zip
 # Local AI model files (npm run ai:models)
 models/
 ai-service/eval/last-run.txt
+
+# Made by each installation. Never share them.
+server/.secret
+backups/

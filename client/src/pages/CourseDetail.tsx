@@ -1,4 +1,4 @@
-import { BookOpenText, Download, Eye, FileText, Lamp, Pencil, PencilRuler, RefreshCw, Repeat2, Sparkles, Trash2, Upload } from 'lucide-react';
+import { BookOpenText, Download, Eye, FileText, Lamp, Pencil, PencilRuler, RefreshCw, Repeat2, ScrollText, Sparkles, Trash2, Upload } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Avatar } from '../components/Avatar';
@@ -45,6 +45,45 @@ interface Resource {
   created_at: string;
   uploader: string;
   text_length: number;
+  kind: 'notes' | 'past_paper';
+  exam_year: number | null;
+  exam_type: string | null;
+}
+
+interface Summary {
+  points: Array<{ heading: string | null; text: string; quote: string; own_words: boolean }>;
+  provider: string;
+  sections: number;
+  read: number;
+}
+
+const EXAM_TYPES: Record<string, string> = { internal: 'Internal', midterm: 'Midterm', end_semester: 'End semester', practical: 'Practical' };
+
+/** The note, with the searched words marked and the first one in view. */
+function NoteText({ text, find }: { text: string; find: string }) {
+  const first = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // The braces matter: newer browsers return a promise here, and an effect may not return one.
+    first.current?.scrollIntoView({ block: 'center' });
+  }, []);
+  const words = find.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? [];
+  // "graphs" also marks "graph": the search itself finds other forms of a word.
+  const stems = words.map((word) => word.replace(/(ies|es|s|ing|ed)$/, '')).filter((word) => word.length > 2);
+  if (!stems.length) return <>{text}</>;
+  const parts = text.split(new RegExp(`(${stems.join('|')})`, 'giu'));
+  return (
+    <>
+      {parts.map((part, at) =>
+        at % 2 ? (
+          <mark key={at} ref={at === 1 ? first : undefined} className="rounded-sm bg-amber-soft text-inherit">
+            {part}
+          </mark>
+        ) : (
+          part
+        ),
+      )}
+    </>
+  );
 }
 
 interface RosterStudent {
@@ -155,8 +194,9 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const [preview, setPreview] = useState<{ title: string; text: string } | null>(null);
-  const [aiOutput, setAiOutput] = useState<{ title: string; body: string } | null>(null);
+  const [preview, setPreview] = useState<{ title: string; text: string; find: string } | null>(null);
+  const [kind, setKind] = useState<Resource['kind']>('notes');
+  const [aiOutput, setAiOutput] = useState<(Summary & { title: string }) | null>(null);
   const [aiBusy, setAiBusy] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -171,7 +211,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
       await api.post('/resources', formData);
       form.reset();
       setAdding(false);
-      setMessage('Material added. It is being prepared for the tutor.');
+      setMessage(kind === 'notes' ? 'Material added. It is being prepared for the tutor.' : 'Past paper added.');
       reload();
     } catch (err) {
       setFormError((err as Error).message);
@@ -183,10 +223,12 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
   // A concept of the course map opens its note directly.
   const [params, setParams] = useSearchParams();
   const asked = Number(params.get('note')) || null;
+  const find = params.get('find') ?? '';
   useEffect(() => {
     const note = data?.resources.find((row) => row.id === asked);
     if (note) {
-      void openText(note.id, note.title);
+      setKind(note.kind);
+      void openText(note.id, note.title, find);
       setParams({}, { replace: true });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -209,10 +251,10 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
     }
   }
 
-  async function openText(resourceId: number, title: string) {
+  async function openText(resourceId: number, title: string, words = '') {
     try {
       const data = await api.get<{ resource: { text_content: string } }>(`/resources/${resourceId}`);
-      setPreview({ title, text: data.resource.text_content ?? '' });
+      setPreview({ title, text: data.resource.text_content ?? '', find: words });
     } catch (err) {
       setFormError((err as Error).message);
     }
@@ -222,8 +264,8 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
     setAiBusy(resourceId);
     setFormError(null);
     try {
-      const data = await api.post<{ summary: string; provider: string }>('/ai/summarize', { resource_id: resourceId });
-      setAiOutput({ title: `Summary of ${title}`, body: data.summary  });
+      const data = await api.post<Summary>('/ai/summarize', { resource_id: resourceId });
+      setAiOutput({ title: `Summary of ${title}`, ...data });
     } catch (err) {
       setFormError((err as Error).message);
     } finally {
@@ -266,37 +308,63 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
     }
   }
 
+  const all = data?.resources ?? [];
+  const papers = all.filter((row) => row.kind === 'past_paper');
+  const shown = kind === 'notes' ? all.filter((row) => row.kind === 'notes') : [...papers].sort((a, b) => Number(b.exam_year) - Number(a.exam_year));
+
   return (
     <div className="space-y-4">
       {formError && !adding && !editing ? <Alert>{formError}</Alert> : null}
       {message ? <Alert tone="green">{message}</Alert> : null}
-      {canManage ? (
-        <Button onClick={() => setAdding(true)}>
-          <Upload size={17} aria-hidden />
-          Add material
-        </Button>
-      ) : null}
+      <div className="flex flex-wrap items-center gap-3">
+        <Segmented
+          id="material-kind"
+          label="Kind of material"
+          value={kind}
+          onChange={setKind}
+          options={[
+            { id: 'notes', label: 'Notes', count: all.length - papers.length },
+            { id: 'past_paper', label: 'Past papers', count: papers.length },
+          ]}
+        />
+        {canManage ? (
+          <Button onClick={() => setAdding(true)}>
+            <Upload size={17} aria-hidden />
+            {kind === 'notes' ? 'Add material' : 'Add past paper'}
+          </Button>
+        ) : null}
+      </div>
       {loading && !data ? <LoadingBlock /> : null}
       {error ? <Alert>{error}</Alert> : null}
-      {data?.resources.length === 0 ? (
+      {data && !shown.length ? (
         <div className="sheet">
-          <EmptyState title="No study material yet" description={canManage ? 'Add your unit notes. The tutor can then answer from them.' : 'Your teacher has not added notes for this course yet.'} />
+          {kind === 'notes' ? (
+            <EmptyState title="No study material yet" description={canManage ? 'Add your unit notes. The tutor can then answer from them.' : 'Your teacher has not added notes for this course yet.'} />
+          ) : (
+            <EmptyState title="No past papers yet" description={canManage ? 'Add papers of earlier years, so students see how questions are asked. The tutor does not read them.' : 'Your teacher has not added papers of earlier years yet.'} />
+          )}
         </div>
       ) : null}
 
       <Reveal className="grid gap-4 lg:grid-cols-2">
-        {(data?.resources ?? []).map((resource) => (
+        {shown.map((resource) => (
           <RevealItem key={resource.id} className="sheet flex flex-col p-5">
             <div className="flex items-start gap-4">
-              <IconChip icon={FileText} tone={resource.status === 'failed' ? 'orange' : 'blue'} className="h-12 w-12" />
+              <IconChip icon={kind === 'notes' ? FileText : ScrollText} tone={kind === 'past_paper' ? 'amber' : resource.status === 'failed' ? 'orange' : 'blue'} className="h-12 w-12" />
               <div className="min-w-0 flex-1">
                 <h2 className="font-semibold leading-snug">{resource.title}</h2>
                 <p className="mt-0.5 truncate text-xs text-muted">
                   {resource.file_name}, {Math.max(1, Math.round(resource.size_bytes / 1024))} KB, {formatDate(resource.created_at)}
                 </p>
                 <p className="mt-2 flex flex-wrap gap-1.5">
+                  {resource.kind === 'past_paper' ? (
+                    <Badge tone="amber">
+                      {resource.exam_type ? `${EXAM_TYPES[resource.exam_type]}, ` : ''}
+                      {resource.exam_year}
+                    </Badge>
+                  ) : null}
                   {resource.status === 'indexed' ? <Badge tone="purple">Tutor can read it</Badge> : null}
-                  {resource.status === 'pending' ? <Badge tone="amber">Preparing for the tutor</Badge> : null}
+                  {resource.status === 'pending' && resource.kind === 'notes' ? <Badge tone="amber">Preparing for the tutor</Badge> : null}
                   {resource.status === 'failed' ? <Badge tone="red">Tutor cannot read it</Badge> : null}
                   {canManage && resource.audience !== 'students' ? <Badge>{resource.audience === 'faculty' ? 'Faculty only' : 'Everyone'}</Badge> : null}
                 </p>
@@ -308,17 +376,23 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
                 <Eye size={16} aria-hidden />
                 Read
               </Button>
-              <Button size="sm" variant="secondary" loading={aiBusy === resource.id} onClick={() => void summarize(resource.id, resource.title)}>
-                <Sparkles size={16} className="text-violet-mark" aria-hidden />
-                Summary
-              </Button>
+              {resource.kind === 'notes' ? (
+                <Button size="sm" variant="secondary" loading={aiBusy === resource.id} onClick={() => void summarize(resource.id, resource.title)}>
+                  <Sparkles size={16} className="text-violet-mark" aria-hidden />
+                  Summary
+                </Button>
+              ) : null}
               <span className="ml-auto flex">
                 <IconButton label={`Download ${resource.title}`} icon={Download} onClick={() => void api.download(`/resources/${resource.id}/download`, resource.file_name)} />
                 {canManage ? (
                   <>
                     <IconButton label={`Edit ${resource.title}`} icon={Pencil} onClick={() => setEditing(resource)} />
-                    <IconButton label="Draft questions from this" icon={PencilRuler} disabled={aiBusy === resource.id} onClick={() => void draftQuiz(resource.id, resource.title)} />
-                    <IconButton label="Prepare for the tutor again" icon={RefreshCw} disabled={aiBusy === resource.id} onClick={() => void reindex(resource.id)} />
+                    {resource.kind === 'notes' ? (
+                      <>
+                        <IconButton label="Draft questions from this" icon={PencilRuler} disabled={aiBusy === resource.id} onClick={() => void draftQuiz(resource.id, resource.title)} />
+                        <IconButton label="Prepare for the tutor again" icon={RefreshCw} disabled={aiBusy === resource.id} onClick={() => void reindex(resource.id)} />
+                      </>
+                    ) : null}
                     <IconButton label={`Delete ${resource.title}`} icon={Trash2} danger onClick={() => void remove(resource.id)} />
                   </>
                 ) : null}
@@ -329,7 +403,7 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
       </Reveal>
 
       {adding ? (
-        <Modal open onClose={() => setAdding(false)} title="Add study material">
+        <Modal open onClose={() => setAdding(false)} title={kind === 'notes' ? 'Add study material' : 'Add a past paper'}>
           <form onSubmit={upload} className="space-y-4">
             {formError ? <Alert>{formError}</Alert> : null}
             <DropZone name="file" accept=".pdf,.txt,.md,.csv" hint="PDF, TXT, MD or CSV, up to 10 MB" inputRef={fileRef} />
@@ -348,13 +422,30 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
                 <Input name="description" />
               </Field>
             </div>
+            {kind === 'past_paper' ? (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Year">
+                  <Input name="exam_year" type="number" required min={1950} max={new Date().getFullYear() + 1} defaultValue={new Date().getFullYear() - 1} />
+                </Field>
+                <Field label="Examination">
+                  <Select name="exam_type" defaultValue="end_semester">
+                    {Object.entries(EXAM_TYPES).map(([value, label]) => (
+                      <option key={value} value={value}>
+                        {label}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              </div>
+            ) : null}
+            <input type="hidden" name="kind" value={kind} />
             <input type="hidden" name="course_id" value={courseId} />
             <div className="flex justify-end gap-2">
               <Button type="button" variant="secondary" onClick={() => setAdding(false)}>
                 Cancel
               </Button>
               <Button type="submit" loading={uploading}>
-                Add material
+                {kind === 'notes' ? 'Add material' : 'Add past paper'}
               </Button>
             </div>
           </form>
@@ -389,13 +480,35 @@ function MaterialsTab({ courseId, canManage }: { courseId: number; canManage: bo
         </Modal>
       ) : null}
       <Modal open={Boolean(preview)} onClose={() => setPreview(null)} title={preview?.title ?? ''} width="max-w-3xl">
-        <p className="whitespace-pre-wrap font-serif leading-[1.75]">{preview?.text}</p>
+        <p className="whitespace-pre-wrap font-serif leading-[1.75]">{preview ? <NoteText key={preview.title} text={preview.text} find={preview.find} /> : null}</p>
       </Modal>
       <Modal open={Boolean(aiOutput)} onClose={() => setAiOutput(null)} title={aiOutput?.title ?? ''} width="max-w-2xl">
-        <div className="ai-draft p-5">
-          <p className="mb-3 text-xs font-medium text-violet-ink">Made from this material, not a record</p>
-          <p className="whitespace-pre-wrap leading-[1.75]">{aiOutput?.body}</p>
-        </div>
+        {aiOutput ? (
+          <div className="ai-draft p-5">
+            <p className="mb-4 text-xs font-medium text-violet-ink">
+              {aiOutput.provider === 'quotes'
+                ? 'The AI model is not running now. These are leading sentences of each section, word for word.'
+                : 'Written by AI, one part for each section, and compared with the note. Open a part to see its source.'}
+              {aiOutput.sections > aiOutput.read ? ` It covers the first ${aiOutput.read} of ${aiOutput.sections} sections.` : ''}
+            </p>
+            <ol className="space-y-4">
+              {aiOutput.points.map((point, at) => (
+                <li key={at}>
+                  {point.heading ? <h3 className="text-sm font-semibold">{point.heading}</h3> : null}
+                  <p className="leading-relaxed">{point.text}</p>
+                  {point.own_words ? (
+                    <details className="mt-1 text-sm text-muted">
+                      <summary className="inline-flex min-h-8 cursor-pointer items-center text-xs font-medium">In the note</summary>
+                      <p className="border-l-2 border-violet-mark/50 pl-3 font-serif">{point.quote}</p>
+                    </details>
+                  ) : aiOutput.provider === 'quotes' ? null : (
+                    <p className="mt-0.5 text-xs text-muted">In the words of the note</p>
+                  )}
+                </li>
+              ))}
+            </ol>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );

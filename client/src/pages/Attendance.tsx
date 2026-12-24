@@ -1,3 +1,4 @@
+import { AskCorrection } from '../components/AskCorrection';
 import { Download, SlidersHorizontal } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -169,6 +170,7 @@ function StudentAttendance() {
                     <span className="block truncate text-xs text-muted">{row.topic || row.teacher_name}</span>
                   </span>
                   <span className="shrink-0 text-xs tabular-nums text-muted">{formatDate(row.session_date)}</span>
+                  <AskCorrection compact kind="attendance" of={row.id} record={`${row.title}, ${formatDate(row.session_date)}`} value={row.status} />
                 </li>
               ))}
             </ul>

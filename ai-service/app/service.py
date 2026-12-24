@@ -73,33 +73,6 @@ def _sentences(text: str) -> list[str]:
     return [p.strip() for p in parts if len(p.strip()) > 30]
 
 
-def summarise(text: str) -> dict[str, Any]:
-    prompt = (
-        "Summarise the following study material for a student. Give 5 to 7 short bullet "
-        "points, then one 'Key terms' line. Use only the supplied text.\n\n" + text[:12000]
-    )
-    result = llm.complete(prompt, max_tokens=500)
-    if result:
-        return {"summary": result, "provider": llm.provider_name()}
-
-    sentences = _sentences(text)
-    # Rank sentences by term frequency against the document vocabulary.
-    doc_terms = embeddings.tokenize(text)
-    frequency: dict[str, int] = {}
-    for term in doc_terms:
-        frequency[term] = frequency.get(term, 0) + 1
-    ranked = sorted(
-        sentences,
-        key=lambda s: sum(frequency.get(t, 0) for t in set(embeddings.tokenize(s)))
-        / (len(embeddings.tokenize(s)) or 1),
-        reverse=True,
-    )
-    bullets = [f"- {s}" for s in ranked[:6]]
-    key_terms = [word for word, _ in sorted(frequency.items(), key=lambda kv: kv[1], reverse=True)[:8]]
-    summary = "\n".join(bullets) + f"\n\nKey terms: {', '.join(key_terms)}"
-    return {"summary": summary, "provider": "offline-extractive"}
-
-
 def offline_quiz(text: str, count: int) -> list[dict[str, Any]]:
     # Skip headings, titles and table-like lines; use full explanatory sentences only.
     sentences = [

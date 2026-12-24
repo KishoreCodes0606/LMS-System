@@ -1,11 +1,10 @@
 import express, { type NextFunction, type Request, type Response } from 'express';
 import compression from 'compression';
-import cors from 'cors';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config } from './config.js';
 import { MulterError } from 'multer';
-import { applySchema } from './db.js';
+import { applySchema, db } from './db.js';
 import { HttpError } from './http.js';
 import { authRouter } from './routes/auth.routes.js';
 import { catalogRouter } from './routes/catalog.routes.js';
@@ -32,6 +31,8 @@ import { studentRouter } from './routes/student.routes.js';
 import { setupRouter } from './routes/setup.routes.js';
 import { courseMapRouter } from './routes/courseMap.routes.js';
 import { semesterRouter } from './routes/semester.routes.js';
+import { searchRouter } from './routes/search.routes.js';
+import { correctionsRouter } from './routes/corrections.routes.js';
 
 export async function createApp() {
   await applySchema();
@@ -39,12 +40,26 @@ export async function createApp() {
   const app = express();
   app.disable('x-powered-by');
   app.use(compression());
-  app.use(cors());
+  // The web app and the API share one address, so no other site gets access to the API.
+  app.use((_req, res, next) => {
+    res.set({
+      'content-security-policy':
+        "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'",
+      'x-content-type-options': 'nosniff',
+      'x-frame-options': 'DENY',
+      'referrer-policy': 'same-origin',
+      'permissions-policy': 'camera=(self), microphone=(), geolocation=()',
+    });
+    next();
+  });
   app.use(express.json({ limit: '1mb' }));
   app.use(express.urlencoded({ extended: true }));
 
-  app.get('/api/health', (_req, res) => {
-    res.json({ status: 'ok', service: 'smartlearn-api' });
+  app.get('/api/health', (_req, res, next) => {
+    // The sign-in page offers the demo accounts only where the demo data is loaded.
+    db.one("SELECT 1 AS ok FROM users WHERE email = 'student@smartlearn.edu'")
+      .then((demo) => res.json({ status: 'ok', service: 'smartlearn-api', demo: Boolean(demo) }))
+      .catch(next);
   });
 
   app.use('/api/auth', authRouter);
@@ -71,6 +86,8 @@ export async function createApp() {
   app.use('/api', setupRouter);
   app.use('/api', semesterRouter);
   app.use('/api', courseMapRouter);
+  app.use('/api', correctionsRouter);
+  app.use('/api', searchRouter);
 
   // After `npm run build` the API also serves the web app, so one address is enough.
   const index = path.join(config.webDir, 'index.html');

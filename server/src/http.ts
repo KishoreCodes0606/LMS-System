@@ -1,5 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
-import type { ZodTypeAny } from 'zod';
+import type { z, ZodTypeAny } from 'zod';
 
 export class HttpError extends Error {
   status: number;
@@ -19,7 +19,7 @@ export function asyncHandler(
   };
 }
 
-export function parse<T extends ZodTypeAny>(schema: T, value: unknown): ReturnType<T['parse']> {
+export function parse<T extends ZodTypeAny>(schema: T, value: unknown): z.output<T> {
   const result = schema.safeParse(value);
   if (!result.success) {
     throw new HttpError(400, 'Validation failed', result.error.flatten());

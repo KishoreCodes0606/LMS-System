@@ -11,9 +11,9 @@ administrative work, no central permission-aware reporting, and ungrounded AI an
 
 | # | Objective (slide 5) | Where it is implemented |
 | --- | --- | --- |
-| 1 | Unified, responsive role-based LMS | `client/src/components/Layout.tsx`, 19 pages under `client/src/pages` |
+| 1 | Unified, responsive role-based LMS | `client/src/components/Layout.tsx`, pages under `client/src/pages` |
 | 2 | Secure authentication and server-side RBAC | `server/src/auth.ts`, `server/src/middleware/auth.ts`, `services/access.ts` |
-| 3 | Central academic data and workflows | 19-table schema in `server/src/db/schema.sql` |
+| 3 | Central academic data and workflows | `server/src/db/schema.sql` |
 | 4 | Student and teacher academic modules | Courses, timetable, attendance, assignments, exams, notices, resources |
 | 5 | Course-grounded AI tutor | `ai-service/app/service.py` + `POST /api/ai/tutor` |
 | 6 | AI document summarisation | `POST /api/ai/summarize` → `/summarize` |
@@ -48,8 +48,8 @@ flowchart LR
   L -->|generated answer| P
 ```
 
-The LLM provider is optional. Without an API key the AI service uses a local
-extractive fallback, so the same flows work offline.
+The external provider is optional. A model on this computer does the work without a key, and without any model the tutor
+quotes the notes, so the same flows work offline.
 
 ## 4. DFD level 1
 
@@ -94,22 +94,11 @@ flowchart TD
   Display --> End([End])
 ```
 
-## 6. AI (RAG) flow in this prototype
+## 6. AI flow
 
-1. Teacher uploads PDF/TXT/MD/CSV. Express extracts text and stores it with metadata.
-2. Express sends the text to `POST /ingest`. The AI service chunks it (900 characters,
-   150 overlap), embeds each chunk with a 384-dimension vector, and stores it in the
-   `ai_chunks` table (`vector(384)`) with the course and document id.
-3. Student asks a question. Express checks course access and builds the list of indexed
-   resource ids the user may read. Only that list goes to `/tutor/ask`.
-4. PostgreSQL ranks the chunks of those documents by cosine distance, the service
-   drops weak matches, and it
-   answers with citations. If nothing is relevant, it says the material does not cover
-   the question.
-5. The exchange is logged in `ai_interactions`. Quizzes are stored as `draft` until a
-   teacher approves or rejects them.
-
-The server never sends a role to the AI service. It sends only allowed document ids.
+See [ARCHITECTURE.md](ARCHITECTURE.md), RAG pipeline. In short: the server decides which notes a person may read, the AI service finds
+the closest passages among them, a model on this computer answers with an exact quote for each sentence, and code drops every
+sentence whose quote is not in the notes.
 
 ## 7. Technology stack
 
@@ -117,9 +106,9 @@ The server never sends a role to the AI service. It sends only allowed document 
 | --- | --- | --- |
 | Front end | React, TypeScript, Tailwind CSS | React 18, TypeScript, Vite, Tailwind CSS 4 |
 | Back end | Node.js, Express | Node 24, Express 4, JWT, bcrypt, zod |
-| Database | PostgreSQL + pgvector | PostgreSQL 18.6 through `pg`, same relational schema; pgvector path in `docs/ARCHITECTURE.md` |
-| AI service | Python, FastAPI, LLM client, embeddings | FastAPI, deterministic local embeddings, optional OpenAI-compatible provider |
-| Tests | Jest/Vitest, Supertest, Pytest | `node:test` + Supertest (20), `unittest` + TestClient (5) |
+| Database | PostgreSQL + pgvector | PostgreSQL 18 with pgvector, through `pg` |
+| AI service | Python, FastAPI, LLM client, embeddings | FastAPI, local models in llama.cpp (Qwen3.5-4B, bge-small-en-v1.5), optional OpenAI-compatible provider |
+| Tests | Jest/Vitest, Supertest, Pytest | `node:test` with Supertest, `unittest` with TestClient; see `docs/TESTING.md` |
 
 Why PostgreSQL: it is the database named in the synopsis, and this computer runs
 PostgreSQL 18.6. The only database code is `server/src/db.ts`, so the UI and the
@@ -138,26 +127,6 @@ business rules do not depend on the SQL dialect.
 | AI tutor, summary, quiz, insights | `routes/ai.routes.ts`, `ai-service/app/*` |
 | Reports and audit | `routes/reports.routes.ts`, `services/audit.ts`, `pages/Reports.tsx` |
 
-## 9. Results (slide 14 screens)
+## 9. Limits
 
-| Planned interface | Status |
-| --- | --- |
-| Login and role selection | Done — `docs/screenshots` and live page |
-| Student dashboard | Done — `docs/screenshots/dashboard-student.png` |
-| Teacher dashboard | Done — tested in the browser |
-| HOD and admin dashboard | Done — totals, reports, audit |
-| AI tutor with sources | Done — `docs/screenshots/tutor-grounded-answer.png` |
-| Document summarisation | Done — resource detail |
-| AI draft quiz review | Done — AI studio |
-| Attendance and reports | Done — `docs/screenshots/attendance-register.png` |
-
-## 10. Limitations (as the presentation notes)
-
-- Hosted AI needs internet and a paid key. The offline fallback is extractive and less
-  natural.
-- Retrieval quality depends on text extraction and metadata.
-- AI output can be wrong. Every draft needs teacher review.
-- The prototype uses synthetic demo data. Embeddings are still stored in the AI
-  service, not in a pgvector table.
-- SSO, ERP, mobile app, multilingual tutoring and calendar or email integration are out
-  of the initial scope.
+See the section Limits in the [README](../README.md) and "Not tested" in [TESTING.md](TESTING.md).

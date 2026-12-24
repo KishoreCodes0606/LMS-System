@@ -91,12 +91,21 @@ export function askTutor(payload: {
   return callAi('/tutor/ask', payload, 70_000);
 }
 
+export interface Summary {
+  points: Array<{ heading: string | null; text: string; quote: string; own_words: boolean }>;
+  provider: string;
+  /** Sections the note has, and how many of them were read. */
+  sections: number;
+  read: number;
+}
+
 export function summarize(payload: {
   text?: string;
   document_id?: string;
   allowed_document_ids?: string[];
-}): Promise<{ summary: string; provider: string }> {
-  return callAi('/summarize', payload);
+}): Promise<Summary> {
+  // Every section is written and checked by itself.
+  return callAi('/summarize', payload, 150_000);
 }
 
 export function draftQuestions(payload: {

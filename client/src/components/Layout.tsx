@@ -19,6 +19,7 @@ import {
   Menu,
   Moon,
   MessageCircleQuestion,
+  MessageSquareWarning,
   NotebookPen,
   NotebookTabs,
   PencilRuler,
@@ -107,6 +108,7 @@ const STUDENT_NAV: NavSection[] = [
       item('/attendance', 'Attendance', ClipboardCheck, 'green'),
       item('/results', 'Result sheet', Trophy, 'amber'),
       item('/planner', 'Planner', SlidersHorizontal, 'green'),
+      item('/corrections', 'Corrections', MessageSquareWarning, 'pink'),
       item('/insights', 'Insights', LineChart, 'violet'),
       item('/history', 'Academic history', History, 'sky'),
       item('/documents', 'Documents', Download, 'sky'),
@@ -120,6 +122,7 @@ const teaching = [
   item('/assignments', 'Assignments', NotebookPen, 'orange'),
   item('/quiz', 'Quizzes', ListChecks, 'orange'),
   item('/exams', 'Examinations', FileClock, 'pink'),
+  item('/corrections', 'Corrections', MessageSquareWarning, 'pink'),
   item('/history', 'Finished classes', History, 'sky'),
 ];
 

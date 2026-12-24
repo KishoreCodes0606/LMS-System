@@ -23,6 +23,7 @@ export interface User {
   semester_number?: number | null;
   section_name?: string | null;
   status: string;
+  must_change_password?: boolean;
 }
 
 interface AuthState {

@@ -223,8 +223,8 @@ usersRouter.post(
     try {
       const id = await transaction(async (tx) => {
         const userId = await tx.insert(
-          `INSERT INTO users (full_name, email, institutional_id, password_hash, role, department_id, programme_id, batch_id, phone)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO users (full_name, email, institutional_id, password_hash, role, department_id, programme_id, batch_id, phone, must_change_password)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
           [
             body.full_name,
             body.email.toLowerCase(),
@@ -337,7 +337,7 @@ usersRouter.post(
   asyncHandler(async (req, res) => {
     const id = intParam(req.params.id);
     const body = parse(z.object({ password: z.string().min(8) }), req.body);
-    const changed = await db.exec('UPDATE users SET password_hash = ?, token_version = token_version + 1 WHERE id = ?', [
+    const changed = await db.exec('UPDATE users SET password_hash = ?, token_version = token_version + 1, must_change_password = TRUE WHERE id = ?', [
       hashPassword(body.password),
       id,
     ]);

@@ -1,3 +1,4 @@
+import { AskCorrection } from '../components/AskCorrection';
 import { Check, Download, Lamp, Pencil, Trash2 } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
@@ -164,6 +165,9 @@ export default function AssignmentDetailPage() {
               <div className="min-w-52 flex-1">
                 <h2 className="font-semibold">Feedback from your teacher</h2>
                 <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{submission.feedback || 'No written feedback.'}</p>
+                <div className="-ml-2 mt-2">
+                  <AskCorrection kind="assignment" of={assignment.id} record={assignment.title} value={`${submission.marks} of ${assignment.max_marks}`} />
+                </div>
                 {submission.ai_helped ? <p className="mt-3 text-xs text-muted">Written with help from AI and checked by your teacher. The mark is your teacher's own.</p> : null}
               </div>
             </section>

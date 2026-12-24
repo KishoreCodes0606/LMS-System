@@ -35,7 +35,7 @@ import {
 import { formatDateTime, percentTone } from '../lib/format';
 
 interface TeachingDay {
-  stats: { courses: number; classes: number; pending_submissions: number; draft_quizzes: number };
+  stats: { courses: number; classes: number; pending_submissions: number; draft_quizzes: number; corrections: number };
   today_classes: Array<{ id: number; code: string; title: string; section_name: string; course_id: number; section_id: number; start_time: string; end_time: string; room: string }>;
   sessions_needing_marks: Array<{ id: number; course_id: number; section_id: number; session_date: string; topic: string; code: string; section_name: string }>;
   drafts: Array<{ id: number; title: string; created_at: string; code: string }>;
@@ -115,6 +115,10 @@ function teacherLead(data: TeachingDay): { title: string; detail: string; to: st
       to: `/attendance?course=${session.course_id}&section=${session.section_id}`,
       action: 'Open register',
     };
+  }
+  const asked = data.stats.corrections;
+  if (asked) {
+    return { title: `${asked} ${asked === 1 ? 'student asks' : 'students ask'} for a correction`, detail: 'They say that a mark or an attendance record is wrong.', to: '/corrections', action: 'Answer' };
   }
   const waiting = data.stats.pending_submissions;
   if (waiting) {

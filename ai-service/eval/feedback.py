@@ -2,6 +2,7 @@
 
     python ai-service/eval/feedback.py tune      while the rules are written
     python ai-service/eval/feedback.py final     for reporting
+    python ai-service/eval/feedback.py quiz      short written answers of a quiz
 """
 
 import json

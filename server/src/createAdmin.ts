@@ -13,8 +13,8 @@ try {
   await applySchema();
   if (await db.one("SELECT 1 AS ok FROM users WHERE role = 'admin'")) throw new Error('This database already has an administrator. Sign in and add accounts there.');
   const password = randomBytes(9).toString('base64url');
-  await db.insert("INSERT INTO users (full_name, email, institutional_id, password_hash, role) VALUES (?, ?, ?, ?, 'admin')", [name, email.toLowerCase(), collegeId, hashPassword(password)]);
-  console.log(`Administrator created. Sign in as ${email.toLowerCase()} with this password, then change it under Profile:\n\n  ${password}\n`);
+  await db.insert("INSERT INTO users (full_name, email, institutional_id, password_hash, role, must_change_password) VALUES (?, ?, ?, ?, 'admin', TRUE)", [name, email.toLowerCase(), collegeId, hashPassword(password)]);
+  console.log(`Administrator created. Sign in as ${email.toLowerCase()} with this password. You then choose your own:\n\n  ${password}\n`);
 } catch (err) {
   console.error((err as Error).message);
   process.exitCode = 1;
