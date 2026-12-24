@@ -25,15 +25,15 @@ if (lan) {
   const own = Boolean(config.tlsCertFile && config.tlsKeyFile);
   const certificate = own
     ? { cert: fs.readFileSync(config.tlsCertFile!, 'utf8'), key: fs.readFileSync(config.tlsKeyFile!, 'utf8') }
-    : await lanCertificate(config.certDir, localAddresses());
+    : await lanCertificate(config.certDir, config.publicAddress ? [config.publicAddress, '127.0.0.1'] : localAddresses());
   const server = createLanServer(app, certificate);
   server.on('error', (err: NodeJS.ErrnoException) => {
     console.error(err.code === 'EADDRINUSE' ? `Port ${config.lanPort} is in use. Set LAN_PORT in server/.env to another one.` : err.message);
     process.exit(1);
   });
   server.listen(config.lanPort, '0.0.0.0', async () => {
-    const address = (await mainAddress()) ?? 'this-computer';
-    console.log(`SmartLearn is open to your Wi-Fi. On a phone, open: https://${address}:${config.lanPort}`);
+    const address = config.publicAddress ?? (await mainAddress()) ?? 'this-computer';
+    console.log(`SmartLearn is open to your Wi-Fi. On a phone, open: https://${address}:${config.publicPort}`);
     if (!own) {
       console.log('The phone warns once that the connection is not private, because this computer made its own certificate.');
       console.log('Android: Advanced, then Proceed. iPhone: Show Details, then visit this website.');
@@ -42,8 +42,8 @@ if (lan) {
     console.log(database);
   });
 } else {
-  const server = app.listen(config.port, '127.0.0.1', () => {
-    console.log(`SmartLearn API listening on http://127.0.0.1:${config.port}`);
+  const server = app.listen(config.port, config.host, () => {
+    console.log(`SmartLearn API listening on http://${config.host}:${config.port}`);
     console.log(database);
   });
   keepOpen(server);

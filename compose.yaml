@@ -1,0 +1,113 @@
+# SmartLearn in containers. Start it with: docker compose up -d --build
+# Settings go into a file named .env next to this one, see .env.example.
+name: smartlearn
+
+services:
+  app:
+    build: { context: ., dockerfile: docker/app.Dockerfile }
+    image: smartlearn-app
+    restart: unless-stopped
+    init: true
+    # Only this computer can open it. For phones see compose.wifi.yaml.
+    ports: ["127.0.0.1:${APP_PORT:-8080}:4000"]
+    environment:
+      DATABASE_URL: postgres://smartlearn:${DATABASE_PASSWORD:-smartlearn}@database:5432/smartlearn
+      AI_SERVICE_URL: http://ai:8000
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY:-smartlearn-inside-docker}
+      JWT_SECRET: ${JWT_SECRET:-}
+    volumes:
+      - files:/data
+      - ./backups:/backups
+    depends_on:
+      database: { condition: service_healthy }
+    networks: [outside, inside]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  database:
+    image: pgvector/pgvector:pg18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: smartlearn
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:-smartlearn}
+      POSTGRES_DB: smartlearn
+    command: ["postgres", "-c", "shared_buffers=512MB", "-c", "effective_cache_size=2GB", "-c", "work_mem=8MB", "-c", "random_page_cost=1.1"]
+    shm_size: 256mb
+    volumes:
+      - database:/var/lib/postgresql
+      - ./docker/database.sql:/docker-entrypoint-initdb.d/database.sql:ro
+    healthcheck:
+      # Over the network, because the first start answers on the socket before it is ready.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "smartlearn"]
+      interval: 5s
+      timeout: 4s
+      retries: 20
+    # No port and no way out: only the app and the AI service reach it.
+    networks: [inside]
+
+  ai:
+    build: { context: ., dockerfile: docker/ai.Dockerfile }
+    image: smartlearn-ai
+    restart: unless-stopped
+    init: true
+    environment:
+      DATABASE_URL: postgres://smartlearn:${DATABASE_PASSWORD:-smartlearn}@database:5432/smartlearn
+      AI_SERVICE_KEY: ${AI_SERVICE_KEY:-smartlearn-inside-docker}
+      LOCAL_CHAT_URL: http://model:8080
+      LOCAL_EMBED_URL: http://search-model:8080
+      LOCAL_AI_KEY: ${LOCAL_AI_KEY:-smartlearn-inside-docker}
+      # Only for a hosted model. Student work never goes to one.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4o-mini}
+    depends_on:
+      database: { condition: service_healthy }
+    networks: [outside, inside]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # The language model of the tutor, on an NVIDIA card with 4 GB or more. Turned on by COMPOSE_PROFILES=tutor.
+  model:
+    image: &engine ghcr.io/ggml-org/llama.cpp:server-cuda@sha256:c6ad467a2ce52c369a72e9f81140c0ebfd725b176f1351dfdb247d8d96d79f47
+    profiles: [tutor]
+    restart: unless-stopped
+    gpus: all
+    environment: { LLAMA_API_KEY: "${LOCAL_AI_KEY:-smartlearn-inside-docker}" }
+    command: ["--model", "/models/Qwen3.5-4B-Q4_K_M.gguf", "--alias", "smartlearn-chat", "--host", "0.0.0.0", "--port", "8080",
+      "--no-ui", "--no-slots", "--ctx-size", "12288", "--parallel", "2", "--n-gpu-layers", "99", "--jinja", "--cache-ram", "0"]
+    volumes: ["./models:/models:ro"]
+    networks: [inside]
+
+  # Finds the passages of the notes that fit a question. Needs no graphics card.
+  search-model:
+    image: *engine
+    profiles: [tutor]
+    restart: unless-stopped
+    environment: { LLAMA_API_KEY: "${LOCAL_AI_KEY:-smartlearn-inside-docker}" }
+    command: ["--model", "/models/bge-small-en-v1.5-q8_0.gguf", "--alias", "smartlearn-embed", "--host", "0.0.0.0", "--port", "8080",
+      "--no-ui", "--no-slots", "--embedding", "--pooling", "cls", "--ctx-size", "2048", "--n-gpu-layers", "0", "--ubatch-size", "2048"]
+    volumes: ["./models:/models:ro"]
+    networks: [inside]
+
+  # Downloads the two model files, about 3.1 GB, once: docker compose run --rm get-models
+  get-models:
+    image: smartlearn-ai
+    build: { context: ., dockerfile: docker/ai.Dockerfile }
+    profiles: [setup]
+    command: ["python", "-m", "app.get_models"]
+    healthcheck: { disable: true }
+    volumes: ["./models:/models"]
+    networks: [outside]
+
+volumes:
+  database:
+  files:
+
+networks:
+  outside:
+  inside:
+    internal: true

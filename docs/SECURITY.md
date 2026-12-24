@@ -34,5 +34,6 @@ Failed sign-ins of existing accounts are in the audit log now.
 - A student can send the QR code to a friend. It changes every 90 seconds, which makes it harder and not impossible.
 - Any teacher can write a notice to everybody.
 - There is no second factor and no list of forbidden passwords, only a minimum of 8 characters.
+- With Docker Desktop all phones share one address, so the limit for wrong passwords counts them together. On a Linux server it does not.
 - The counters live in one server process and start again with it. That fits one server, not several.
 - Whoever can use the server computer can read the database, the files and the backups.

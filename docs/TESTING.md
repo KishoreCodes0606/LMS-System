@@ -15,9 +15,9 @@ Each run makes its own temporary database and drops it. The demo data is never t
 | `server/src/__tests__/api.test.ts` | 95 | Sign-in, rights of each role, attendance, assignments, quizzes, QR check-in, practice, class questions, results, notices, reports |
 | `server/src/__tests__/college.test.ts` | 37 | One college from an empty database to its second semester: setup, enrolment, timetable, teaching, end of semester, undo, locks, corrections, subject map, question drafts, suggested comments, past papers, search, summaries |
 | `server/src/__tests__/lan.test.ts`, `ai-fallback.test.ts` | 7 | HTTPS for phones, and the app without its AI service |
-| `server/src/__tests__/security.test.ts` | 12 | Attacks that worked once: parallel guessing, lock-outs, left-over uploads, heavy PDFs, quiz hints, strange input |
+| `server/src/__tests__/security.test.ts` | 13 | Attacks that worked once: parallel guessing, lock-outs, left-over uploads, heavy PDFs, quiz hints, strange input |
 | `server/src/__tests__/docs.test.ts` | 1 | `docs/API.md` names every route of the code, and no other |
-| `ai-service/tests/test_rag.py` | 27 | Only allowed notes are used, invented quotes are dropped, student work never goes to a hosted model, question, comment and summary checks |
+| `ai-service/tests/test_rag.py` | 28 | Only allowed notes are used, invented quotes are dropped, student work never goes to a hosted model, question, comment and summary checks |
 
 A test fails when a new table with a `section_id` has no lock for finished semesters, unless it is listed as an exception with a reason.
 
@@ -79,6 +79,12 @@ The first run showed what was missing for this size, and all of it is fixed:
 
 To repeat it: make an empty database with pgvector, run `server/src/db/schema.sql` and `scripts/load/college.sql` on it, start the built server
 on port 4199 with that database, then `node scripts/load/pages.mjs` and `node scripts/load/day.mjs`. Never use a real database.
+
+## Docker
+
+On 24 December 2026 the containers were built from a clean copy of the repository and started without any settings on Docker Desktop for
+Windows. Sign-in, demo data, PDF upload, search, a restart, backup and restore, HTTPS for phones and every AI feature on the graphics card
+worked. It was not tried on Linux, on a Mac or on an AMD card.
 
 ## Backup
 

@@ -14,15 +14,20 @@ function resolveFromServer(value: string): string {
 /** Without a secret of its own, each installation makes one. A secret that stands in the code protects nobody. */
 function signInSecret(): string {
   if (process.env.JWT_SECRET) return process.env.JWT_SECRET;
-  const file = path.join(serverRoot, '.secret');
+  const file = resolveFromServer(process.env.SECRET_FILE ?? '.secret');
   if (!fs.existsSync(file)) fs.writeFileSync(file, crypto.randomBytes(48).toString('base64url'), { mode: 0o600 });
   return fs.readFileSync(file, 'utf8').trim();
 }
 
 export const config = {
   port: Number(process.env.PORT) || 4000,
+  // Only this computer. In a container it is 0.0.0.0, and Docker decides who may connect.
+  host: process.env.HOST ?? '127.0.0.1',
   // The Wi-Fi mode has its own port, so it can run beside the development server.
   lanPort: Number(process.env.LAN_PORT) || 4443,
+  // A container does not know the address phones use, so it has to be told.
+  publicAddress: process.env.PUBLIC_ADDRESS,
+  publicPort: Number(process.env.PUBLIC_PORT) || Number(process.env.LAN_PORT) || 4443,
   certDir: resolveFromServer(process.env.CERT_DIR ?? './certs'),
   // A real certificate, when there is one, replaces the one this computer makes.
   tlsCertFile: process.env.TLS_CERT_FILE,

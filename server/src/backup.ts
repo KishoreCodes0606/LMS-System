@@ -8,6 +8,7 @@ import { config } from './config.js';
  *   npm run restore -- <folder>    puts a copy back. It first makes a new copy of what is there now.
  */
 const root = path.resolve(import.meta.dirname, '..', '..');
+const home = process.env.BACKUP_DIR ?? path.join(root, 'backups');
 const [command, folder, sure] = process.argv.slice(2);
 
 /** The PostgreSQL tools: PG_BIN, the usual folder on Windows, or the PATH. */
@@ -39,7 +40,7 @@ function run(name: string, args: string[]): void {
 function backup(): string {
   const now = new Date();
   const stamp = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '-');
-  const target = path.join(process.env.BACKUP_DIR ?? path.join(root, 'backups'), stamp);
+  const target = path.join(home, stamp);
   // The name ends in .part until everything is in it, so half a copy is never taken for a whole one.
   const part = `${target}.part`;
   fs.mkdirSync(part, { recursive: true });
@@ -50,6 +51,13 @@ function backup(): string {
   fs.renameSync(part, target);
   console.log(`Saved the database and ${files} files in ${target}`);
   return target;
+}
+
+/** A folder, or just the name of a backup. */
+function find(given: string): string {
+  const named = path.join(home, path.basename(given));
+  const asPath = path.resolve(root, given);
+  return !fs.existsSync(asPath) && fs.existsSync(named) ? named : asPath;
 }
 
 function restore(from: string): void {
@@ -73,7 +81,7 @@ function restore(from: string): void {
 
 try {
   if (command === 'backup') backup();
-  else if (command === 'restore' && folder) restore(path.resolve(root, folder));
+  else if (command === 'restore' && folder) restore(find(folder));
   else throw new Error('Usage: npm run backup    or    npm run restore -- backups/<folder> --yes');
 } catch (error) {
   console.error((error as Error).message);

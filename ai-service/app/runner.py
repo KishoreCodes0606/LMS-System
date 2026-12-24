@@ -31,16 +31,22 @@ ARGS = {
     "smartlearn-embed": ["--embedding", "--pooling", "cls", "--ctx-size", "2048", "--n-gpu-layers", "0", "--ubatch-size", "2048"],
 }
 
+# In Docker each model runs in a container of its own. Then nothing is started here.
+ELSEWHERE = {CHAT[0]: os.getenv("LOCAL_CHAT_URL", "").rstrip("/"), EMBED[0]: os.getenv("LOCAL_EMBED_URL", "").rstrip("/")}
+
 _children: list[subprocess.Popen[bytes]] = []
 _ready: dict[str, float] = {}
+_seen: dict[str, str] = {}
 
 
 def url(server: tuple[str, Path, int]) -> str:
-    return f"http://127.0.0.1:{server[2]}"
+    return ELSEWHERE[server[0]] or f"http://127.0.0.1:{server[2]}"
 
 
 def headers() -> dict[str, str]:
     """A private key, made once. Without it any web page open on this computer could use the model."""
+    if key := os.getenv("LOCAL_AI_KEY"):
+        return {"Authorization": f"Bearer {key}"}
     file = MODELS / ".key"
     if not file.exists():
         file.write_text(secrets.token_urlsafe(32), encoding="ascii")
@@ -49,6 +55,8 @@ def headers() -> dict[str, str]:
 
 def loading() -> bool:
     """The model has been started and is not ready yet."""
+    if ELSEWHERE[CHAT[0]]:
+        return _seen.get(CHAT[0]) == "loading"
     return any(child.poll() is None for child in _children) and CHAT[1].exists() and not ready(CHAT)
 
 
@@ -57,6 +65,8 @@ def ready(server: tuple[str, Path, int]) -> bool:
     if not ENABLED:
         return False
     name = server[0]
+    if ELSEWHERE[name]:
+        return _seen.get(name) == "ready"
     if time.monotonic() - _ready.get(name, -99) < 10:
         return True
     try:
@@ -86,7 +96,12 @@ def graphics_card() -> list[str]:
 
 def start(on_ready=None) -> None:
     """Start what is missing and return at once. Loading the model takes a few seconds."""
-    if not ENABLED or not SERVER.exists():
+    if not ENABLED:
+        return
+    if any(ELSEWHERE.values()):
+        threading.Thread(target=_watch, args=(on_ready,), daemon=True).start()
+        return
+    if not SERVER.exists():
         return
     for server in (EMBED, CHAT):
         name, file, port = server
@@ -100,6 +115,30 @@ def start(on_ready=None) -> None:
         _children.append(subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, creationflags=flags, env={**os.environ, "LLAMA_API_KEY": headers()["Authorization"][7:]}))
     if on_ready:
         threading.Thread(target=_wait, args=(on_ready,), daemon=True).start()
+
+
+def _look(server: tuple[str, Path, int]) -> str:
+    """ready, loading or off. Looking for a container that does not run takes seconds."""
+    try:
+        if httpx.get(f"{url(server)}/health", timeout=3).status_code == 503:
+            return "loading"
+        models = httpx.get(f"{url(server)}/v1/models", headers=headers(), timeout=3).json()["data"]
+        return "ready" if any(model.get("id") == server[0] for model in models) else "off"
+    except Exception:
+        return "off"
+
+
+def _watch(on_ready) -> None:
+    """Models in other containers come and go. This asks in the background, so that no student waits for the answer."""
+    while True:
+        for server in (EMBED, CHAT):
+            before, _seen[server[0]] = _seen.get(server[0]), _look(server)
+            if server is EMBED and on_ready and before != "ready" and _seen[server[0]] == "ready":
+                try:
+                    on_ready()
+                except Exception as error:
+                    print(f"Could not prepare the notes again: {type(error).__name__}")
+        time.sleep(5)
 
 
 def _wait(on_ready) -> None:

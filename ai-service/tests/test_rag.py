@@ -52,7 +52,7 @@ os.environ.pop("OPENAI_API_KEY", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import embeddings, feedback, llm, questions, service, store, summary, tutor  # noqa: E402
+from app import embeddings, feedback, llm, questions, runner, service, store, summary, tutor  # noqa: E402
 from app.main import SERVICE_KEY, app  # noqa: E402
 
 store.init_db()
@@ -380,6 +380,20 @@ class SummaryTests(unittest.TestCase):
         text = "\n\n".join(f"{at}. Topic {at}\nThis is one full sentence here." for at in range(1, 21))
         result = summary.summarise(text)
         self.assertEqual((result["sections"], result["read"]), (20, summary.SECTIONS))
+
+
+class ModelElsewhereTests(unittest.TestCase):
+    """In Docker the models run in containers of their own."""
+
+    def test_nobody_waits_for_a_model_that_is_not_there(self) -> None:
+        there = {name: f"http://{name}:8080" for name in runner.ELSEWHERE}
+        with mock.patch.object(runner, "ELSEWHERE", there), mock.patch.object(runner, "ENABLED", True), \
+                mock.patch.object(runner.httpx, "get", side_effect=AssertionError("asked while somebody waits")):
+            self.assertEqual(runner.url(runner.CHAT), "http://smartlearn-chat:8080")
+            for state, answer in (("off", False), ("loading", False), ("ready", True)):
+                with mock.patch.dict(runner._seen, {runner.CHAT[0]: state}):
+                    self.assertEqual(runner.ready(runner.CHAT), answer)
+                    self.assertEqual(runner.loading(), state == "loading")
 
 
 class _InOrder:

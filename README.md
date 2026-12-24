@@ -17,6 +17,16 @@ from approved subject material and cites its sources.
 | AI service | Python FastAPI, retrieval-augmented generation, offline fallback | `ai-service/` |
 | Documents | Architecture, database, API and test notes | `docs/` |
 
+## With Docker
+
+```bash
+docker compose up -d --build
+```
+
+This starts the web app, the database and the AI service at http://localhost:8080, with nothing else to install. Demo data, the tutor's
+language model, phones on the Wi-Fi and backups are in [docs/DOCKER.md](docs/DOCKER.md). The rest of this page is for running it without
+Docker.
+
 ## Requirements
 
 - Node.js 20 or newer (developed on Node 24)
@@ -216,6 +226,7 @@ is needed because phones allow the camera only on a secure address, and the chec
   flowchart, module map (the ER diagram is a separate deliverable)
 - `docs/DATABASE.md` — entities, keys and relationships
 - `docs/API.md` — REST endpoint reference with roles
+- `docs/DOCKER.md` — everything in containers
 - `docs/TESTING.md` — what is tested, how, and what is not
 - `docs/SECURITY.md` — what was attacked, what was fixed and what is accepted
 - `ai-service/eval/RESULTS.md` — how good the AI answers, questions, comments and summaries are

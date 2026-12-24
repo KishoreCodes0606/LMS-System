@@ -215,6 +215,14 @@ describe('strange input', () => {
   });
 });
 
+it('the security rules let the page load its own fonts, and nothing from elsewhere', async () => {
+  const rules = String((await http.get('/api/health')).headers['content-security-policy']);
+  // The build puts small fonts into the style sheet itself.
+  assert.match(rules, /font-src 'self' data:/);
+  assert.match(rules, /default-src 'self'/);
+  assert.doesNotMatch(rules, /https?:|script-src|unsafe-eval|\*/);
+});
+
 it('nobody keeps the AI busy alone', async () => {
   const { withAi } = await import('../services/aiLimit.js');
   let free = () => {};

@@ -1,0 +1,14 @@
+# Opens SmartLearn to phones on the same Wi-Fi over HTTPS. The camera of a phone needs HTTPS.
+#   docker compose -f compose.yaml -f compose.wifi.yaml up -d --build
+# PUBLIC_ADDRESS in .env is the address of this computer in the Wi-Fi, for example 192.168.1.20.
+services:
+  app:
+    command: ["node", "dist/index.js", "--lan"]
+    ports: !override ["${WIFI_PORT:-4443}:4443"]
+    environment:
+      LAN_PORT: 4443
+      PUBLIC_ADDRESS: ${PUBLIC_ADDRESS:?Set PUBLIC_ADDRESS in .env to the address of this computer in the Wi-Fi}
+      PUBLIC_PORT: ${WIFI_PORT:-4443}
+    healthcheck:
+      # The certificate is our own, so this check does not ask who signed it.
+      test: ["CMD", "node", "-e", "require('https').get({ host: '127.0.0.1', port: 4443, path: '/api/health', rejectUnauthorized: false }, (r) => process.exit(r.statusCode === 200 ? 0 : 1)).on('error', () => process.exit(1))"]

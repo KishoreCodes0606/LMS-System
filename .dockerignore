@@ -1,0 +1,17 @@
+# Only what the images need. Secrets, data and the models never go into an image.
+**
+!client/**
+!server/**
+!ai-service/app/**
+!ai-service/requirements.txt
+**/node_modules
+**/dist
+**/__pycache__
+**/__tests__
+**/.env
+**/.env.*
+**/*.tsbuildinfo
+server/.secret
+server/uploads
+server/certs
+server/data
