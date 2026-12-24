@@ -65,15 +65,23 @@ aiRouter.post(
       });
       return;
     }
+    // "Why is that?" makes sense only next to the question before it.
+    const previous = await db.one<{ question: string; answer: string }>(
+      `SELECT question, left(answer, 6000) AS answer FROM ai_interactions
+        WHERE user_id = ? AND course_id = ? AND mode = 'tutor' AND grounded AND created_at > now() - interval '30 minutes'
+        ORDER BY id DESC LIMIT 1`,
+      [req.user!.id, body.course_id],
+    );
     const result = await askTutor({
       question: body.question,
       course_id: body.course_id,
       course_title: `${course.code} — ${course.title}`,
       allowed_document_ids: documentIds,
+      previous: previous ?? null,
     });
     await db.exec(
-      `INSERT INTO ai_interactions (user_id, course_id, mode, question, answer, sources_json, latency_ms, grounded)
-       VALUES (?, ?, 'tutor', ?, ?, ?, ?, ?)`,
+      `INSERT INTO ai_interactions (user_id, course_id, mode, question, answer, sources_json, latency_ms, grounded, provider)
+       VALUES (?, ?, 'tutor', ?, ?, ?, ?, ?, ?)`,
       [
         req.user!.id,
         body.course_id,
@@ -82,6 +90,7 @@ aiRouter.post(
         JSON.stringify(result.sources ?? []),
         result.latency_ms ?? 0,
         Boolean(result.grounded),
+        result.provider,
       ],
     );
     res.json(result);
@@ -92,7 +101,7 @@ aiRouter.get(
   '/tutor/history',
   asyncHandler(async (req, res) => {
     const rows = await db.all(
-      `SELECT id, course_id, question, answer, sources_json, created_at
+      `SELECT id, course_id, question, answer, sources_json, provider, created_at
          FROM ai_interactions WHERE user_id = ? ORDER BY created_at DESC LIMIT 20`,
       [req.user!.id],
     );

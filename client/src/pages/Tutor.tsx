@@ -18,6 +18,7 @@ interface HistoryRow {
   question: string;
   answer: string;
   sources_json: string | null;
+  provider: string;
 }
 
 const EARLIER_SHOWN = 5;
@@ -32,12 +33,21 @@ function parseSources(raw: string | null): Source[] {
 
 export default function TutorPage() {
   const courses = useAsync(() => api.get<{ courses: Course[] }>('/courses'), []);
-  const status = useAsync(() => api.get<{ available: boolean; llm_provider?: string }>('/ai/status'), []);
+  const status = useAsync(() => api.get<{ available: boolean; tutor_provider?: string; tutor_loading?: boolean }>('/ai/status'), []);
   // A question typed on the Today page or in a course map arrives here, ready to send.
   const carriedOver = useLocation().state as { question?: string; courseId?: number } | null;
   const [chosen, setChosen] = useState<number | null>(carriedOver?.courseId ?? null);
   const courseId = chosen ?? courses.data?.courses[0]?.id ?? null;
   const course = courses.data?.courses.find((row) => row.id === courseId);
+  // The page notices by itself when the model has started.
+  const waiting = status.data?.tutor_loading;
+  const recheck = status.reload;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setInterval(recheck, 8000);
+    return () => window.clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting]);
   const materials = useAsync(
     () =>
       courseId
@@ -82,10 +92,11 @@ export default function TutorPage() {
     .filter((row) => row.course_id === courseId)
     .slice(0, EARLIER_SHOWN)
     .reverse()
-    .map((row) => ({ id: `old-${row.id}`, question: row.question, answer: row.answer, sources: parseSources(row.sources_json) }));
+    .map((row) => ({ id: `old-${row.id}`, question: row.question, answer: row.answer, sources: parseSources(row.sources_json), provider: row.provider }));
   const exchanges = [...earlier, ...asked.filter((row) => row.courseId === courseId)];
   const offline = status.data ? !status.data.available : Boolean(status.error);
-  const quotesOnly = !offline && status.data?.llm_provider !== 'openai';
+  const starting = Boolean(status.data?.tutor_loading);
+  const quotesOnly = !offline && status.data?.tutor_provider === 'quotes';
 
   return (
     <div className="mx-auto max-w-4xl">
@@ -100,8 +111,10 @@ export default function TutorPage() {
               {offline
                 ? 'The tutor is not running right now. The rest of SmartLearn works as usual.'
                 : quotesOnly
-                  ? 'Answers are sentences quoted from your approved notes. No AI model writes them yet.'
-                  : 'Answers come only from your approved notes and show where they were found.'}
+                  ? starting
+                    ? 'The AI model is starting, which can take two minutes. Until then, answers are quoted from your approved notes.'
+                    : 'Answers are sentences quoted from your approved notes. The AI model is not running.'
+                  : 'Explains in simple words, only from your approved notes, and marks the sentence each point rests on.'}
             </p>
           </div>
         </div>
@@ -150,17 +163,13 @@ export default function TutorPage() {
 
         <div aria-live="polite" className="space-y-6">
           {exchanges.map((exchange) => (
-            <ExchangeView
-              key={exchange.id}
-              exchange={exchange}
-              label={quotesOnly ? 'Quoted from your notes, not a record' : 'AI draft, not a record'}
-            />
+            <ExchangeView key={exchange.id} exchange={exchange} />
           ))}
           {pending ? (
             <div className="space-y-3">
               <Question>{pending}</Question>
               <p className="flex items-center gap-3 text-muted">
-                <Spinner className="text-violet-mark" /> Looking through your {course?.code} notes
+                <Spinner className="text-violet-mark" /> {quotesOnly ? `Looking through your ${course?.code} notes` : `Reading your ${course?.code} notes and checking every quote`}
               </p>
             </div>
           ) : null}

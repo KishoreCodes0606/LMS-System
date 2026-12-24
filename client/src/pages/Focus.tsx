@@ -372,7 +372,7 @@ function SideTutor({ courseId, className }: { courseId: number | null; className
           <p className="text-muted">{off ? 'The tutor is not running. Your notes and timer still work.' : 'Stuck on something? Ask here. Answers are quoted from your notes.'}</p>
         )}
         {talk.map((row) => (
-          <ExchangeView key={row.id} exchange={row} label="Quoted from your notes" />
+          <ExchangeView key={row.id} exchange={row} />
         ))}
         {pending ? <Question>{pending}</Question> : null}
         {error ? <Alert>{error}</Alert> : null}

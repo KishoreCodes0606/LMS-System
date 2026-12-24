@@ -1,0 +1,22 @@
+[
+  ["Attention cost grows with the square of the sequence length, so long documents need chunking", "Attention gets much more expensive as the text gets longer.", true],
+  ["Attention cost grows with the square of the sequence length, so long documents need chunking", "The cost of attention increases exponentially with the length of the text.", false],
+  ["Transformers can also produce fluent but incorrect text", "A transformer can write smooth sentences that are wrong.", true],
+  ["Transformers can also produce fluent but incorrect text", "Because long texts are expensive, transformers write incorrect text.", false],
+  ["RAG reduces unsupported claims but does not remove them", "RAG makes false claims rarer, but some can remain.", true],
+  ["RAG reduces unsupported claims but does not remove them", "RAG guarantees that every answer is correct.", false],
+  ["High variance (overfitting) means the model memorises training noise", "An overfitted model has learned the noise of its training data by heart.", true],
+  ["Random forests average many trees to reduce variance", "Random forests average many trees to reduce bias.", false],
+  ["Gradient boosting builds trees sequentially to correct earlier errors", "Gradient boosting adds one tree after another, each fixing mistakes made before.", true],
+  ["Accuracy is misleading on imbalanced data", "Accuracy can fool you when one class is far more common than the others.", true],
+  ["Precision is true positives divided by predicted positives", "Precision is true positives divided by all actual positives.", false],
+  ["Containers share the host kernel and package an application with its dependencies, so they start faster and use less memory", "Containers start faster because they use the kernel of the host.", true],
+  ["Containers share the host kernel and package an application with its dependencies, so they start faster and use less memory", "Containers are more secure than virtual machines.", false],
+  ["Store passwords with a slow salted hash such as bcrypt or Argon2", "Encrypt passwords so that you can read them again later.", false],
+  ["Store passwords with a slow salted hash such as bcrypt or Argon2", "Passwords belong in a slow, salted hash, for example bcrypt.", true],
+  ["The original paper used six encoder and six decoder layers", "The first Transformer had twelve encoder layers.", false],
+  ["The original paper used six encoder and six decoder layers", "The first Transformer had six layers on each side, encoder and decoder.", true],
+  ["Encoder-only models (BERT family) suit classification and retrieval tasks", "BERT is a good choice for sorting texts into classes.", true],
+  ["Encoder-only models (BERT family) suit classification and retrieval tasks", "BERT is the best model for writing stories.", false],
+  ["Data is split into training, validation and test sets", "The data is divided into three parts.", true]
+]

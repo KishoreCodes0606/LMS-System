@@ -9,7 +9,7 @@ from . import embeddings, llm, store
 
 CHUNK_SIZE = 900
 CHUNK_OVERLAP = 150
-MIN_SCORE = 0.12
+HEADING = re.compile(r"^(\d{1,2}(\.\d{1,2})*[.)]?\s+[A-Z]|#{1,4}\s|(unit|module|chapter)\s+\w+)", re.IGNORECASE)
 
 
 def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) -> list[str]:
@@ -22,7 +22,9 @@ def chunk_text(text: str, size: int = CHUNK_SIZE, overlap: int = CHUNK_OVERLAP) 
     chunks: list[str] = []
     current = ""
     for paragraph in paragraphs:
-        if len(current) + len(paragraph) + 2 <= size:
+        # A new heading starts a new passage, so that each passage is about one thing.
+        fresh = bool(HEADING.match(paragraph)) and len(current) > 120
+        if not fresh and len(current) + len(paragraph) + 2 <= size:
             current = f"{current}\n\n{paragraph}".strip()
             continue
         if current:
@@ -47,82 +49,28 @@ def ingest(document_id: str, course_id: int, title: str, text: str) -> int:
     chunks = chunk_text(text)
     if not chunks:
         raise ValueError("No readable text to index")
-    vectors = embeddings.embed(chunks)
-    return store.replace_document(document_id, course_id, title, chunks, vectors)
+    vectors, model = embeddings.embed([f"{title}\n{chunk}" for chunk in chunks])
+    return store.replace_document(document_id, course_id, title, chunks, vectors, model)
+
+
+def refresh_index() -> int:
+    """Give passages that another model indexed the vectors of the present one."""
+    model = embeddings.provider_name()
+    rows = store.indexed_by_another(model)
+    for start in range(0, len(rows), 32):
+        part = rows[start : start + 32]
+        vectors, made_by = embeddings.embed([f"{row['title']}\n{row['text']}" for row in part])
+        if made_by != model:
+            break
+        store.set_vectors([row["id"] for row in part], vectors, model)
+    if rows:
+        print(f"Search index prepared again for {len(rows)} passages with {model}")
+    return len(rows)
 
 
 def _sentences(text: str) -> list[str]:
     parts = re.split(r"(?<=[.!?])\s+", text.replace("\n", " "))
     return [p.strip() for p in parts if len(p.strip()) > 30]
-
-
-def extractive_answer(question: str, passages: list[dict[str, Any]]) -> str:
-    query_terms = set(embeddings.tokenize(question))
-    scored: list[tuple[float, str]] = []
-    for passage in passages:
-        for sentence in _sentences(passage["text"]):
-            terms = set(embeddings.tokenize(sentence))
-            if not terms:
-                continue
-            overlap = len(query_terms & terms) / (len(query_terms) or 1)
-            scored.append((overlap + passage["score"] * 0.4, sentence))
-    scored.sort(key=lambda item: item[0], reverse=True)
-    picked: list[str] = []
-    for _, sentence in scored[:6]:
-        if sentence not in picked:
-            picked.append(sentence)
-        if len(picked) == 3:
-            break
-    if not picked:
-        return "The approved course material does not contain a clear answer to this question."
-    body = " ".join(picked)
-    references = ", ".join(sorted({f"[{i + 1}]" for i in range(len(passages))}))
-    return f"From the approved course notes {references}: {body}"
-
-
-def tutor(question: str, course_id: int, course_title: str, allowed_document_ids: list[str]) -> dict[str, Any]:
-    query_vector = embeddings.embed([question])[0]
-    passages = store.search(course_id, allowed_document_ids, query_vector, top_k=4)
-    passages = [p for p in passages if p["score"] >= MIN_SCORE]
-    if not passages:
-        return {
-            "answer": (
-                "The approved material for this course does not cover that question. "
-                "Try rephrasing it, or ask your teacher to add a resource on this topic."
-            ),
-            "sources": [],
-            "grounded": False,
-            "provider": llm.provider_name(),
-            "latency_ms": 0,
-        }
-
-    context = "\n\n".join(f"[{i + 1}] ({p['title']})\n{p['text'][:1200]}" for i, p in enumerate(passages))
-    prompt = (
-        f"Course: {course_title}\n\nApproved passages:\n{context}\n\n"
-        f"Student question: {question}\n\n"
-        "Answer in 4 to 8 sentences. Cite passage numbers such as [1]. If the passages are "
-        "insufficient, say so clearly."
-    )
-    answer = llm.complete(prompt)
-    if not answer:
-        answer = extractive_answer(question, passages)
-
-    sources = [
-        {
-            "document_id": p["document_id"],
-            "title": p["title"],
-            "chunk_index": p["chunk_index"],
-            "score": p["score"],
-            "snippet": p["text"][:280],
-        }
-        for p in passages
-    ]
-    return {
-        "answer": answer,
-        "sources": sources,
-        "grounded": True,
-        "provider": llm.provider_name(),
-    }
 
 
 def summarise(text: str) -> dict[str, Any]:

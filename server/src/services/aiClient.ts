@@ -7,6 +7,8 @@ export interface AiSource {
   chunk_index: number;
   score: number;
   snippet: string;
+  /** The exact words of the note that the answer rests on. */
+  quotes?: string[];
 }
 
 export interface TutorAnswer {
@@ -78,8 +80,10 @@ export function askTutor(payload: {
   course_id: number;
   course_title?: string;
   allowed_document_ids: string[];
+  previous?: { question: string; answer: string } | null;
 }): Promise<TutorAnswer> {
-  return callAi('/tutor/ask', payload);
+  // The local model may first finish the answer of somebody else.
+  return callAi('/tutor/ask', payload, 70_000);
 }
 
 export function summarize(payload: {

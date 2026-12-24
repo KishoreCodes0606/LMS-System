@@ -20,3 +20,7 @@ smartlearn-data/
 # Review package built for hand-off; not part of the source tree.
 SmartLearn_Student_Portal_Final_Review.zip
 *.zip
+
+# Local AI model files (npm run ai:models)
+models/
+ai-service/eval/last-run.txt

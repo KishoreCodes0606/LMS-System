@@ -5,9 +5,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from typing import Any
 
 import httpx
+
+from . import runner
 
 API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
@@ -54,6 +57,54 @@ def complete(prompt: str, system: str = SYSTEM_PROMPT, max_tokens: int = 600) ->
         return response.json()["choices"][0]["message"]["content"].strip()
     except Exception:
         return None
+
+
+# The graphics card answers two students at a time. Others wait a little, then get quotes instead.
+_seats = threading.BoundedSemaphore(2)
+SEAT_WAIT = float(os.getenv("LOCAL_WAIT_SECONDS", "20"))
+
+
+def tutor_provider() -> str:
+    if runner.ready(runner.CHAT):
+        return "local"
+    return "openai" if API_KEY else "quotes"
+
+
+def tutor_json(system: str, user: str, schema: dict[str, Any]) -> tuple[dict[str, Any], str] | None:
+    """One structured answer and who wrote it, or None when no model can answer now.
+
+    The local model comes first. A hosted model is used only when somebody has set a key for it.
+    """
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
+    body = {"messages": messages, "temperature": 0.1, "max_tokens": 900}
+    shape = {"type": "json_schema", "json_schema": {"name": "answer", "strict": True, "schema": schema}}
+    if runner.ready(runner.CHAT) and _seats.acquire(timeout=SEAT_WAIT):
+        try:
+            response = httpx.post(
+                f"{runner.url(runner.CHAT)}/v1/chat/completions",
+                headers=runner.headers(),
+                json={**body, "model": runner.CHAT[0], "response_format": shape, "chat_template_kwargs": {"enable_thinking": False}},
+                timeout=TIMEOUT,
+            )
+            response.raise_for_status()
+            return json.loads(response.json()["choices"][0]["message"]["content"]), "local"
+        except Exception as error:
+            print(f"Local tutor failed: {type(error).__name__}")
+        finally:
+            _seats.release()
+    if API_KEY:
+        try:
+            response = httpx.post(
+                f"{BASE_URL}/chat/completions",
+                headers={"Authorization": f"Bearer {API_KEY}"},
+                json={**body, "model": MODEL, "response_format": shape},
+                timeout=TIMEOUT,
+            )
+            response.raise_for_status()
+            return json.loads(response.json()["choices"][0]["message"]["content"]), "openai"
+        except Exception as error:
+            print(f"Hosted tutor failed: {type(error).__name__}")
+    return None
 
 
 def complete_json(prompt: str, system: str) -> Any | None:

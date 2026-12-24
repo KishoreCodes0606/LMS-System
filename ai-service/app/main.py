@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from . import embeddings, llm, service, store
+from . import embeddings, llm, runner, service, store, tutor
 
 SERVICE_KEY = os.getenv("AI_SERVICE_KEY", "smartlearn-dev-key")
 
@@ -37,11 +37,17 @@ class DeleteRequest(BaseModel):
     document_id: str
 
 
+class Previous(BaseModel):
+    question: str = Field(max_length=1000)
+    answer: str = Field(max_length=6000)
+
+
 class AskRequest(BaseModel):
     question: str = Field(min_length=3, max_length=1000)
     course_id: int
     course_title: str | None = None
     allowed_document_ids: list[str] = Field(default_factory=list)
+    previous: Previous | None = None
 
 
 class SummarizeRequest(BaseModel):
@@ -71,6 +77,7 @@ def startup() -> None:
         store.init_db()
     except Exception as error:  # keep the service up; ingest and retrieval report the error
         print(f"WARNING: cannot prepare the chunk store: {error}")
+    runner.start(on_ready=service.refresh_index)
 
 
 @app.get("/health")
@@ -79,6 +86,8 @@ def health() -> dict[str, Any]:
         "status": "ok",
         "service": "smartlearn-ai",
         "llm_provider": llm.provider_name(),
+        "tutor_provider": llm.tutor_provider(),
+        "tutor_loading": runner.loading(),
         "embedding_provider": embeddings.provider_name(),
         **store.stats(),
     }
@@ -101,11 +110,12 @@ def delete_document(request: DeleteRequest) -> dict[str, int]:
 @app.post("/tutor/ask", dependencies=[Depends(require_key)])
 def ask(request: AskRequest) -> dict[str, Any]:
     started = time.perf_counter()
-    result = service.tutor(
+    result = tutor.answer(
         question=request.question,
         course_id=request.course_id,
         course_title=request.course_title or f"Course {request.course_id}",
-        allowed_document_ids=request.allowed_document_ids,
+        allowed=request.allowed_document_ids,
+        previous=request.previous.model_dump() if request.previous else None,
     )
     result["latency_ms"] = int((time.perf_counter() - started) * 1000)
     return result

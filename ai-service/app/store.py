@@ -40,6 +40,7 @@ DDL = (
         UNIQUE (document_id, chunk_index)
     )
     """,
+    "ALTER TABLE ai_chunks ADD COLUMN IF NOT EXISTS model TEXT NOT NULL DEFAULT 'offline-hash'",
     "CREATE INDEX IF NOT EXISTS idx_ai_chunks_document ON ai_chunks(document_id)",
     "CREATE INDEX IF NOT EXISTS idx_ai_chunks_course ON ai_chunks(course_id)",
     "CREATE INDEX IF NOT EXISTS idx_ai_chunks_embedding ON ai_chunks USING hnsw (embedding vector_cosine_ops)",
@@ -85,7 +86,7 @@ def init_db() -> None:
 
 
 def replace_document(
-    document_id: str, course_id: int, title: str, chunks: list[str], embeddings: list[list[float]]
+    document_id: str, course_id: int, title: str, chunks: list[str], embeddings: list[list[float]], model: str
 ) -> int:
     if len(chunks) != len(embeddings):
         raise ValueError("Each chunk needs one embedding")
@@ -96,8 +97,8 @@ def replace_document(
             cur.executemany(
                 """
                 INSERT INTO ai_chunks
-                    (document_id, resource_id, course_id, title, chunk_index, text, embedding)
-                VALUES (%s, %s, %s, %s, %s, %s, %s::vector)
+                    (document_id, resource_id, course_id, title, chunk_index, text, embedding, model)
+                VALUES (%s, %s, %s, %s, %s, %s, %s::vector, %s)
                 """,
                 [
                     (
@@ -108,6 +109,7 @@ def replace_document(
                         index,
                         text,
                         _vector(vector),
+                        model,
                     )
                     for index, (text, vector) in enumerate(zip(chunks, embeddings))
                 ],
@@ -140,30 +142,71 @@ def get_document_chunks(document_id: str) -> list[dict[str, Any]]:
     return list(rows)
 
 
-def search(
-    course_id: int, allowed_document_ids: list[str], query_vector: list[float], top_k: int = 4
+# A cosine below this is about something else. Set from ai-service/eval, one value for each model.
+MIN_SCORE = {"bge-small-en-v1.5": 0.5, "offline-hash": 0.12}
+
+
+def search_hybrid(
+    course_id: int, allowed_document_ids: list[str], query_vector: list[float], model: str, terms: list[str], top_k: int = 4
 ) -> list[dict[str, Any]]:
-    """Nearest chunks inside one course and the caller's permitted documents."""
+    """Passages near in meaning and passages with the same words, joined by rank.
+
+    Only inside one course and the documents this reader may open.
+    """
     if not allowed_document_ids:
         return []
     vector = _vector(query_vector)
+    words = " | ".join(term for term in dict.fromkeys(terms) if term.isalnum())
     with _lock, _connect() as conn:
         _ensure_schema(conn)
         with conn.cursor() as cur:
             rows = cur.execute(
                 """
-                SELECT document_id, course_id, title, chunk_index, text,
-                       1 - (embedding <=> %s::vector) AS score
-                  FROM ai_chunks
-                 WHERE course_id = %s AND document_id = ANY(%s)
-                 ORDER BY embedding <=> %s::vector
-                 LIMIT %s
+                SELECT id, document_id, course_id, title, chunk_index, text,
+                       CASE WHEN model = %(model)s THEN 1 - (embedding <=> %(vector)s::vector) ELSE 0 END AS score,
+                       CASE WHEN %(words)s = '' THEN 0
+                            ELSE ts_rank_cd(to_tsvector('english', title || ' ' || text), to_tsquery('english', %(words)s), 1) END AS words
+                  FROM ai_chunks WHERE course_id = %(course)s AND document_id = ANY(%(allowed)s)
                 """,
-                (vector, course_id, list(allowed_document_ids), vector, top_k),
+                {"model": model, "vector": vector, "words": words, "course": course_id, "allowed": list(allowed_document_ids)},
             ).fetchall()
-    for row in rows:
-        row["score"] = round(float(row["score"]), 4)
-    return list(rows)
+    floor = MIN_SCORE.get(model, 0.3)
+    if not any(float(row["score"]) >= floor for row in rows):
+        return []
+    by_meaning = sorted(rows, key=lambda row: -float(row["score"]))
+    by_words = [row for row in sorted(rows, key=lambda row: -float(row["words"])) if float(row["words"]) > 0]
+    points: dict[int, float] = {}
+    for ranking in (by_meaning, by_words):
+        for place, row in enumerate(ranking[:12]):
+            points[row["id"]] = points.get(row["id"], 0) + 1 / (20 + place)
+    best = sorted(rows, key=lambda row: -points.get(row["id"], 0))
+    picked: list[dict[str, Any]] = []
+    for row in best:
+        # The same section can be part of two documents. One copy is enough.
+        if any(row["text"][:200] in other["text"] or other["text"][:200] in row["text"] for other in picked):
+            continue
+        if float(row["score"]) < floor - 0.1:
+            continue
+        picked.append({**{key: row[key] for key in ("document_id", "title", "chunk_index", "text")}, "score": round(float(row["score"]), 4)})
+        if len(picked) == top_k:
+            break
+    return picked
+
+
+def indexed_by_another(model: str) -> list[dict[str, Any]]:
+    with _lock, _connect() as conn:
+        _ensure_schema(conn)
+        return list(conn.execute("SELECT id, title, text FROM ai_chunks WHERE model <> %s ORDER BY id", (model,)).fetchall())
+
+
+def set_vectors(ids: list[int], vectors: list[list[float]], model: str) -> None:
+    with _lock, _connect() as conn:
+        with conn.cursor() as cur:
+            cur.executemany(
+                "UPDATE ai_chunks SET embedding = %s::vector, model = %s WHERE id = %s",
+                [(_vector(vector), model, row_id) for row_id, vector in zip(ids, vectors)],
+            )
+        conn.commit()
 
 
 def stats() -> dict[str, int]:

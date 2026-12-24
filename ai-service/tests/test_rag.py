@@ -14,6 +14,7 @@ import os
 import sys
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
@@ -45,10 +46,13 @@ def _drop_test_database() -> None:
 
 unittest.addModuleCleanup(_drop_test_database)
 os.environ["DATABASE_URL"] = _test_url
+# The rules are tested here without a model. ai-service/eval measures the model itself.
+os.environ["LOCAL_AI"] = "off"
+os.environ.pop("OPENAI_API_KEY", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import store  # noqa: E402
+from app import embeddings, llm, service, store, tutor  # noqa: E402
 from app.main import SERVICE_KEY, app  # noqa: E402
 
 store.init_db()
@@ -141,6 +145,83 @@ class RetrievalTests(unittest.TestCase):
         self.assertTrue(result["grounded"])
         self.assertIn("[1]", result["answer"])
         self.assertGreater(result["sources"][0]["score"], 0)
+
+
+class EvidenceTests(unittest.TestCase):
+    """What a student sees when the model answers well, badly or not at all."""
+
+    NOTE = "RAG pairs a retriever with a generator.\nIt reduces unsupported claims but\ndoes not remove them."
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        store.replace_document("resource-9", 9, "RAG notes", [cls.NOTE], *embeddings.embed([cls.NOTE]))
+
+    def ask(self, reply, question: str = "Does RAG reduce unsupported claims?", previous=None, verdicts=(True,) * 6) -> dict:
+        checks = {"checks": [{"pair": n + 1, "difference": "none", "supported": fine} for n, fine in enumerate(verdicts)]}
+        with mock.patch.object(llm, "tutor_json", side_effect=[reply, (checks, "local")]) as call:
+            result = tutor.answer(question, 9, "AI", ["resource-9"], previous)
+        self.call = call
+        return result
+
+    def test_a_sentence_without_a_real_quote_is_dropped(self) -> None:
+        points = [
+            {"source": 1, "quote": "reduces unsupported claims but does not remove them", "text": "It makes fewer false claims, not zero."},
+            {"source": 1, "quote": "RAG was invented in 1998 by a student", "text": "RAG dates from 1998."},
+            {"source": 1, "quote": "RAG", "text": "One word proves nothing at all."},
+        ]
+        result = self.ask(({"covered": True, "points": points}, "local"))
+        self.assertEqual(result["answer"], "It makes fewer false claims, not zero. [1]")
+        self.assertEqual(result["provider"], "local")
+        # The quote is given back as it stands in the note, also across a line break.
+        self.assertEqual(result["sources"][0]["quotes"], ["reduces unsupported claims but does not remove them"])
+
+    def test_a_wrong_passage_number_is_corrected_and_model_markers_are_removed(self) -> None:
+        point = {"source": 7, "quote": "pairs a retriever with a generator", "text": "It joins search and writing [7]."}
+        result = self.ask(({"covered": True, "points": [point]}, "local"))
+        self.assertEqual(result["answer"], "It joins search and writing. [1]")
+
+    def test_a_sentence_that_says_more_than_its_quote_is_not_shown(self) -> None:
+        points = [
+            {"source": 1, "quote": "reduces unsupported claims but does not remove them", "text": "RAG removes every false claim."},
+            {"source": 1, "quote": "pairs a retriever with a generator", "text": "The retriever is always right."},
+        ]
+        result = self.ask(({"covered": True, "points": points}, "local"), verdicts=(False, False))
+        # The answer itself becomes the words of the note. The extra sentence goes.
+        self.assertEqual(result["answer"], "Reduces unsupported claims but does not remove them. [1]")
+        # No verdict counts as no.
+        self.assertNotIn("always right", self.ask(({"covered": True, "points": points}, "local"), verdicts=())["answer"])
+
+    def test_the_model_may_refuse(self) -> None:
+        result = self.ask(({"covered": False, "points": []}, "local"))
+        self.assertFalse(result["grounded"])
+        self.assertEqual(result["sources"], [])
+
+    def test_invented_evidence_or_no_model_gives_quotes_instead(self) -> None:
+        invented = {"covered": True, "points": [{"source": 1, "quote": "nothing like this is written there", "text": "A made up claim."}]}
+        for reply in ((invented, "local"), None):
+            result = self.ask(reply)
+            self.assertEqual(result["provider"], "quotes")
+            self.assertNotIn("made up", result["answer"])
+            self.assertIn("unsupported claims", result["answer"])
+
+    def test_a_short_follow_up_uses_the_question_before_it(self) -> None:
+        self.assertFalse(self.ask(({"covered": True, "points": []}, "local"), "Why is that?")["grounded"])
+        previous = {"question": "Does RAG reduce unsupported claims?", "answer": "Yes."}
+        self.ask(({"covered": False, "points": []}, "local"), "Why is that?", previous)
+        self.assertIn("Does RAG reduce", self.call.call_args.args[1])
+
+    def test_vectors_of_two_models_are_never_compared(self) -> None:
+        vector, _ = embeddings.embed_query("Does RAG reduce unsupported claims?")
+        self.assertEqual(store.search_hybrid(9, ["resource-9"], vector, "another-model", ["rag"]), [])
+        with mock.patch.object(embeddings, "provider_name", return_value="new"), mock.patch.object(
+            embeddings, "embed", side_effect=lambda texts: ([[1.0] + [0.0] * 383 for _ in texts], "new")
+        ):
+            self.assertGreater(service.refresh_index(), 0)
+        self.assertEqual(store.indexed_by_another("new"), [])
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        store.delete_document("resource-9")
 
 
 if __name__ == "__main__":

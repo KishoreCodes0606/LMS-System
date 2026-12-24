@@ -50,20 +50,19 @@ Checks run on the server for every request. Client-side hiding is only cosmetic.
 2. Express extracts text (`pdfjs-dist` for PDF, UTF-8 read for text formats) and stores
    the text plus file metadata in the database.
 3. Express calls `POST /ingest` with `document_id`, `course_id`, `title`, `text`.
-4. The AI service cleans the text, splits it into overlapping chunks (900 characters,
-   150 overlap), embeds each chunk and stores the vectors with course and document
-   metadata.
+4. The AI service cleans the text, starts a new passage at each heading (900 characters at most), gives each passage a
+   vector and stores it with its course, its document and the name of the model that made the vector.
 5. A question arrives at `POST /api/ai/tutor`. Express checks course access and builds
    the list of indexed resource ids the user may read.
-6. FastAPI embeds the question, ranks chunks by cosine similarity inside that allowed
-   set, keeps the top four above the similarity floor, and passes them to the model
-   with a source-grounded prompt.
-7. The answer returns with source references. Without a relevant passage the tutor
-   says the material does not cover the question instead of guessing.
+6. FastAPI ranks the passages of that allowed set by meaning (bge-small-en-v1.5) and by shared words, joins both
+   rankings and keeps the best four. If nothing is near enough, the tutor says that the notes do not cover the question.
+7. The local model (Qwen3.5-4B in llama.cpp) says whether the passages answer the question, and if so gives each
+   sentence with an exact quote. Code drops a sentence whose quote is not in the notes. A second call then checks that
+   each sentence says no more than its quote; one that does is dropped, or replaced by the quote when it is the answer.
+8. The answer returns with the passages used and their quotes. Without a model the tutor quotes the closest sentences.
 
-Embedding provider: OpenAI-compatible endpoint when `OPENAI_API_KEY` is set, otherwise
-a deterministic hashed n-gram vector (384 dimensions) that runs offline. The same
-cosine formula from the synopsis is used in both cases.
+Vectors of two models are never compared. When the model changes, `refresh_index` prepares the stored passages again
+at start-up. Without the local search model a hashed word vector of the same size (384) is used.
 
 AI output is advisory. Quizzes are stored as drafts and need a teacher decision.
 AI never writes official marks, attendance or notices.

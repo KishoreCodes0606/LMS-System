@@ -696,3 +696,6 @@ CREATE TABLE IF NOT EXISTS question_concepts (
   PRIMARY KEY (question_id, concept_id)
 );
 CREATE INDEX IF NOT EXISTS idx_question_concepts_concept ON question_concepts(concept_id);
+
+-- Who wrote a tutor answer: 'local', 'openai' or 'quotes'. Shown with the answer. Older rows were quotes.
+ALTER TABLE ai_interactions ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'quotes';

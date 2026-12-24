@@ -130,10 +130,18 @@ The web client sends `/api` calls to the port in `client/.env` (`API_PORT`, defa
 If port 4000 is used by another program, set `PORT` in `server/.env` and `API_PORT` in
 `client/.env` to the same free port (for example 4100).
 
-For a hosted language model, set these in the environment of the AI service:
-`OPENAI_API_KEY`, `OPENAI_BASE_URL`, `OPENAI_MODEL`, `EMBEDDING_MODEL`. Without a
-key the AI service uses a deterministic local embedding and an extractive summariser,
-so the tutor, summaries, quiz drafts and insights still work offline.
+### The tutor's language model
+
+`npm run ai:models` downloads a local model once (about 3.1 GB, into `models/`, checked against published checksums). It runs on
+this computer only, best with a graphics card that has 4 GB or more, and starts and stops with `npm run dev`. No key, no cost, and
+no question leaves the computer. Without it, or with `LOCAL_AI=off`, the tutor quotes sentences from the notes instead.
+
+Every sentence the model writes must carry an exact quote. Code looks the quote up in the notes and drops the sentence when it is
+not there. A second check drops a sentence that says more than its quote. `npm run ai:eval` measures the tutor on a fixed set of questions;
+the last results are in `ai-service/eval/RESULTS.md`.
+
+Summaries, question drafts and course insights do not use the local model yet. For a hosted model, set `OPENAI_API_KEY`,
+`OPENAI_BASE_URL`, `OPENAI_MODEL` and `EMBEDDING_MODEL` in the environment of the AI service. The local tutor still comes first.
 
 ## Scripts
 

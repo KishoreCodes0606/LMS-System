@@ -14,6 +14,8 @@ import re
 
 import httpx
 
+from . import runner
+
 DIMENSION = 384
 API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
 BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").rstrip("/")
@@ -47,29 +49,53 @@ def _hash_vector(tokens: list[str]) -> list[float]:
     return vector
 
 
+LOCAL = "bge-small-en-v1.5"
+# This model was trained with an instruction in front of questions, and none in front of passages.
+QUERY_PREFIX = "Represent this sentence for searching relevant passages: "
+
+
 def provider_name() -> str:
-    return "openai" if API_KEY else "offline-hash"
+    if runner.ready(runner.EMBED):
+        return LOCAL
+    return EMBEDDING_MODEL if API_KEY else "offline-hash"
 
 
-def embed(texts: list[str]) -> list[list[float]]:
+def _call(url: str, body: dict, headers: dict | None = None) -> list[list[float]]:
+    response = httpx.post(f"{url}/embeddings", json=body, headers=headers, timeout=30.0)
+    response.raise_for_status()
+    rows = sorted(response.json()["data"], key=lambda item: item["index"])
+    vectors = [row["embedding"] for row in rows]
+    if len(vectors) != len(body["input"]) or any(len(vector) != DIMENSION for vector in vectors):
+        raise ValueError("unexpected embedding size")
+    return vectors
+
+
+def embed(texts: list[str]) -> tuple[list[list[float]], str]:
+    """Vectors and the name of the model that made them. Vectors of two models are never compared."""
+    if runner.ready(runner.EMBED):
+        try:
+            vectors: list[list[float]] = []
+            for start in range(0, len(texts), 16):
+                # The model reads 512 tokens. Longer passages are cut for searching only.
+                vectors += _call(f"{runner.url(runner.EMBED)}/v1", {"model": runner.EMBED[0], "input": [text[:1500] for text in texts[start : start + 16]]}, runner.headers())
+            return vectors, LOCAL
+        except Exception as error:
+            print(f"Local search model failed: {type(error).__name__}")
     if API_KEY:
         try:
-            response = httpx.post(
-                f"{BASE_URL}/embeddings",
-                headers={"Authorization": f"Bearer {API_KEY}"},
-                json={
-                    "model": EMBEDDING_MODEL,
-                    "input": texts,
-                    # Keep one fixed dimension so ai_chunks.embedding can be vector(384).
-                    "dimensions": DIMENSION,
-                },
-                timeout=30.0,
+            return (
+                _call(BASE_URL, {"model": EMBEDDING_MODEL, "input": texts, "dimensions": DIMENSION}, {"Authorization": f"Bearer {API_KEY}"}),
+                EMBEDDING_MODEL,
             )
-            response.raise_for_status()
-            data = response.json()["data"]
-            vectors = [item["embedding"] for item in data]
-            if all(len(vector) == DIMENSION for vector in vectors):
-                return vectors
-        except Exception:  # fall back to the deterministic local embedding
-            pass
-    return [_hash_vector(tokenize(text)) for text in texts]
+        except Exception as error:
+            print(f"Hosted search model failed: {type(error).__name__}")
+    return [_hash_vector(tokenize(text)) for text in texts], "offline-hash"
+
+
+def embed_query(question: str) -> tuple[list[float], str]:
+    if runner.ready(runner.EMBED):
+        vectors, model = embed([QUERY_PREFIX + question])
+        if model == LOCAL:
+            return vectors[0], model
+    vectors, model = embed([question])
+    return vectors[0], model
