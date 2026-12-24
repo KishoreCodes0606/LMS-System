@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
 
-from . import embeddings, llm, questions, runner, service, store, tutor
+from . import embeddings, feedback, llm, questions, runner, service, store, tutor
 
 _drafting = threading.Lock()
 SERVICE_KEY = os.getenv("AI_SERVICE_KEY", "smartlearn-dev-key")
@@ -64,6 +64,13 @@ class DraftRequest(BaseModel):
     topic: str | None = Field(default=None, max_length=120)
     count: int = Field(default=5, ge=1, le=8)
     known: list[str] = Field(default_factory=list, max_length=300)
+
+
+class FeedbackRequest(BaseModel):
+    task: str = Field(max_length=2000)
+    work: str = Field(max_length=12_000)
+    course_id: int
+    allowed_document_ids: list[str] = Field(min_length=1)
 
 
 class InsightsRequest(BaseModel):
@@ -154,6 +161,26 @@ def questions_draft(request: DraftRequest) -> dict[str, Any]:
         return {**questions.draft(passages, request.topic, request.count, request.known), "covered": True}
     finally:
         _drafting.release()
+
+
+@app.post("/feedback/suggest", dependencies=[Depends(require_key)])
+def feedback_suggest(request: FeedbackRequest) -> dict[str, Any]:
+    """Comments on student work, from the local model only. Without it: available is false."""
+    if not runner.ready(runner.CHAT) or not runner.ready(runner.EMBED):
+        return {"points": [], "available": False}
+    passages: list[dict[str, Any]] = []
+    # The task finds what should be there, the work finds what it talks about.
+    for query in (request.task[:900], request.work[:900]):
+        for passage in tutor.retrieve(query, request.course_id, request.allowed_document_ids, private=True):
+            if passage["text"] not in [other["text"] for other in passages]:
+                passages.append(passage)
+    if not _drafting.acquire(timeout=60):
+        raise HTTPException(status_code=429, detail="Somebody else is using the AI")
+    try:
+        result = feedback.suggest(request.task, request.work, passages)
+    finally:
+        _drafting.release()
+    return {"points": [], "available": False} if result is None else {"points": result["points"], "available": True}
 
 
 @app.post("/insights", dependencies=[Depends(require_key)])

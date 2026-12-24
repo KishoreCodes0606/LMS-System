@@ -492,8 +492,12 @@ describe('question drafts', () => {
       let body = '';
       req.on('data', (part) => (body += part));
       req.on('end', () => {
-        asked = JSON.parse(body);
         res.setHeader('content-type', 'application/json');
+        if (req.url === '/health') {
+          res.end(JSON.stringify({ status: 'ok', tutor_provider: 'local' }));
+          return;
+        }
+        asked = JSON.parse(body);
         res.end(JSON.stringify(reply));
       });
     });
@@ -536,5 +540,33 @@ describe('question drafts', () => {
     const today = await ok(asha('get', `/practice/today?concept_id=${concept}`));
     assert.equal(today.questions.length, 2, 'they belong to the concept at once');
     assert.equal(JSON.stringify(today).includes('Question number 3'), false);
+  });
+
+  it('suggests comments from the work alone, and leaves the mark to the teacher', async () => {
+    const task = (await ok(teacher('post', '/assignments', { course_id: ids.cs201, section_id: ids.newA, title: 'Trees', description: 'Explain trees in 10-20 words.', due_at: new Date(Date.now() + 86_400_000).toISOString(), max_marks: 10 }))).id;
+    await ok(asha('post', `/assignments/${task}/submit`, { note: 'A binary tree has three children at every node, and it is used for searching.' }));
+    const sub = (await db.one<{ id: number }>('SELECT id FROM submissions WHERE assignment_id = ?', [task]))!.id;
+    const secret = await db.insert("INSERT INTO resources (course_id, uploader_id, title, file_name, text_content, audience, status) VALUES (?, ?, 'Model answers', 'x.txt', 'Secret', 'faculty', 'indexed')", [ids.cs201, ids.teacher]);
+
+    for (const call of [asha, otherHod]) {
+      await refused(call('get', `/assignments/submissions/${sub}/work`), 403);
+      await refused(call('post', `/assignments/submissions/${sub}/suggestions`), 403);
+    }
+    const work = await ok(teacher('get', `/assignments/submissions/${sub}/work`));
+    assert.deepEqual([work.words, work.asked], [15, { from: 10, to: 20 }]);
+
+    reply = { available: true, points: [{ kind: 'wrong', work: 'A binary tree has three children', note: 'Each node has two children.', title: 'Trees and graphs', comment: 'Each node has two children, not three.' }] };
+    const { points } = await ok(teacher('post', `/assignments/submissions/${sub}/suggestions`));
+    assert.equal(points.length, 1);
+    assert.equal(asked.allowed_document_ids.includes(`resource-${secret}`), false, 'comments quote the notes, so faculty files stay out');
+    assert.equal(/asha|S-1/i.test(JSON.stringify(asked)), false, 'no name and no number goes along');
+    const before = await db.one<{ marks: number | null; feedback: string | null; ai_helped: boolean }>('SELECT marks, feedback, ai_helped FROM submissions WHERE id = ?', [sub]);
+    assert.deepEqual(before, { marks: null, feedback: null, ai_helped: false }, 'a suggestion changes nothing');
+
+    await ok(teacher('post', `/assignments/submissions/${sub}/grade`, { marks: 7, feedback: points[0].comment, ai_helped: true }));
+    const seen = (await ok(asha('get', `/assignments/${task}`))).submission;
+    assert.deepEqual([seen.marks, seen.ai_helped], [7, true], 'the student can see that AI helped');
+    reply = { available: false, points: [] };
+    await refused(teacher('post', `/assignments/submissions/${sub}/suggestions`), 409, /not running/);
   });
 });

@@ -37,3 +37,18 @@ Measured on 24 December 2026 by reading every question. The rules were written w
 The other two are right but worded awkwardly, and one of them asks nearly the same as another. An earlier version, on two demo notes,
 let through a question with two right options ("incorrect" and "wrong"). The checks cannot rule that out, which is why a teacher
 decides about every question.
+
+# How good the suggested comments are
+
+Measured on 24 December 2026 on invented student answers with planted mistakes, two to five sentences each. The final set, seven
+answers about the networks note, was used once after the rules were fixed. Repeat it with `python ai-service/eval/feedback.py final`.
+
+| Unseen answers | |
+|---|---|
+| Planted mistakes found | 5 of 5 |
+| Right sentences called wrong | 0 |
+| Left-out topics named | 1 of 2 |
+
+On the first unseen try, before a second opinion was asked for every correction, it found 4 of 6 mistakes and called one right sentence
+wrong. After the change the same answers gave 5 of 6 and none. The answers are short and written by the same person who wrote the
+rules, so real work will be harder: expect missed mistakes and now and then a wrong correction.

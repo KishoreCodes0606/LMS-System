@@ -144,6 +144,10 @@ The same model drafts multiple-choice questions about one concept of the course 
 that holds its answer. The model then answers it without knowing the key, and only questions with exactly one right option are kept.
 A teacher keeps, corrects or leaves out every single one before students see it.
 
+While marking, a teacher can ask for suggested comments on written work: what does not match the notes, what the task asks for and the
+work leaves out, and what was done well. This uses the local model only, never a hosted one, and sends no name. A correction needs two
+opinions of the model. The teacher picks and edits the comments, always gives the mark, and the student sees that AI helped.
+
 Summaries and course insights do not use the local model yet. For a hosted model, set `OPENAI_API_KEY`,
 `OPENAI_BASE_URL`, `OPENAI_MODEL` and `EMBEDDING_MODEL` in the environment of the AI service. The local tutor still comes first.
 

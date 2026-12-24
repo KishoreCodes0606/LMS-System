@@ -70,10 +70,11 @@ def tutor_provider() -> str:
     return "openai" if API_KEY else "quotes"
 
 
-def tutor_json(system: str, user: str, schema: dict[str, Any], max_tokens: int = 900, temperature: float = 0.1) -> tuple[dict[str, Any], str] | None:
+def tutor_json(system: str, user: str, schema: dict[str, Any], max_tokens: int = 900, temperature: float = 0.1, private: bool = False) -> tuple[dict[str, Any], str] | None:
     """One structured answer and who wrote it, or None when no model can answer now.
 
-    The local model comes first. A hosted model is used only when somebody has set a key for it.
+    The local model comes first. A hosted model is used only when somebody has set a key for it, and never
+    for private text such as the work of a student.
     """
     messages = [{"role": "system", "content": system}, {"role": "user", "content": user}]
     body = {"messages": messages, "temperature": temperature, "max_tokens": max_tokens}
@@ -94,7 +95,7 @@ def tutor_json(system: str, user: str, schema: dict[str, Any], max_tokens: int =
             print(f"Local tutor failed: {type(error).__name__}")
         finally:
             _seats.release()
-    if API_KEY:
+    if API_KEY and not private:
         try:
             response = httpx.post(
                 f"{BASE_URL}/chat/completions",

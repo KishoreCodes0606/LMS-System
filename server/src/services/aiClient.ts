@@ -40,7 +40,7 @@ async function callAi<T>(path: string, body: unknown, timeoutMs = 45_000): Promi
       body: JSON.stringify(body),
       signal: controller.signal,
     });
-    if (res.status === 429) throw new HttpError(409, 'Questions for another teacher are being written right now. Try again in a minute.');
+    if (res.status === 429) throw new HttpError(409, 'The AI is working for another teacher right now. Try again in a minute.');
     if (!res.ok) {
       const text = await res.text();
       throw new HttpError(502, `AI service error (${res.status})`, text.slice(0, 500));
@@ -54,7 +54,7 @@ async function callAi<T>(path: string, body: unknown, timeoutMs = 45_000): Promi
   }
 }
 
-export async function aiHealth(): Promise<{ status: string; provider?: string } | null> {
+export async function aiHealth(): Promise<{ status: string; provider?: string; tutor_provider?: string } | null> {
   try {
     const res = await fetch(`${config.aiServiceUrl}/health`, {
       signal: AbortSignal.timeout(2500),
@@ -108,6 +108,19 @@ export function draftQuestions(payload: {
 }): Promise<{ questions: QuizQuestion[]; dropped: number; provider: string; covered: boolean }> {
   // Writing and checking five questions takes about half a minute, more when students ask at the same time.
   return callAi('/questions/draft', payload, 150_000);
+}
+
+export interface FeedbackPoint {
+  kind: 'wrong' | 'missing' | 'right';
+  work: string | null;
+  note: string;
+  title: string;
+  comment: string;
+}
+
+/** Only the work itself is sent, without a name or a number, and only to the model on this computer. */
+export function suggestComments(payload: { task: string; work: string; course_id: number; allowed_document_ids: string[] }): Promise<{ points: FeedbackPoint[]; available: boolean }> {
+  return callAi('/feedback/suggest', payload, 120_000);
 }
 
 export function insights(payload: {

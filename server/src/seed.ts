@@ -180,6 +180,13 @@ serve downloads through an authorised endpoint.
 For SmartLearn, server-side role checks, scoped queries and audit logs are mandatory
 because the platform stores academic records.`;
 
+/** Work that waits for a mark. Each piece has something right, something wrong and something left out. */
+const UNMARKED_WORK = [
+  'In self-attention every token makes three vectors: a query, a key and a value. The query of one token is compared with the keys of all tokens, and softmax turns the scores into weights. The scaling factor makes the gradients larger when the key dimension grows. In the sentence "the cat sat", the word "sat" gets most of its meaning from "cat". Attention knows the order of the words by itself.',
+  'Self-attention lets every word look at every other word at the same time. Each token gives a query, a key and a value. The scores are divided by a scaling factor so the gradients stay stable. Multi-head attention runs one attention operation again and again with the same projection. The values are then added up with the weights.',
+  'Attention compares queries with keys and uses the result to mix the values. Positional encodings are added because attention does not see the order of tokens. Several heads work next to each other with different projections and their results are joined. I drew an example with the sentence "the bank of the river" in my notebook.',
+];
+
 function writeResourceFile(name: string, text: string): string {
   const stored = `seed-${name}.txt`;
   fs.writeFileSync(path.join(config.uploadDir, stored), text, 'utf8');
@@ -564,7 +571,7 @@ async function run(): Promise<void> {
       firstAssignmentA,
       student.id,
       null,
-      'Self-attention explanation submitted as a note. Queries and keys produce attention weights; values are combined with those weights.',
+      graded ? 'Self-attention explanation submitted as a note. Queries and keys produce attention weights; values are combined with those weights.' : UNMARKED_WORK[index % UNMARKED_WORK.length],
       graded ? 'reviewed' : 'submitted',
       graded ? 18 - (index % 5) * 2 : null,
       graded ? 'Clear explanation. Add the scaling factor and one multi-head example.' : null,

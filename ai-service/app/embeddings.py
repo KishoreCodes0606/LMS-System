@@ -70,7 +70,7 @@ def _call(url: str, body: dict, headers: dict | None = None) -> list[list[float]
     return vectors
 
 
-def embed(texts: list[str]) -> tuple[list[list[float]], str]:
+def embed(texts: list[str], private: bool = False) -> tuple[list[list[float]], str]:
     """Vectors and the name of the model that made them. Vectors of two models are never compared."""
     if runner.ready(runner.EMBED):
         try:
@@ -81,7 +81,7 @@ def embed(texts: list[str]) -> tuple[list[list[float]], str]:
             return vectors, LOCAL
         except Exception as error:
             print(f"Local search model failed: {type(error).__name__}")
-    if API_KEY:
+    if API_KEY and not private:
         try:
             return (
                 _call(BASE_URL, {"model": EMBEDDING_MODEL, "input": texts, "dimensions": DIMENSION}, {"Authorization": f"Bearer {API_KEY}"}),
@@ -92,10 +92,10 @@ def embed(texts: list[str]) -> tuple[list[list[float]], str]:
     return [_hash_vector(tokenize(text)) for text in texts], "offline-hash"
 
 
-def embed_query(question: str) -> tuple[list[float], str]:
+def embed_query(question: str, private: bool = False) -> tuple[list[float], str]:
     if runner.ready(runner.EMBED):
-        vectors, model = embed([QUERY_PREFIX + question])
+        vectors, model = embed([QUERY_PREFIX + question], private)
         if model == LOCAL:
             return vectors[0], model
-    vectors, model = embed([question])
+    vectors, model = embed([question], private)
     return vectors[0], model

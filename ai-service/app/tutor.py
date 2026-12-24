@@ -134,8 +134,8 @@ def check_points(points: Any, passages: list[dict[str, Any]]) -> list[dict[str, 
     return kept
 
 
-def retrieve(question: str, course_id: int, allowed: list[str]) -> list[dict[str, Any]]:
-    vector, model = embeddings.embed_query(question)
+def retrieve(question: str, course_id: int, allowed: list[str], private: bool = False) -> list[dict[str, Any]]:
+    vector, model = embeddings.embed_query(question, private)
     found = store.search_hybrid(course_id, allowed, vector, model, embeddings.tokenize(question), top_k=4)
     best = max((passage["score"] for passage in found), default=0)
     return [{**passage, "best": best, "model": model} for passage in found]

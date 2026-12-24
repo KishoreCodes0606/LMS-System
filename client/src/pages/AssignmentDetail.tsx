@@ -6,11 +6,12 @@ import { Gauge, Meter } from '../components/charts';
 import { Reveal, RevealItem } from '../components/motion';
 import { BackLink, DeepPanel, DropZone, IconButton } from '../components/parts';
 import { glow } from '../components/Tile';
-import { Alert, Button, EmptyState, Field, Input, LoadingBlock, Modal, Textarea, cn, useAsync } from '../components/ui';
+import { Alert, Button, EmptyState, Field, LoadingBlock, Textarea, cn, useAsync } from '../components/ui';
 import { api } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { confirmAction } from '../lib/confirm';
 import { AssignmentModal } from './Assignments';
+import { MarkWork } from './MarkWork';
 import { formatDateTime, relativeDue } from '../lib/format';
 
 interface Assignment {
@@ -36,6 +37,7 @@ interface Submission {
   status: string;
   marks: number | null;
   feedback: string | null;
+  ai_helped?: boolean;
 }
 
 interface DetailResponse {
@@ -162,6 +164,7 @@ export default function AssignmentDetailPage() {
               <div className="min-w-52 flex-1">
                 <h2 className="font-semibold">Feedback from your teacher</h2>
                 <p className="mt-2 whitespace-pre-wrap leading-relaxed text-slate-700">{submission.feedback || 'No written feedback.'}</p>
+                {submission.ai_helped ? <p className="mt-3 text-xs text-muted">Written with help from AI and checked by your teacher. The mark is your teacher's own.</p> : null}
               </div>
             </section>
           ) : null}
@@ -273,7 +276,7 @@ export default function AssignmentDetailPage() {
         />
       ) : null}
       {gradeTarget ? (
-        <GradeModal
+        <MarkWork
           submission={gradeTarget}
           maxMarks={assignment.max_marks}
           onClose={() => setGradeTarget(null)}
@@ -285,66 +288,5 @@ export default function AssignmentDetailPage() {
         />
       ) : null}
     </div>
-  );
-}
-
-function GradeModal({
-  submission,
-  maxMarks,
-  onClose,
-  onSaved,
-}: {
-  submission: Submission;
-  maxMarks: number;
-  onClose: () => void;
-  onSaved: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const form = new FormData(event.currentTarget);
-    setBusy(true);
-    setError(null);
-    try {
-      await api.post(`/assignments/submissions/${submission.id}/grade`, {
-        marks: Number(form.get('marks')),
-        feedback: form.get('feedback'),
-      });
-      onSaved();
-    } catch (err) {
-      setError((err as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <Modal open onClose={onClose} title={`Mark ${submission.full_name}`}>
-      <form onSubmit={submit} className="space-y-3">
-        {error ? <Alert>{error}</Alert> : null}
-        {submission.note ? (
-          <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
-            <p className="text-xs text-slate-500">Student note</p>
-            <p className="mt-1 whitespace-pre-wrap">{submission.note}</p>
-          </div>
-        ) : null}
-        <Field label={`Marks (out of ${maxMarks})`}>
-          <Input name="marks" type="number" min={0} max={maxMarks} step="0.5" defaultValue={submission.marks ?? ''} required />
-        </Field>
-        <Field label="Feedback">
-          <Textarea name="feedback" defaultValue={submission.feedback ?? ''} placeholder="What was strong, what to improve" />
-        </Field>
-        <div className="flex justify-end gap-2">
-          <Button type="button" variant="secondary" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" loading={busy}>
-            Save mark
-          </Button>
-        </div>
-      </form>
-    </Modal>
   );
 }

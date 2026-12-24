@@ -7,7 +7,8 @@ import { asyncHandler, HttpError, intParam, parse } from '../http.js';
 import { authenticate, requireRole } from '../middleware/auth.js';
 import { audit } from '../services/audit.js';
 import { canAccessCourse, canManageClass, canReadClass, classReach, isActiveInClass, isEnrolled, openSection } from '../services/access.js';
-import { filePathFor, upload } from '../services/files.js';
+import { filePathFor, upload, extractText } from '../services/files.js';
+import { aiHealth, suggestComments } from '../services/aiClient.js';
 import { enrolledStudentIds, notifyUsers } from '../services/notify.js';
 
 export const assignmentsRouter = Router();
@@ -264,6 +265,78 @@ assignmentsRouter.get(
   }),
 );
 
+const READ_LIMIT = 40_000;
+
+async function submittedWork(id: number) {
+  const row = await db.one<{ course_id: number; section_id: number; title: string; description: string | null; note: string | null; stored_name: string | null }>(
+    'SELECT s.note, s.stored_name, a.course_id, a.section_id, a.title, a.description FROM submissions s JOIN assignments a ON a.id = s.assignment_id WHERE s.id = ?',
+    [id],
+  );
+  if (!row) throw new HttpError(404, 'Submission not found');
+  let unreadable: string | null = null;
+  let file = '';
+  if (row.stored_name) {
+    const path = filePathFor(row.stored_name);
+    if (!fs.existsSync(path)) unreadable = 'The file is no longer on the server.';
+    else {
+      file = await extractText(path).catch(() => '');
+      if (!file) unreadable = 'No text could be read from this file. It may be a scan or photos, so open the original.';
+    }
+  }
+  const text = [row.note?.trim(), file].filter(Boolean).join('\n\n').slice(0, READ_LIMIT);
+  return { ...row, text, unreadable };
+}
+
+/** "400-600 words" in the instructions, so that nobody has to count. */
+function wordsAsked(description: string | null): { from: number; to: number } | null {
+  const match = /(\d{2,5})\s*(?:-|\u2013|to|and)\s*(\d{2,5})\s*words/i.exec(description ?? '');
+  return match && Number(match[1]) < Number(match[2]) ? { from: Number(match[1]), to: Number(match[2]) } : null;
+}
+
+assignmentsRouter.get(
+  '/submissions/:id/work',
+  requireRole('teacher', 'hod', 'admin'),
+  asyncHandler(async (req, res) => {
+    const work = await submittedWork(intParam(req.params.id));
+    if (!(await canReadClass(req.user!, work.course_id, work.section_id))) throw new HttpError(403, 'Not your class');
+    const health = await aiHealth();
+    res.json({
+      text: work.text,
+      unreadable: work.unreadable,
+      words: work.text.split(/\s+/).filter(Boolean).length,
+      asked: wordsAsked(work.description),
+      suggestions_available: health?.tutor_provider === 'local',
+    });
+  }),
+);
+
+/** Comments for the teacher to choose from. Nothing is saved, and the student sees nothing of it. */
+assignmentsRouter.post(
+  '/submissions/:id/suggestions',
+  requireRole('teacher', 'hod', 'admin'),
+  asyncHandler(async (req, res) => {
+    const id = intParam(req.params.id);
+    const work = await submittedWork(id);
+    if (!(await canManageClass(req.user!, work.course_id, work.section_id))) throw new HttpError(403, 'Not your class');
+    if (work.text.trim().split(/\s+/).length < 8) throw new HttpError(409, 'There is too little text to compare with the notes');
+    // The comments quote the notes, so only notes this student may read are used.
+    const documents = await db.all<{ id: number }>(
+      "SELECT id FROM resources WHERE course_id = ? AND status = 'indexed' AND audience <> 'faculty' AND (section_id IS NULL OR section_id = ?)",
+      [work.course_id, work.section_id],
+    );
+    if (!documents.length) throw new HttpError(409, 'This course has no readable notes to compare with');
+    const result = await suggestComments({
+      task: `${work.title}. ${work.description ?? ''}`.slice(0, 2000),
+      work: work.text.slice(0, 12_000),
+      course_id: work.course_id,
+      allowed_document_ids: documents.map((row) => `resource-${row.id}`),
+    });
+    if (!result.available) throw new HttpError(409, 'The AI model on this computer is not running');
+    audit(req.user!.id, 'suggest', 'feedback', id, `${result.points.length} comments`);
+    res.json({ points: result.points });
+  }),
+);
+
 assignmentsRouter.post(
   '/submissions/:id/grade',
   requireRole('teacher', 'hod', 'admin'),
@@ -273,6 +346,7 @@ assignmentsRouter.post(
       z.object({
         marks: z.coerce.number().min(0),
         feedback: z.string().max(3000).optional().default(''),
+        ai_helped: z.boolean().optional().default(false),
       }),
       req.body,
     );
@@ -294,9 +368,9 @@ assignmentsRouter.post(
     if (!(await canManageClass(req.user!, row.course_id, row.section_id))) throw new HttpError(403, 'Not your class');
     if (body.marks > row.max_marks) throw new HttpError(400, `Marks cannot exceed ${row.max_marks}`);
     await db.exec(
-      `UPDATE submissions SET marks = ?, feedback = ?, status = 'reviewed', graded_by = ?, graded_at = now()
+      `UPDATE submissions SET marks = ?, feedback = ?, ai_helped = ?, status = 'reviewed', graded_by = ?, graded_at = now()
         WHERE id = ?`,
-      [body.marks, body.feedback, req.user!.id, id],
+      [body.marks, body.feedback, body.ai_helped, req.user!.id, id],
     );
     audit(req.user!.id, 'grade', 'submission', id, `marks=${body.marks}`);
     await notifyUsers([Number(row.student_id)], {

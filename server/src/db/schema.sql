@@ -703,3 +703,6 @@ ALTER TABLE ai_interactions ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFA
 -- Question drafts about one concept of the course map, and who wrote them: 'local', 'openai', 'rules', or 'earlier' for older ones.
 ALTER TABLE ai_quizzes ADD COLUMN IF NOT EXISTS concept_id INTEGER REFERENCES concepts(id) ON DELETE SET NULL;
 ALTER TABLE ai_quizzes ADD COLUMN IF NOT EXISTS provider TEXT NOT NULL DEFAULT 'earlier';
+
+-- The teacher used suggested comments in the feedback. Shown to the student. The mark never comes from the AI.
+ALTER TABLE submissions ADD COLUMN IF NOT EXISTS ai_helped BOOLEAN NOT NULL DEFAULT FALSE;

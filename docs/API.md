@@ -137,4 +137,5 @@ Not exposed to the browser. Requires the `x-ai-key` header.
 | POST | `/tutor/ask` | retrieve allowed chunks and answer |
 | POST | `/summarize` | summary of text or an indexed document |
 | POST | `/questions/draft` | draft and check multiple-choice questions about one topic or material |
+| POST | `/feedback/suggest` | comments on student work, local model only |
 | POST | `/insights` | learning-insight text from statistics |

@@ -52,7 +52,7 @@ os.environ.pop("OPENAI_API_KEY", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
-from app import embeddings, llm, questions, service, store, tutor  # noqa: E402
+from app import embeddings, feedback, llm, questions, service, store, tutor  # noqa: E402
 from app.main import SERVICE_KEY, app  # noqa: E402
 
 store.init_db()
@@ -285,6 +285,56 @@ class QuestionTests(unittest.TestCase):
         known = ["A shop adds three servers before a sale. Which scaling is it?"]
         self.assertEqual(self.draft([self.GOOD], known=known)["questions"], [])
         self.assertIn(known[0], self.asked)
+
+
+class FeedbackTests(unittest.TestCase):
+    """Which comments on student work reach the teacher, and that the work stays on this computer."""
+
+    NOTES = [{"title": "Notes", "text": "2. Scaling\nVertical scaling adds resources to one machine. Horizontal scaling adds more machines. Load balancers spread traffic."}]
+    WORK = "Vertical scaling buys more machines. A load balancer shares the traffic. I liked this topic very much."
+
+    def suggest(self, listed, relation="contradicts", possible=False, gap=(True, False)):
+        def reply(system, user, schema, private=False, **_):
+            self.assertTrue(private, "student work must never be offered to a hosted model")
+            if system is feedback.SYSTEM:
+                return {"right": [], "wrong": [], "missing": [], **listed}, "local"
+            if system is feedback.JUDGE_SYSTEM:
+                return {"why": "", "relation": relation}, "local"
+            if system is feedback.TOGETHER_SYSTEM:
+                return {"claim": "", "possible": possible}, "local"
+            return {"subject": "", "needed": gap[0], "said": gap[1]}, "local"
+
+        with mock.patch.object(llm, "tutor_json", side_effect=reply):
+            return feedback.suggest("Compare vertical and horizontal scaling.", self.WORK, self.NOTES)["points"]
+
+    WRONG = {"wrong": [{"student": 1, "note": 1, "comment": "Vertical scaling adds resources to one machine, not more machines."}]}
+
+    def test_a_correction_needs_two_opinions(self) -> None:
+        point = self.suggest(self.WRONG)[0]
+        self.assertEqual((point["kind"], point["work"], point["note"]), ("wrong", "Vertical scaling buys more machines.", "Vertical scaling adds resources to one machine."))
+        self.assertEqual(self.suggest(self.WRONG, possible=True), [])
+        self.assertEqual(self.suggest(self.WRONG, relation="other"), [])
+
+    def test_numbers_that_do_not_exist_and_talk_of_marks_are_ignored(self) -> None:
+        for change in ({"student": 9}, {"note": 0}, {"comment": "This deserves full marks, well done."}, {"comment": "You lose 2 marks here."}):
+            self.assertEqual(self.suggest({"wrong": [{**self.WRONG["wrong"][0], **change}]}), [], change)
+
+    def test_only_what_the_task_asks_for_can_be_missing(self) -> None:
+        listed = {"missing": [{"note": 2, "comment": "You should also explain horizontal scaling."}]}
+        self.assertEqual(self.suggest(listed)[0]["kind"], "missing")
+        self.assertEqual(self.suggest(listed, gap=(False, False)), [])
+        self.assertEqual(self.suggest(listed, gap=(True, True)), [])
+
+    def test_private_text_is_never_sent_to_a_hosted_model(self) -> None:
+        with mock.patch.object(llm, "API_KEY", "key"), mock.patch.object(embeddings, "API_KEY", "key"), mock.patch("httpx.post") as post:
+            self.assertIsNone(llm.tutor_json("system", self.WORK, {}, private=True))
+            self.assertEqual(embeddings.embed([self.WORK], private=True)[1], "offline-hash")
+            post.assert_not_called()
+
+    def test_without_the_local_model_there_are_no_suggestions(self) -> None:
+        body = {"task": "Explain.", "work": self.WORK, "course_id": 1, "allowed_document_ids": ["resource-1"]}
+        response = client.post("/feedback/suggest", headers=HEADERS, json=body)
+        self.assertEqual(response.json(), {"points": [], "available": False})
 
 
 if __name__ == "__main__":
